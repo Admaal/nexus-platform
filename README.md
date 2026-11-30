@@ -162,7 +162,7 @@ curl -X POST http://127.0.0.1:54321/functions/v1/order-worker -H "X-API-Key: loc
 | `node scripts/e2e-events.mjs` | Integración del worker: cola, pasos, idempotencia, factura firmada y telemetría |
 | `npm run test:e2e` | Playwright: compra → factura → seguimiento, y auditoría axe WCAG 2.1 AA |
 
-`scripts/gates.ps1 full` ejecuta typecheck, tests, builds y mutation, como los hooks. El CI corre todo lo anterior en tres jobs (`gates`, `db-tests`, `e2e`) y un job agregador, `Gate obligatorio`.
+`scripts/gates.ps1 full` ejecuta lint, typecheck, tests, builds y mutation, como los hooks. El CI corre todo lo anterior en tres jobs (`gates`, `db-tests`, `e2e`) y un job agregador, `Gate obligatorio`.
 
 No hay un informe de cobertura de líneas: la calidad del dominio se mide con mutation testing y la de la interfaz con tests de comportamiento y E2E.
 

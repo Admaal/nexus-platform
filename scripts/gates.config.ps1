@@ -8,6 +8,7 @@ $FastRoutes = @(
   @{ Prefix = "apps/fleet/"; Command = "npm run test -w @nexus/fleet" }
 )
 $FullCommands = @(
+  $LintCommand,
   "npm run typecheck",
   "npm run test",
   "npm run build:store",
