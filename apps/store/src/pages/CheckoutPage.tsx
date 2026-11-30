@@ -14,6 +14,9 @@ import { OrdersDrawer } from "../components/orders/OrdersDrawer";
 import type { Cart } from "../hooks/useCart";
 import type { Orders } from "../hooks/useOrders";
 
+// Sin JIT, Zod no prueba `new Function`, que la CSP bloquea. Antes de crear el esquema.
+z.config({ jitless: true });
+
 const checkoutSchema = z.object({
   name: z
     .string()

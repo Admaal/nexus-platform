@@ -1,0 +1,28 @@
+version: 2
+
+updates:
+  # El lockfile de la raíz cubre los cuatro workspaces.
+  # No cubre los imports `npm:` de las Edge Functions (Deno).
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      menores-y-parches:
+        update-types:
+          - minor
+          - patch
+    commit-message:
+      prefix: chore
+      include: scope
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      acciones:
+        patterns:
+          - "*"
+    commit-message:
+      prefix: ci
