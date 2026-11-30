@@ -1,5 +1,5 @@
 import { PDFDocument, rgb, StandardFonts } from "npm:pdf-lib@1.17.1";
-import { classifyHttpStatus, type ErrorClass } from "../../../packages/domain/src/events.ts";
+import { classifyHttpStatus, emailProvider, type ErrorClass } from "../../../packages/domain/src/events.ts";
 
 /** Error de un paso con su clasificación (transitorio = reintentar, permanente = DLQ). */
 export class StepError extends Error {
@@ -100,10 +100,8 @@ export interface Mailer {
 }
 
 export function createMailer(env: (key: string) => string | undefined): Mailer {
-  const provider = env("EMAIL_PROVIDER") ?? "brevo";
-
-  if (provider === "log") {
-    // Desarrollo local: no envía nada, solo deja constancia (sin el destinatario).
+  if (emailProvider(env("EMAIL_PROVIDER")) === "log") {
+    // Por defecto no envía nada, solo deja constancia (sin el destinatario).
     return { send: (_to, subject) => { console.log(JSON.stringify({ level: "info", msg: "email.log", subject })); return Promise.resolve(); } };
   }
 

@@ -5,7 +5,8 @@
  *     node scripts/e2e-events.mjs
  *
  * Comprueba: place_order -> cola -> worker -> pasos -> factura firmada, idempotencia al
- * reprocesar y la ingesta de telemetría (validación, camión desconocido, rate limit).
+ * reprocesar, la ingesta de telemetría (validación, camión desconocido, rate limit), el límite
+ * de pedidos bajo concurrencia y el borrado de la factura al vencer la retención.
  */
 import { createClient } from "@supabase/supabase-js";
 
@@ -60,7 +61,7 @@ const { data: products } = await user.from("products").select("id").limit(2);
 const { data: orderId, error: orderError } = await user.rpc("place_order", {
   p_items: products.map((p) => ({ product_id: p.id, quantity: 1 })),
   p_customer_name: "E2E",
-  p_customer_email: "e2e@test.local",
+  p_customer_email: `e2e-${Date.now()}@test.local`, // hay un tope diario por destinatario
   p_shipping_address: "Toledo",
 });
 check(!orderError && !!orderId, "place_order", orderError?.message);
@@ -110,6 +111,37 @@ for (let i = 0; i < 70 && !limited; i++) {
   limited = (await post({ truck_id: orderId, location: { lat: 39.86, lon: -4.02 } })).status === 429;
 }
 check(limited, "rate limit devuelve 429 al superar el límite");
+
+// ---------- Límite por usuario: seis pedidos a la vez, solo entran tres ----------
+const burst = createClient(API, ANON_KEY, { auth: { persistSession: false, storageKey: "e2e-burst" } });
+const { error: burstAuthError } = await burst.auth.signInAnonymously();
+check(!burstAuthError, "auth anónima (ráfaga)", burstAuthError?.message);
+
+const attempts = await Promise.all(
+  Array.from({ length: 6 }, (_, i) =>
+    burst.rpc("place_order", {
+      p_items: [{ product_id: products[0].id, quantity: 1 }],
+      p_customer_name: "Ráfaga",
+      p_customer_email: `burst-${Date.now()}-${i}@test.local`,
+      p_shipping_address: "Toledo",
+    }),
+  ),
+);
+const accepted = attempts.filter((r) => !r.error).length;
+const limitedOrders = attempts.filter((r) => r.status === 429 && r.error?.message === "RATE_LIMITED").length;
+check(accepted === 3 && limitedOrders === 3, "6 pedidos simultáneos: 3 entran y 3 reciben 429", `${accepted}/${limitedOrders}`);
+
+// ---------- Retención: la factura de un pedido vencido desaparece de Storage ----------
+await admin.from("orders").update({ created_at: new Date(Date.now() - 31 * 86_400_000).toISOString() }).eq("id", orderId);
+const { error: purgeError } = await admin.rpc("purge_expired_data");
+check(!purgeError, "purge_expired_data", purgeError?.message);
+const { data: purgedOrder } = await admin.from("orders").select("id").eq("id", orderId);
+check(purgedOrder?.length === 0, "el pedido vencido ya no existe");
+console.log("worker (purga):", JSON.stringify(await kickWorker()));
+const { error: goneError } = await admin.storage.from("invoices").createSignedUrl(completed?.invoice_path ?? "", 60);
+check(!!goneError, "la factura vencida ya no está en Storage");
+const { data: pending } = await admin.from("invoice_purge_queue").select("path");
+check(pending?.length === 0, "no quedan facturas por borrar", `${pending?.length}`);
 
 console.log(failures === 0 ? "\nE2E OK" : `\nE2E con ${failures} fallo(s)`);
 process.exit(failures === 0 ? 0 : 1);

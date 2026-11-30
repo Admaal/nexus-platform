@@ -36,6 +36,11 @@ export function decideOnFailure({ readCount, maxAttempts, errorClass }: FailureC
   return { action: 'retry', delaySeconds: retryDelaySeconds(readCount) }
 }
 
+/** Enviar correo real hay que pedirlo: sin `brevo` explícito, el worker solo lo registra. */
+export function emailProvider(configured: string | undefined): 'brevo' | 'log' {
+  return configured === 'brevo' ? 'brevo' : 'log'
+}
+
 /** Pasos del pedido aún por ejecutar, en orden del pipeline. */
 export function pendingSteps(done: readonly OrderStep[]): OrderStep[] {
   return ORDER_STEPS.filter((step) => !done.includes(step))

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   classifyHttpStatus,
   decideOnFailure,
+  emailProvider,
   ORDER_STEPS,
   pendingSteps,
   retryDelaySeconds,
@@ -77,5 +78,15 @@ describe('pendingSteps', () => {
 
   it('no devuelve nada cuando todo está hecho', () => {
     expect(pendingSteps(['invoice', 'email', 'shipment'])).toEqual([])
+  })
+})
+
+describe('emailProvider', () => {
+  it('solo envía correo real si se pide brevo a propósito', () => {
+    expect(emailProvider('brevo')).toBe('brevo')
+  })
+
+  it.each([undefined, '', 'log', 'Brevo ', 'otro'])('sin esa orden solo registra (%s)', (value) => {
+    expect(emailProvider(value)).toBe('log')
   })
 })
