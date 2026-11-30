@@ -131,8 +131,14 @@ const own = await join(orderId);
 const other = await join("demo-truck-1");
 check(own.status === "SUBSCRIBED" && other.status === "SUBSCRIBED", "anon entra al canal privado", `${own.status}, ${other.status}`);
 
-await post({ truck_id: orderId, location: { lat: 38.5, lon: -4.0 } });
-check(await waitFor(() => own.received.some((p) => p.lat === 38.5)), "el canal del pedido recibe su posición en vivo");
+// Realtime responde SUBSCRIBED antes de tener lista la replicación que reparte el Broadcast de
+// la base: recién arrancado, lo publicado en ese hueco se pierde. Se reenvía, como hace el GPS.
+let live = false;
+for (let i = 0; i < 10 && !live; i++) {
+  await post({ truck_id: orderId, location: { lat: 38.5, lon: -4.0 } });
+  live = await waitFor(() => own.received.some((p) => p.lat === 38.5), 1_000);
+}
+check(live, "el canal del pedido recibe su posición en vivo");
 check(!other.received.some((p) => p.truck_id === orderId), "otro canal no la recibe");
 
 const intruder = await join(orderId);
