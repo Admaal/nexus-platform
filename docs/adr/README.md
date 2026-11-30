@@ -10,3 +10,4 @@
 | [0006](0006-facturas-privadas.md) | Facturas en un bucket privado con URLs firmadas |
 | [0007](0007-telemetria-publica.md) | Telemetría pública por diseño, defendida con validación, camiones conocidos y límite de ritmo |
 | [0008](0008-tokens-y-accesibilidad.md) | Tokens de diseño compartidos y accesibilidad verificada automáticamente |
+| [0009](0009-limites-y-retencion.md) | Límites de pedidos, reproceso acotado y retención de datos |

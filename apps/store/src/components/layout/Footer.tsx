@@ -43,7 +43,7 @@ export function Footer() {
           <p className="footer__disclaimer">
             <WarningIcon className="icon--inline" /> <strong>Aviso Legal:</strong> Este es un proyecto de portfolio ficticio creado con fines demostrativos.
             Por favor, <strong>no introduzcas datos personales reales, correos electrónicos verdaderos ni contraseñas.</strong> 
-            Los datos introducidos quedan registrados en una base de datos de prueba temporal.
+            Los datos introducidos quedan registrados en una base de datos de prueba y se borran a los 30 días.
           </p>
         </div>
       </div>

@@ -23,6 +23,7 @@ const BATCH_SIZE = 5;
 const VISIBILITY_SECONDS = 60;
 const TIME_BUDGET_MS = 50_000;
 const INVOICE_LINK_TTL_SECONDS = 60 * 60 * 24 * 7;
+const PURGE_BATCH_SIZE = 50; // las rutas viajan en la URL del DELETE
 
 const workerSecret = Deno.env.get("ORDER_WORKER_SECRET") ?? "";
 const fleetTrackingUrl = (Deno.env.get("FLEET_TRACKING_URL") ?? "http://localhost:5174").replace(/\/$/, "");
@@ -156,6 +157,30 @@ async function handleMessage(msg: QueueMessage): Promise<"ack" | "retry" | "dead
   }
 }
 
+// ---------- Retención ----------
+/** Borra de Storage las facturas de pedidos purgados (SQL no puede). Si falla, quedan anotadas. */
+async function purgeInvoices(): Promise<number> {
+  const { data, error } = await supabase.from("invoice_purge_queue").select("path").limit(PURGE_BATCH_SIZE);
+  if (error) {
+    log("warn", "purge.read_failed", { error: error.message });
+    return 0;
+  }
+  const paths = (data ?? []).map((r: { path: string }) => r.path);
+  if (paths.length === 0) return 0;
+
+  const { error: removeError } = await supabase.storage.from("invoices").remove(paths);
+  if (removeError) {
+    log("warn", "purge.remove_failed", { error: removeError.message });
+    return 0;
+  }
+  const { error: deleteError } = await supabase.from("invoice_purge_queue").delete().in("path", paths);
+  if (deleteError) {
+    log("warn", "purge.ack_failed", { error: deleteError.message });
+    return 0;
+  }
+  return paths.length;
+}
+
 // ---------- HTTP ----------
 function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
@@ -184,5 +209,7 @@ Deno.serve(async (req: Request) => {
     for (const msg of messages) totals[await handleMessage(msg)]++;
   }
 
-  return json({ success: true, ...totals });
+  const purged = await purgeInvoices();
+
+  return json({ success: true, ...totals, purged });
 });

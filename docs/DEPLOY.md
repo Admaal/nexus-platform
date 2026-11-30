@@ -29,13 +29,19 @@ Sin ellos el sistema sigue funcionando, pero la latencia pasa a ser la del barri
 
 ### Correo en la demo pública
 
-Si quieres que la demo no envíe correos reales, configura `EMAIL_PROVIDER=log` (`supabase secrets set EMAIL_PROVIDER=log`). El worker completa el pedido igual y solo deja constancia en el log. Con el valor por defecto (`brevo`) hacen falta `BREVO_API_KEY` y `SENDER_EMAIL` válidos; si Brevo rechaza la clave, el error se clasifica como permanente y el pedido pasa a `FAILED` con el motivo visible.
+Por defecto la demo no envía correos: el worker completa el pedido y solo deja constancia en el log. Para enviarlos hay que pedirlo con `supabase secrets set EMAIL_PROVIDER=brevo`, además de `BREVO_API_KEY` y `SENDER_EMAIL` válidos; si Brevo rechaza la clave, el error se clasifica como permanente y el pedido pasa a `FAILED` con el motivo visible. Quien puede comprar escribe la dirección de destino: los límites del [ADR 0009](adr/0009-limites-y-retencion.md) reducen el abuso, no lo impiden.
+
+### Retención (borra datos)
+
+La migración `20261130220000` programa `data-retention`, que cada día borra lo que supere los plazos del [ADR 0009](adr/0009-limites-y-retencion.md). **La primera ejecución borra todo lo que ya los supere**; si quieres conservar algo, expórtalo antes de aplicarla. Despliega `order-worker` junto con la migración: es quien elimina las facturas.
+
+Para revertir el esquema: `supabase/rollbacks/20261130220000_order_limits_and_retention.down.sql` en el SQL Editor. No recupera datos borrados.
 
 ### Comprobaciones tras desplegar
 
 - `supabase test db` contra una copia local de las mismas migraciones.
 - Hacer un pedido y comprobar que la línea temporal llega a «Envío en marcha».
-- `select * from cron.job` debe listar `order-worker-sweep` y `telemetry-rate-cleanup`.
+- `select * from cron.job` debe listar `order-worker-sweep`, `telemetry-rate-cleanup` y `data-retention`.
 - Políticas de Storage del proyecto remoto: la consulta siguiente debe devolver solo `Leer facturas propias` (`SELECT`). Los tests locales no ven lo que exista solo en remoto.
 
 ```sql

@@ -47,6 +47,14 @@ jobs:
         run: supabase start -x studio,imgproxy,mailpit,logflare,vector,edge-runtime,realtime,postgres-meta,supavisor
       - name: supabase test db
         run: supabase test db
+      - name: Reversión y vuelta a migrar
+        run: |
+          DB_URL=$(supabase status -o env | grep '^DB_URL=' | cut -d'"' -f2)
+          run_sql() { psql "$DB_URL" -v ON_ERROR_STOP=1 -q -f "$1"; }
+          run_sql supabase/rollbacks/20261130220000_order_limits_and_retention.down.sql
+          run_sql supabase/rollbacks/20261130220000_order_limits_and_retention.verify.sql
+          run_sql supabase/migrations/20261130220000_order_limits_and_retention.sql
+          supabase test db
 
   e2e:
     name: Integración y E2E (Supabase local + Playwright)
