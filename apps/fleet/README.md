@@ -11,10 +11,10 @@ Frontend (React + Leaflet)
 Supabase Edge Function: telemetry-ingest
     │ INSERT
     ▼
-PostgreSQL + PostGIS → Realtime → mapa
+PostgreSQL + PostGIS → Broadcast (canal privado) → mapa
 ```
 
-La ingesta GPS pasa por la Edge Function `telemetry-ingest` (autenticación con `X-API-Key`, validación y escritura en Supabase). El frontend se suscribe por WebSocket a los cambios en la tabla `telemetry`.
+La ingesta GPS pasa por la Edge Function `telemetry-ingest` (validación, camión conocido, límite de ritmo y escritura en Supabase; sin secreto). La tabla `telemetry` no es legible desde el navegador: la base publica cada posición en el canal privado `telemetry:<truck_id>` y el panel se suscribe solo al de su `tracking_id` ([ADR 0007](../../docs/adr/0007-telemetria-publica.md)).
 
 ## Variables de entorno
 
@@ -39,4 +39,4 @@ Abre [http://localhost:5174](http://localhost:5174). Con `?tracking_id=<order_id
 
 ## Simulación
 
-**Iniciar Viaje** recorre coordenadas del trayecto Toledo → Peligros y envía pings cada 2 s a `telemetry-ingest`. Supabase Realtime actualiza el mapa al instante.
+**Iniciar Viaje** recorre coordenadas del trayecto Toledo → Peligros y envía pings cada 2 s a `telemetry-ingest`. Supabase Realtime (Broadcast) actualiza el mapa al instante.
