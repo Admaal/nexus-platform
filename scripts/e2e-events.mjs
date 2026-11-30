@@ -47,6 +47,15 @@ async function waitForStatus(orderId, status, timeoutMs = 20_000) {
 const { error: authError } = await user.auth.signInAnonymously();
 check(!authError, "auth anónima", authError?.message);
 
+// La API real de Storage no deja escribir a una sesión anónima, ni en su propia carpeta.
+const { data: session } = await user.auth.getUser();
+const { error: intruderError } = await user.storage
+  .from("invoices")
+  .upload(`${session.user?.id}/intruso-${Date.now()}.pdf`, new TextEncoder().encode("%PDF-1.4"), {
+    contentType: "application/pdf",
+  });
+check(!!intruderError, "un usuario anónimo no puede subir al bucket de facturas", intruderError?.message ?? "subida aceptada");
+
 const { data: products } = await user.from("products").select("id").limit(2);
 const { data: orderId, error: orderError } = await user.rpc("place_order", {
   p_items: products.map((p) => ({ product_id: p.id, quantity: 1 })),
