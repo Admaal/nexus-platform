@@ -1,3 +1,4 @@
 ﻿2026-11-30T19:54:26 fast 34eef22afb32aec1fc235c0ef7f674ac9776b0b8 RED packages/domain/src/limits.test.ts exit=1
 2026-11-30T19:54:37 fast 34eef22afb32aec1fc235c0ef7f674ac9776b0b8 RED packages/domain/src/events.test.ts exit=1
 2026-11-30T19:54:57 fast 34eef22afb32aec1fc235c0ef7f674ac9776b0b8 RED apps/store/src/hooks/useOrders.test.ts exit=1
+2026-11-30T20:38:04 fast 334166e1558f9d0c242acc96c8eab0ade9a38f03 RED packages/domain/src/invoiceText.test.ts exit=1

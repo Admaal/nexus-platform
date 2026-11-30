@@ -1,5 +1,6 @@
 import { PDFDocument, rgb, StandardFonts } from "npm:pdf-lib@1.17.1";
 import { classifyHttpStatus, emailProvider, type ErrorClass } from "../../../packages/domain/src/events.ts";
+import { toPrintable, wrapText } from "../../../packages/domain/src/invoiceText.ts";
 
 /** Error de un paso con su clasificación (transitorio = reintentar, permanente = DLQ). */
 export class StepError extends Error {
@@ -47,12 +48,21 @@ export function shortRef(orderId: string): string {
 }
 
 // ---------- PDF ----------
+const PAGE_SIZE: [number, number] = [595.28, 841.89];
+const BILLING_X = 300;
+const BILLING_WIDTH = 245;
+const BOTTOM_MARGIN = 50;
+
 export async function renderInvoicePdf(order: OrderRecord): Promise<Uint8Array> {
   const pdfDoc = await PDFDocument.create();
   const font = await pdfDoc.embedFont(StandardFonts.Helvetica);
   const bold = await pdfDoc.embedFont(StandardFonts.HelveticaBold);
 
-  const page = pdfDoc.addPage([595.28, 841.89]);
+  // Helvetica solo codifica WinAnsi: todo texto que venga de fuera pasa por aquí.
+  const supported = new Set(font.getCharacterSet());
+  const printable = (value: unknown) => toPrintable(String(value), supported);
+
+  let page = pdfDoc.addPage(PAGE_SIZE);
   const { height } = page.getSize();
 
   page.drawText("NEXUS COMMERCE", { x: 50, y: height - 60, size: 24, font: bold, color: rgb(0.1, 0.1, 0.1) });
@@ -61,12 +71,24 @@ export async function renderInvoicePdf(order: OrderRecord): Promise<Uint8Array> 
   page.drawText(`Ref Pedido: ${shortRef(order.id)}`, { x: 50, y: height - 130, size: 10, font: bold });
   page.drawText(`Fecha: ${new Date().toLocaleDateString("es-ES")}`, { x: 50, y: height - 145, size: 10, font });
 
-  page.drawText("FACTURAR A:", { x: 350, y: height - 130, size: 10, font: bold });
-  page.drawText(order.customer_name || "Cliente Contado", { x: 350, y: height - 145, size: 10, font });
-  page.drawText(order.customer_email || "N/A", { x: 350, y: height - 160, size: 10, font });
-  page.drawText(order.shipping_address || "N/A", { x: 350, y: height - 175, size: 10, font });
+  page.drawText("FACTURAR A:", { x: BILLING_X, y: height - 130, size: 10, font: bold });
+  let billingY = height - 145;
+  for (const value of [order.customer_name || "Cliente Contado", order.customer_email || "N/A", order.shipping_address || "N/A"]) {
+    for (const line of wrapText(printable(value), BILLING_WIDTH, (text) => font.widthOfTextAtSize(text, 10))) {
+      page.drawText(line, { x: BILLING_X, y: billingY, size: 10, font });
+      billingY -= 13;
+    }
+    billingY -= 2;
+  }
 
-  let y = height - 230;
+  // La tabla baja lo que ocupe el bloque de facturación.
+  let y = Math.min(height - 230, billingY - 30);
+  /** Página nueva si lo que viene, de alto `needed`, no cabe. */
+  const ensureRoom = (needed: number) => {
+    if (y - needed >= BOTTOM_MARGIN) return;
+    page = pdfDoc.addPage(PAGE_SIZE);
+    y = height - 60;
+  };
   page.drawRectangle({ x: 50, y: y - 5, width: 495, height: 20, color: rgb(0.95, 0.95, 0.95) });
   page.drawText("CANT.", { x: 60, y, size: 9, font: bold });
   page.drawText("CONCEPTO", { x: 120, y, size: 9, font: bold });
@@ -76,13 +98,15 @@ export async function renderInvoicePdf(order: OrderRecord): Promise<Uint8Array> 
 
   for (const item of order.items) {
     const lineTotal = (item.quantity * item.price).toFixed(2);
+    ensureRoom(0);
     page.drawText(`${item.quantity}`, { x: 65, y, size: 10, font });
-    page.drawText(String(item.name).substring(0, 40), { x: 120, y, size: 10, font });
+    page.drawText(printable(item.name).substring(0, 40), { x: 120, y, size: 10, font });
     page.drawText(`${item.price} €`, { x: 420, y, size: 10, font });
     page.drawText(`${lineTotal} €`, { x: 490, y, size: 10, font });
     y -= 25;
   }
 
+  ensureRoom(45); // la línea y el total van juntos
   y -= 20;
   page.drawLine({ start: { x: 350, y }, end: { x: 545, y }, thickness: 1, color: rgb(0.8, 0.8, 0.8) });
   y -= 25;
