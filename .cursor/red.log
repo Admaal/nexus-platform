@@ -16,3 +16,5 @@
 2026-11-30T20:38:04 fast 334166e1558f9d0c242acc96c8eab0ade9a38f03 RED packages/domain/src/invoiceText.test.ts exit=1
 2026-11-30T21:30:23 fast 1a2493f399eb0a30679c7439f9e57bcdcd4fe666 RED apps/store/src/lib/spaRewrites.test.ts exit=1
 2026-11-30T21:33:17 fast ed3166ecea20217beb9d3cff44b7ac33068e894e RED apps/store/src/lib/spaRewrites.test.ts exit=1
+2026-11-30T22:50:04 fast 7bc2b12cb60ff289dbf698e492b39fe555d9fdb3 RED packages/domain/src/cart.test.ts exit=1
+2026-11-30T22:50:20 fast 7bc2b12cb60ff289dbf698e492b39fe555d9fdb3 RED apps/store/src/hooks/useCart.test.ts exit=1

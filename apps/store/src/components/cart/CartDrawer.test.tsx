@@ -37,3 +37,15 @@ describe("CartDrawer (accesibilidad)", () => {
     expect(onClose).not.toHaveBeenCalled();
   });
 });
+
+describe("CartDrawer (aviso del catálogo)", () => {
+  it("muestra el aviso como estado", () => {
+    render(
+      <MemoryRouter>
+        <CartDrawer isOpen onClose={vi.fn()} items={[]} total={0} onRemove={vi.fn()} onUpdateQuantity={vi.fn()} notice="Ya no está disponible: Ratón." />
+      </MemoryRouter>,
+    );
+
+    expect(screen.getByRole("status")).toHaveTextContent("Ya no está disponible: Ratón.");
+  });
+});

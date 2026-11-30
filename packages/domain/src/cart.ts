@@ -17,6 +17,42 @@ export function addToCart<P extends Priced>(items: readonly Line<P>[], product: 
   )
 }
 
+/**
+ * Pone al día un carrito guardado con el catálogo: toma precio y nombre y quita lo que ya no
+ * existe. Si no cambia nada devuelve el mismo array.
+ */
+export function refreshCart<L extends Priced & { readonly name: string }>(
+  items: L[],
+  catalog: readonly (Priced & { readonly name: string })[],
+): { items: L[]; repriced: L[]; removed: L[] } {
+  const next: L[] = []
+  const repriced: L[] = []
+  const removed: L[] = []
+  let changed = false
+
+  for (const line of items) {
+    const product = catalog.find((candidate) => candidate.id === line.id)
+    if (!product) {
+      removed.push(line)
+      changed = true
+      continue
+    }
+
+    const samePrice = Math.round(product.price * 100) === Math.round(line.price * 100)
+    if (samePrice && product.name === line.name) {
+      next.push(line)
+      continue
+    }
+
+    const updated = { ...line, name: product.name, price: product.price }
+    next.push(updated)
+    if (!samePrice) repriced.push(updated)
+    changed = true
+  }
+
+  return { items: changed ? next : items, repriced, removed }
+}
+
 /** Fija la cantidad de una línea. Valores no válidos (< 1 o no enteros) se ignoran. */
 export function updateQuantity<L extends { id: string; quantity: number }>(
   items: readonly L[],
