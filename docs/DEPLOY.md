@@ -96,6 +96,16 @@ La migración `20261130210000` y el panel de flota tienen que llegar juntos: el 
 
 Solicita la clave en [CARTO Basemaps](https://carto.com/basemaps/apikey/) y restríngela al dominio de producción de fleet y a `localhost:5174`. La clave se expone en el navegador por diseño.
 
+### Cabeceras de seguridad
+
+`apps/store/vercel.json` y `apps/fleet/vercel.json` envían una CSP sin `unsafe-inline` ni `unsafe-eval`, prohíben incrustar las apps en marcos y fijan `nosniff`, `Referrer-Policy` y `Permissions-Policy`. HSTS lo añade Vercel.
+
+- Cada origen externo nuevo (teselas, iconos, fuentes, API) hay que añadirlo a la CSP de esa app; si no, el navegador lo bloquea.
+- Supabase se admite como `*.supabase.co` (HTTPS y WSS). Con un dominio propio de Supabase, cámbialo en `connect-src`.
+- `Referrer-Policy` no puede ser `no-referrer`: CARTO restringe la clave por dominio y OpenStreetMap exige el `Referer`.
+- En los despliegues preview, la barra de Vercel queda bloqueada.
+- `vite dev` y `vite preview` no aplican `vercel.json`: comprueba las cabeceras en un despliegue preview.
+
 ## 4. GitHub Actions
 
 Para el cron de keep-alive, en **Settings → Secrets and variables → Actions**: `SUPABASE_URL` y `SUPABASE_ANON_KEY`.
