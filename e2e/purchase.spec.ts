@@ -104,6 +104,28 @@ test('compra → factura firmada → seguimiento en el panel de flota', async ({
     })
     .toBeGreaterThan(0)
 
+  // ---- Entrega: la decide el servidor al recibir una posición en destino ----
+  await expect(fleet.getByText('¡Pedido Entregado con éxito!')).toBeHidden()
+  // El viaje completo dura más de 100 s: la última posición se envía desde el test.
+  const arrival = await request.post(`${SUPABASE_URL}/functions/v1/telemetry-ingest`, {
+    data: { truck_id: orderId, location: { lat: 37.23051, lon: -3.628562 } },
+  })
+  expect(arrival.ok()).toBe(true)
+  await expect(fleet.getByText('¡Pedido Entregado con éxito!')).toBeVisible()
+  await expect(fleet.getByText('Envío: Entregado')).toBeVisible()
+
+  // ---- Reabrir el enlace no arranca otro viaje ----
+  const pings: string[] = []
+  const reopened = await context.newPage()
+  reopened.on('request', (req) => {
+    if (req.method() === 'POST' && req.url().includes('/telemetry-ingest')) pings.push(req.url())
+  })
+  await reopened.goto(trackingHref ?? '')
+  await expect(reopened.getByText('¡Pedido Entregado con éxito!')).toBeVisible()
+  await expect(reopened.getByText(/Última posición: -?\d+\.\d+, -?\d+\.\d+/)).toBeVisible()
+  await reopened.waitForTimeout(5_000)
+  expect(pings).toEqual([])
+
   // Estado final del pedido y pasos registrados (comprobación de servidor).
   const steps = await request.get(`${SUPABASE_URL}/rest/v1/order_event_steps?order_id=eq.${orderId}&select=step`, {
     headers: { apikey: SERVICE_ROLE_KEY, Authorization: `Bearer ${SERVICE_ROLE_KEY}` },

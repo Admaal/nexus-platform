@@ -64,6 +64,13 @@ jobs:
           psql "$DB_URL" -v ON_ERROR_STOP=1 -c "SET ROLE anon" -c "SELECT count(*) FROM public.telemetry"
           psql "$DB_URL" -v ON_ERROR_STOP=1 -f supabase/migrations/20261130210000_private_telemetry.sql
           supabase test db
+      - name: Vuelta atrás y reaplicación (entrega y última posición)
+        env:
+          DB_URL: postgresql://postgres:postgres@127.0.0.1:54322/postgres
+        run: |
+          psql "$DB_URL" -v ON_ERROR_STOP=1 -f supabase/rollbacks/20261130230000_delivery_and_last_position.sql
+          psql "$DB_URL" -v ON_ERROR_STOP=1 -f supabase/migrations/20261130230000_delivery_and_last_position.sql
+          supabase test db
 
   e2e:
     name: Integración y E2E (Supabase local + Playwright)

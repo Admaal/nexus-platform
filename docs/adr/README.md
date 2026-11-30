@@ -11,3 +11,4 @@
 | [0007](0007-telemetria-publica.md) | El tracking_id es la capacidad: telemetría por canal privado e ingesta sin secreto |
 | [0008](0008-tokens-y-accesibilidad.md) | Tokens de diseño compartidos y accesibilidad verificada automáticamente |
 | [0009](0009-limites-y-retencion.md) | Límites de pedidos, reproceso acotado y retención de datos |
+| [0010](0010-entrega-y-reapertura.md) | La entrega la decide el servidor y reabrir el seguimiento continúa el viaje |

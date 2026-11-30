@@ -59,6 +59,10 @@ SELECT policyname, cmd, roles FROM pg_policies WHERE schemaname = 'realtime' AND
 
 La migración `20261130210000` y el panel de flota tienen que llegar juntos: el panel anterior escucha la tabla y el nuevo escucha el canal. Aplica la migración y despliega fleet a continuación (con Vercel conectado, al fusionar). Entre ambos pasos el seguimiento no recibe posiciones. La vuelta atrás está en `supabase/rollbacks/` y vuelve a hacer pública la lectura: solo para emergencias.
 
+### Entrega y reapertura del seguimiento
+
+La migración `20261130230000` va **antes** que el panel de flota nuevo: sin `get_last_position` el panel no arranca ningún viaje (reintenta cada 5 s). El panel anterior sigue funcionando con la migración aplicada. Con Vercel conectado, aplica la migración antes de fusionar. La vuelta atrás está en `supabase/rollbacks/` y pide desplegar también el panel anterior. Detalles en el [ADR 0010](adr/0010-entrega-y-reapertura.md).
+
 ## 2. Tienda (Vercel)
 
 | Campo | Valor |
