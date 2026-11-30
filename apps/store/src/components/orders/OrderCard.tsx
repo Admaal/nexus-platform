@@ -16,13 +16,16 @@ export function OrderCard({ order, onRetryProcess, onOpenInvoice, steps = [] }: 
   const isCompleted = order.status === "COMPLETED";
   const ref = orderRef(order.id);
   const [retrying, setRetrying] = useState(false);
+  const [retryError, setRetryError] = useState<string | null>(null);
   const firstItem = order.items[0];
 
   const handleRetry = async () => {
     if (!onRetryProcess || retrying) return;
     setRetrying(true);
+    setRetryError(null);
     try {
-      await onRetryProcess(order.id);
+      const result = (await onRetryProcess(order.id)) as { error?: { message: string } | null } | undefined;
+      setRetryError(result?.error?.message ?? null);
     } finally {
       setRetrying(false);
     }
@@ -61,22 +64,23 @@ export function OrderCard({ order, onRetryProcess, onOpenInvoice, steps = [] }: 
             >
               <FileIcon className="icon--inline" /> Descargar Factura PDF
             </button>
+          ) : order.status === "FAILED" ? (
+            <button
+              type="button"
+              className="order-card__processing"
+              onClick={handleRetry}
+              disabled={retrying}
+              style={{ background: "none", border: "none", padding: 0, cursor: "pointer" }}
+            >
+              {retrying ? "Reenviando pedido..." : "No se pudo procesar. Pulsa para reintentar"}
+            </button>
           ) : (
             !isCompleted && (
-              <button
-                type="button"
-                className="order-card__processing"
-                onClick={handleRetry}
-                disabled={retrying}
-                style={{ background: "none", border: "none", padding: 0, cursor: "pointer" }}
-              >
-                {retrying
-                  ? "Reenviando pedido..."
-                  : order.status === "FAILED"
-                    ? "No se pudo procesar. Pulsa para reintentar"
-                    : "Generando factura... (se actualiza solo)"}
-              </button>
+              <span className="order-card__processing">Generando factura... (se actualiza solo)</span>
             )
+          )}
+          {retryError && order.status === "FAILED" && (
+            <p className="form-error" role="status">{retryError}</p>
           )}
         </div>
         <a

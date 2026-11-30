@@ -31,7 +31,7 @@ test('compra → factura firmada → seguimiento en el panel de flota', async ({
 
   await expect(page.getByRole('heading', { name: 'Finalizar compra' })).toBeVisible()
   await page.getByLabel('Nombre completo').fill('Ada Lovelace')
-  await page.getByLabel('Correo electrónico').fill('ada@example.com')
+  await page.getByLabel('Correo electrónico').fill(`ada-${Date.now()}@example.com`)
   await page.getByLabel('Dirección de envío').fill('Calle Mayor 1, 28001 Madrid')
   await page.getByRole('button', { name: /Confirmar Pedido/ }).click()
 

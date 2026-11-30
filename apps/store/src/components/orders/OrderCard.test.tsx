@@ -47,11 +47,23 @@ describe("OrderCard", () => {
     expect(onOpenInvoice).toHaveBeenCalledWith(order);
   });
 
-  it("un pedido pendiente no ofrece factura y avisa de que se está generando", () => {
-    render(<OrderCard order={baseOrder} />);
+  it.each(["PENDING", "PROCESSING"] as const)("un pedido %s avisa de que se genera y no ofrece reintento", (status) => {
+    render(<OrderCard order={{ ...baseOrder, status }} />);
 
     expect(screen.queryByText(/Descargar Factura/)).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /Generando factura/ })).toBeInTheDocument();
+    expect(screen.getByText(/Generando factura/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Generando factura/ })).not.toBeInTheDocument();
+  });
+
+  it("si el servidor rechaza el reintento muestra el motivo", async () => {
+    const onRetryProcess = vi.fn(() =>
+      Promise.resolve({ error: { message: "Espera un minuto antes de volver a reintentar." } }),
+    );
+    render(<OrderCard order={{ ...baseOrder, status: "FAILED" }} onRetryProcess={onRetryProcess} />);
+
+    await userEvent.click(screen.getByRole("button", { name: /No se pudo procesar/ }));
+
+    expect(await screen.findByText("Espera un minuto antes de volver a reintentar.")).toBeInTheDocument();
   });
 
   it("un pedido fallido permite reintentar y bloquea el botón mientras reintenta", async () => {
