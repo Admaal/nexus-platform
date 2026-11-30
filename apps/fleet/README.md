@@ -40,3 +40,5 @@ Abre [http://localhost:5174](http://localhost:5174). Con `?tracking_id=<order_id
 ## Simulación
 
 **Iniciar Viaje** recorre coordenadas del trayecto Toledo → Peligros y envía pings cada 2 s a `telemetry-ingest`. Supabase Realtime (Broadcast) actualiza el mapa al instante.
+
+Con `?tracking_id=` no hay botón: el viaje arranca solo cuando el envío está `IN_TRANSIT`, continúa desde la última posición guardada y se detiene cuando el servidor lo marca `DELIVERED` (posición a 500 m o menos del destino, [ADR 0010](../../docs/adr/0010-entrega-y-reapertura.md)).

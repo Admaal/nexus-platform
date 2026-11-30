@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { getSupabase, STARTING_POINT } from "../lib/supabase";
 import { env } from "../lib/env";
 import { readPosition, telemetryTopic, TELEMETRY_EVENT, type Position } from "../lib/telemetryChannel";
@@ -39,6 +39,11 @@ export function useSupabaseRealtime(addLog: AddLog, trackingId: string | null) {
 
   const truckPosition: LatLon = lastPosition ? [lastPosition.lat, lastPosition.lon] : STARTING_POINT;
 
+  // Posición guardada en el servidor: se aplica al abrir y al entregarse, por si en vivo no llegó.
+  const showPosition = useCallback(({ lat, lon }: { lat: number; lon: number }) => {
+    setLastPosition({ lat, lon, isDeviated: false });
+  }, []);
+
   const resetPosition = () => {
     setLastPosition(null);
     setIsDeviated(false);
@@ -46,5 +51,5 @@ export function useSupabaseRealtime(addLog: AddLog, trackingId: string | null) {
 
   const resetDeviation = () => setIsDeviated(false);
 
-  return { truckPosition, lastPosition, isDeviated, resetPosition, resetDeviation };
+  return { truckPosition, lastPosition, isDeviated, showPosition, resetPosition, resetDeviation };
 }

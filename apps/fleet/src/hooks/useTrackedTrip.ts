@@ -1,0 +1,48 @@
+import { useEffect } from "react";
+import { getSupabase } from "../lib/supabase";
+import { getRoutePoints, nextPointIndex } from "../lib/route";
+
+const RETRY_MS = 5000;
+
+type LatLonPosition = { lat: number; lon: number };
+
+interface Trip {
+  start: (fromIndex: number) => void;
+  stop: () => void;
+  showPosition: (position: LatLonPosition) => void;
+}
+
+/**
+ * Enlaza el viaje del navegador con el estado del envío: solo circula en IN_TRANSIT, continúa
+ * desde la última posición que guardó el servidor y se detiene cuando este lo da por entregado.
+ */
+export function useTrackedTrip(trackingId: string | null, status: string | null, trip: Trip): void {
+  const { start, stop, showPosition } = trip;
+
+  useEffect(() => {
+    if (!trackingId || (status !== "IN_TRANSIT" && status !== "DELIVERED")) return undefined;
+
+    let cancelled = false;
+    let retry: ReturnType<typeof setTimeout> | undefined;
+
+    async function open() {
+      const { data, error } = await getSupabase().rpc("get_last_position", { p_tracking_id: trackingId });
+      if (cancelled) return;
+      // Sin saber dónde iba no se arranca: volver a Toledo sería inventar otro viaje.
+      if (error) {
+        retry = setTimeout(() => void open(), RETRY_MS);
+        return;
+      }
+      const position = (data as LatLonPosition[] | null)?.[0] ?? null;
+      if (position) showPosition(position);
+      if (status === "IN_TRANSIT") start(nextPointIndex(getRoutePoints(), position));
+    }
+
+    void open();
+    return () => {
+      cancelled = true;
+      clearTimeout(retry);
+      if (status === "IN_TRANSIT") stop();
+    };
+  }, [trackingId, status, start, stop, showPosition]);
+}

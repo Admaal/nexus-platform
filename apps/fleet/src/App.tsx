@@ -1,4 +1,4 @@
-import { useState, useCallback, useEffect, useRef } from "react";
+import { useState, useCallback } from "react";
 import { useSupabaseRealtime } from "./hooks/useSupabaseRealtime";
 import { useSimulation } from "./hooks/useSimulation";
 import { Sidebar } from "./components/Sidebar";
@@ -7,16 +7,22 @@ import { PackageIcon } from "./components/ui/Icon";
 import type { LogEntry, LogType } from "./types";
 import { orderRef } from "@nexus/domain";
 import { env } from "./lib/env";
-import { shipmentLabel } from "./lib/shipmentStatus";
+import { shipmentLabel, trackingProgress } from "./lib/shipmentStatus";
 import { positionLabel } from "./lib/telemetryChannel";
 import { useShipmentStatus } from "./hooks/useShipmentStatus";
+import { useTrackedTrip } from "./hooks/useTrackedTrip";
 
 let logIdCounter = 0;
+
+const TONES = {
+  done: { dot: "#3b82f6", text: "#1d4ed8" },
+  moving: { dot: "#22c55e", text: "#15803d" },
+  waiting: { dot: "#eab308", text: "#b45309" },
+};
 
 function App() {
   const [alertsLog, setAlertsLog] = useState<LogEntry[]>([]);
   const [sidebarOpen, setSidebarOpen] = useState(false);
-  const autoStarted = useRef(false);
 
   const urlParams = new URLSearchParams(window.location.search);
   const trackingId = urlParams.get("tracking_id") || null;
@@ -28,22 +34,19 @@ function App() {
     setAlertsLog((prev) => [{ id: ++logIdCounter, time, msg, type }, ...prev]);
   }, []);
 
-  const { truckPosition, lastPosition, isDeviated, resetPosition, resetDeviation } =
+  const { truckPosition, lastPosition, isDeviated, showPosition, resetPosition, resetDeviation } =
     useSupabaseRealtime(addLog, trackingId);
 
-  const { isSimulating, isFinished, resumeIndex, toggleSimulation, stopSimulation } =
+  const { isSimulating, isFinished, resumeIndex, startSimulation, toggleSimulation, stopSimulation } =
     useSimulation(addLog, trackingId);
 
-  useEffect(() => {
-    if (trackingId && !autoStarted.current) {
-      autoStarted.current = true;
-      addLog(`Rastreando pedido: ${orderRef(trackingId)}`, "success");
-      
-      setTimeout(() => {
-        toggleSimulation();
-      }, 1500);
-    }
-  }, [trackingId, toggleSimulation, addLog]);
+  useTrackedTrip(trackingId, shipmentStatus, {
+    start: startSimulation,
+    stop: stopSimulation,
+    showPosition,
+  });
+
+  const progress = trackingProgress(shipmentStatus, { isSimulating, isFinished });
 
   const handleToggle = () => {
     if (!isSimulating && resumeIndex === 0) {
@@ -125,17 +128,9 @@ function App() {
             Última posición: <strong>{positionLabel(lastPosition)}</strong>
           </p>
           <div className="tracking-card__status" role="status" aria-live="polite">
-            <span
-              className="tracking-card__dot"
-              style={{
-                backgroundColor: isFinished ? "#3b82f6" : (isSimulating ? "#22c55e" : "#eab308"),
-              }}
-            />
-            <span
-              className="tracking-card__label"
-              style={{ color: isFinished ? "#1d4ed8" : (isSimulating ? "#15803d" : "#b45309") }}
-            >
-              {isFinished ? "¡Pedido Entregado con éxito!" : (isSimulating ? "En tránsito hacia Peligros" : "Preparando ruta...")}
+            <span className="tracking-card__dot" style={{ backgroundColor: TONES[progress.tone].dot }} />
+            <span className="tracking-card__label" style={{ color: TONES[progress.tone].text }}>
+              {progress.label}
             </span>
           </div>
           <a className="tracking-card__link" href={env.STORE_URL}>
