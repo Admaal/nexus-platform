@@ -1,0 +1,121 @@
+// @vitest-environment jsdom
+import { act, cleanup, renderHook } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { getRoutePoints } from "../lib/route";
+import { useSimulation } from "./useSimulation";
+
+vi.mock("../lib/env", () => ({
+  env: { TELEMETRY_INGEST_URL: "http://ingest.test", TRUCK_ID: "demo-truck-1" },
+}));
+
+const route = getRoutePoints();
+let sentAt: number[] = [];
+let sent: [number, number][] = [];
+let respond: () => Response;
+
+const advance = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+
+function setup() {
+  const addLog = vi.fn();
+  return renderHook(() => useSimulation(addLog, null));
+}
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  sentAt = [];
+  sent = [];
+  respond = () => new Response("{}", { status: 200 });
+  vi.stubGlobal("fetch", async (_url: string, init: RequestInit) => {
+    const { location } = JSON.parse(String(init.body)) as { location: { lat: number; lon: number } };
+    sentAt.push(Date.now());
+    sent.push([location.lat, location.lon]);
+    return respond();
+  });
+});
+
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
+
+describe("useSimulation: un solo bucle de envío", () => {
+  it("AC-01: pausar y reanudar antes de 2 s no duplica el bucle", async () => {
+    const { result } = setup();
+    act(() => void result.current.toggleSimulation());
+    await advance(500);
+    act(() => void result.current.toggleSimulation()); // pausa
+    await advance(500);
+    act(() => void result.current.toggleSimulation()); // reanuda
+    await advance(19_000);
+
+    expect(sent.length).toBe(11); // t = 0, 2, 4 … 20 s
+    const gaps = sentAt.slice(1).map((t, i) => t - (sentAt[i] ?? 0));
+    expect(Math.min(...gaps)).toBeGreaterThanOrEqual(2000);
+  });
+
+  it("AC-03: al reanudar sigue por el punto siguiente sin repetir el enviado", async () => {
+    const { result } = setup();
+    act(() => void result.current.toggleSimulation());
+    await advance(2500);
+    act(() => void result.current.toggleSimulation());
+    await advance(5000);
+    act(() => void result.current.toggleSimulation());
+    await advance(2000);
+
+    expect(sent).toEqual(route.slice(0, sent.length));
+    expect(sent.length).toBeGreaterThan(2);
+  });
+
+  it.each([
+    ["pausar", (r: ReturnType<typeof useSimulation>) => r.toggleSimulation()],
+    ["resetear", (r: ReturnType<typeof useSimulation>) => r.stopSimulation()],
+  ])("AC-02: %s corta los envíos", async (_label, stop) => {
+    const { result } = setup();
+    act(() => void result.current.toggleSimulation());
+    await advance(500);
+    act(() => void stop(result.current));
+    await advance(10_000);
+
+    expect(sent.length).toBe(1);
+  });
+
+  it("AC-02: desmontar corta los envíos", async () => {
+    const { result, unmount } = setup();
+    act(() => void result.current.toggleSimulation());
+    await advance(500);
+    unmount();
+    await advance(10_000);
+
+    expect(sent.length).toBe(1);
+  });
+
+  it("AC-02: desmontar cancela los reintentos pendientes", async () => {
+    respond = () => new Response("error", { status: 503 });
+    const { result, unmount } = setup();
+    act(() => void result.current.toggleSimulation());
+    await advance(500);
+    unmount();
+    await advance(10_000);
+
+    expect(sent.length).toBe(1);
+  });
+
+  it("AC-10: puede empezar en un punto de la ruta que no sea el primero", async () => {
+    const { result } = setup();
+    act(() => void result.current.startSimulation(10));
+    await advance(100);
+
+    expect(sent).toEqual([route[10]]);
+  });
+
+  it("al enviar el último punto termina y deja de enviar", async () => {
+    const { result } = setup();
+    act(() => void result.current.startSimulation(route.length - 2));
+    await advance(10_000);
+
+    expect(sent).toEqual(route.slice(-2));
+    expect(result.current.isFinished).toBe(true);
+    expect(result.current.isSimulating).toBe(false);
+  });
+});
