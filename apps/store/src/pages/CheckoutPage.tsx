@@ -75,6 +75,7 @@ export function CheckoutPage({ cart, orders }: { cart: Cart; orders: Orders }) {
         <div className="container checkout-empty">
           <CartIcon className="checkout-empty__icon" />
           <h2>Tu carrito está vacío</h2>
+          {cart.notice && <p className="cart-notice" role="status">{cart.notice}</p>}
           <Button variant="primary" onClick={() => navigate("/")}>Volver a la tienda</Button>
         </div>
         <CartDrawer
@@ -84,6 +85,7 @@ export function CheckoutPage({ cart, orders }: { cart: Cart; orders: Orders }) {
           total={cart.total}
           onRemove={cart.removeItem}
           onUpdateQuantity={cart.updateQuantity}
+          notice={cart.notice}
         />
         <OrdersDrawer
           isOpen={ordersOpen}
@@ -170,6 +172,7 @@ export function CheckoutPage({ cart, orders }: { cart: Cart; orders: Orders }) {
 
         <aside className="checkout-summary">
           <h2 className="checkout-summary__title">Resumen del pedido</h2>
+          {cart.notice && <p className="cart-notice" role="status">{cart.notice}</p>}
           <div className="checkout-items">
             {cart.items.map((item) => {
               const image = getProductImageSources(item.name);
@@ -207,6 +210,7 @@ export function CheckoutPage({ cart, orders }: { cart: Cart; orders: Orders }) {
         total={cart.total}
         onRemove={cart.removeItem}
         onUpdateQuantity={cart.updateQuantity}
+        notice={cart.notice}
       />
       <OrdersDrawer
         isOpen={ordersOpen}

@@ -67,6 +67,7 @@ export function StorePage({ cart, orders }: { cart: Cart; orders: Orders }) {
         total={cart.total}
         onRemove={cart.removeItem}
         onUpdateQuantity={cart.updateQuantity}
+        notice={cart.notice}
       />
       <OrdersDrawer
         isOpen={ordersOpen}

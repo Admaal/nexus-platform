@@ -4,6 +4,7 @@ import {
   cartItemCount,
   cartTotalCents,
   MAX_LINE_QUANTITY,
+  refreshCart,
   removeFromCart,
   updateQuantity,
 } from './cart'
@@ -86,5 +87,46 @@ describe('totales', () => {
     expect(cartTotalCents([{ price: 0.1, quantity: 1 }, { price: 0.2, quantity: 1 }])).toBe(30)
     expect(cartTotalCents([{ price: 189.5, quantity: 2 }, { price: 95, quantity: 1 }])).toBe(47400)
     expect(cartTotalCents([])).toBe(0)
+  })
+})
+
+describe('refreshCart', () => {
+  const lines = [{ ...keyboard, quantity: 2 }, { ...mouse, quantity: 1 }]
+
+  it('toma el precio del catálogo conservando la cantidad y dice qué cambió', () => {
+    const result = refreshCart(lines, [{ ...keyboard, price: 199.5 }, mouse])
+
+    expect(result.items).toEqual([{ ...keyboard, price: 199.5, quantity: 2 }, { ...mouse, quantity: 1 }])
+    expect(result.repriced).toEqual([{ ...keyboard, price: 199.5, quantity: 2 }])
+    expect(result.removed).toEqual([])
+  })
+
+  it('quita lo que ya no está en el catálogo', () => {
+    const result = refreshCart(lines, [mouse])
+
+    expect(result.items).toEqual([{ ...mouse, quantity: 1 }])
+    expect(result.removed).toEqual([{ ...keyboard, quantity: 2 }])
+    expect(result.repriced).toEqual([])
+  })
+
+  it('actualiza un nombre cambiado sin contarlo como cambio de precio', () => {
+    const result = refreshCart(lines, [{ ...keyboard, name: 'Teclado 2' }, mouse])
+
+    expect(result.items[0]).toEqual({ ...keyboard, name: 'Teclado 2', quantity: 2 })
+    expect(result.repriced).toEqual([])
+  })
+
+  it('devuelve el mismo carrito si no cambia nada', () => {
+    const result = refreshCart(lines, [mouse, keyboard])
+
+    expect(result.items).toBe(lines)
+    expect(result.repriced).toEqual([])
+    expect(result.removed).toEqual([])
+  })
+
+  it('compara en céntimos: un resto de coma flotante no es un cambio', () => {
+    const stored = [{ id: 'f', name: 'Funda', price: 0.1 + 0.2, quantity: 1 }]
+
+    expect(refreshCart(stored, [{ id: 'f', name: 'Funda', price: 0.3 }]).items).toBe(stored)
   })
 })
