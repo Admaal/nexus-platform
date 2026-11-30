@@ -158,7 +158,7 @@ curl -X POST http://127.0.0.1:54321/functions/v1/order-worker -H "X-API-Key: loc
 | `npm test` | Dominio (54), tienda (33) y fleet (8) con Vitest y Testing Library |
 | `npm run mutation` | Mutation testing del dominio con Stryker; rompe por debajo del 75 % (hoy 100 %) |
 | `npm run typecheck` | TypeScript estricto en apps, dominio, Edge Functions y E2E |
-| `npm run test:db` | pgTAP: RLS, permisos, cola, DLQ, redrive y rate limit (35) |
+| `npm run test:db` | pgTAP: RLS, permisos, Storage, cola, DLQ, redrive y rate limit (43) |
 | `node scripts/e2e-events.mjs` | Integración del worker: cola, pasos, idempotencia, factura firmada y telemetría |
 | `npm run test:e2e` | Playwright: compra → factura → seguimiento, y auditoría axe WCAG 2.1 AA |
 
