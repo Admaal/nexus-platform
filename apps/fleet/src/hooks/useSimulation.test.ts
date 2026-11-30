@@ -149,6 +149,47 @@ describe("useSimulation: un solo bucle de envío", () => {
     expect(sent).toEqual([route[0], route[1]]);
   });
 
+  /** El primer envío no responde nunca (salvo que lo aborten); los siguientes sí. */
+  function hangFirstRequest() {
+    let hung = false;
+    vi.stubGlobal("fetch", (_url: string, init: RequestInit) => {
+      const { location } = JSON.parse(String(init.body)) as { location: { lat: number; lon: number } };
+      sent.push([location.lat, location.lon]);
+      if (hung) return Promise.resolve(new Response("{}", { status: 200 }));
+      hung = true;
+      return new Promise<Response>((_resolve, reject) => {
+        init.signal?.addEventListener("abort", () => reject(new Error("abortada")));
+      });
+    });
+  }
+
+  it("un envío sin respuesta en 10 s cuenta como fallo y se reintenta", async () => {
+    hangFirstRequest();
+    const { result } = setup();
+    act(() => void result.current.toggleSimulation());
+    await advance(9000);
+    expect(sent).toEqual([route[0]]);
+
+    await advance(3000);
+    expect(sent.slice(0, 2)).toEqual([route[0], route[0]]);
+  });
+
+  it.each([
+    ["reanudar", (r: ReturnType<typeof useSimulation>) => r.toggleSimulation()],
+    ["resetear", (r: ReturnType<typeof useSimulation>) => r.stopSimulation()],
+  ])("con un envío colgado, %s no deja el viaje parado", async (_label, action) => {
+    hangFirstRequest();
+    const { result } = setup();
+    act(() => void result.current.toggleSimulation());
+    await advance(100);
+    act(() => void result.current.toggleSimulation()); // pausa
+    act(() => void action(result.current));
+    if (!result.current.isSimulating) act(() => void result.current.toggleSimulation());
+    await advance(11_000);
+
+    expect(sent.slice(0, 2)).toEqual([route[0], route[0]]);
+  });
+
   it("AC-10: puede empezar en un punto de la ruta que no sea el primero", async () => {
     const { result } = setup();
     act(() => void result.current.startSimulation(10));

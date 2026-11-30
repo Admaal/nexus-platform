@@ -6,6 +6,7 @@ import type { AddLog } from "../types";
 const TELEMETRY_INGEST_URL = env.TELEMETRY_INGEST_URL;
 const MAX_RETRIES = 3;
 const PING_INTERVAL_MS = 2000;
+const REQUEST_TIMEOUT_MS = 10_000;
 
 /** Espera `ms`; termina antes si se cancela el viaje. */
 function sleep(ms: number, signal: AbortSignal): Promise<void> {
@@ -21,6 +22,20 @@ function sleep(ms: number, signal: AbortSignal): Promise<void> {
   });
 }
 
+/** Sin respuesta a tiempo cuenta como fallo: una petición colgada pararía el viaje. */
+async function fetchWithTimeout(url: string, options: RequestInit): Promise<Response> {
+  const timeout = new AbortController();
+  const timer = setTimeout(
+    () => timeout.abort(new Error(`sin respuesta en ${REQUEST_TIMEOUT_MS / 1000} s`)),
+    REQUEST_TIMEOUT_MS,
+  );
+  try {
+    return await fetch(url, { ...options, signal: timeout.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /** Reintenta con backoff; devuelve false si el viaje se cancela antes de que se acepte. */
 async function postWithRetry(
   url: string,
@@ -31,7 +46,7 @@ async function postWithRetry(
   for (let attempt = 1; !signal.aborted; attempt++) {
     try {
       onAttempt();
-      const response = await fetch(url, options);
+      const response = await fetchWithTimeout(url, options);
       if (response.ok) return true;
       throw new Error(`HTTP ${response.status} ${response.statusText}`);
     } catch (err) {
@@ -111,7 +126,7 @@ export function useSimulation(addLog: AddLog, trackingId: string | null) {
       setIsSimulating(true);
       setIsFinished(false);
 
-      // La pausa no aborta la petición en curso: se espera para no repetir su punto.
+      // La pausa no aborta la petición en curso: se espera (como mucho el timeout) para no repetir su punto.
       await sendingRef.current;
       if (run.signal.aborted) return;
 
