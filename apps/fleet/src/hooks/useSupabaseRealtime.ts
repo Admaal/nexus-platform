@@ -39,9 +39,9 @@ export function useSupabaseRealtime(addLog: AddLog, trackingId: string | null) {
 
   const truckPosition: LatLon = lastPosition ? [lastPosition.lat, lastPosition.lon] : STARTING_POINT;
 
-  // Posición guardada al abrir el enlace; una que llegue en vivo tiene prioridad.
+  // Posición guardada en el servidor: se aplica al abrir y al entregarse, por si en vivo no llegó.
   const showPosition = useCallback(({ lat, lon }: { lat: number; lon: number }) => {
-    setLastPosition((current) => current ?? { lat, lon, isDeviated: false });
+    setLastPosition({ lat, lon, isDeviated: false });
   }, []);
 
   const resetPosition = () => {

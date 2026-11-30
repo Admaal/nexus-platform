@@ -21,18 +21,25 @@ function sleep(ms: number, signal: AbortSignal): Promise<void> {
   });
 }
 
-/** Reintenta con backoff; deja de reintentar si se cancela el viaje. */
-async function postWithRetry(url: string, options: RequestInit, signal: AbortSignal): Promise<void> {
+/** Reintenta con backoff; devuelve false si el viaje se cancela antes de que se acepte. */
+async function postWithRetry(
+  url: string,
+  options: RequestInit,
+  signal: AbortSignal,
+  onAttempt: () => void,
+): Promise<boolean> {
   for (let attempt = 1; !signal.aborted; attempt++) {
     try {
+      onAttempt();
       const response = await fetch(url, options);
-      if (response.ok) return;
+      if (response.ok) return true;
       throw new Error(`HTTP ${response.status} ${response.statusText}`);
     } catch (err) {
       if (attempt === MAX_RETRIES) throw err;
     }
     await sleep(1000 * Math.pow(2, attempt - 1), signal);
   }
+  return false;
 }
 
 export function useSimulation(addLog: AddLog, trackingId: string | null) {
@@ -41,7 +48,9 @@ export function useSimulation(addLog: AddLog, trackingId: string | null) {
   const [resumeIndex, setResumeIndex] = useState(0);
   // Un solo viaje a la vez: cancelar su AbortController corta el bucle y sus esperas.
   const runRef = useRef<AbortController | null>(null);
-  const nextIndexRef = useRef(0);
+  // Un reset cambia el objeto: un envío en vuelo del viaje anterior ya no mueve el nuevo.
+  const tripRef = useRef({ next: 0 });
+  const sendingRef = useRef<Promise<void>>(Promise.resolve());
   const lastSentAtRef = useRef(0);
 
   const activeTruckId = trackingId || env.TRUCK_ID;
@@ -54,70 +63,90 @@ export function useSimulation(addLog: AddLog, trackingId: string | null) {
 
   useEffect(() => cancelRun, [cancelRun]);
 
+  const sendPoint = useCallback(
+    async (index: number, signal: AbortSignal) => {
+      const trip = tripRef.current;
+      const points = getRoutePoints();
+      const point = points[index];
+      if (!point) return;
+      const [lat, lon] = point;
+
+      try {
+        const accepted = await postWithRetry(
+          TELEMETRY_INGEST_URL,
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              truck_id: activeTruckId,
+              location: { lon, lat },
+              timestamp: new Date().toISOString(),
+            }),
+          },
+          signal,
+          () => {
+            lastSentAtRef.current = Date.now();
+          },
+        );
+        // Cancelado sin aceptar: el punto queda pendiente para la reanudación.
+        if (!accepted) return;
+      } catch (error) {
+        addLog(
+          `Ping ${index + 1}/${points.length} — Error de red tras ${MAX_RETRIES} intentos: ${error instanceof Error ? error.message : String(error)}`,
+          "warning",
+        );
+      }
+      trip.next = index + 1;
+    },
+    [addLog, activeTruckId],
+  );
+
   const startSimulation = useCallback(
-    async (fromIndex: number = nextIndexRef.current) => {
+    async (fromIndex?: number) => {
       runRef.current?.abort();
       const run = new AbortController();
       runRef.current = run;
+      if (fromIndex !== undefined) tripRef.current = { next: fromIndex };
+      const trip = tripRef.current;
       setIsSimulating(true);
       setIsFinished(false);
 
-      const points = getRoutePoints();
-      nextIndexRef.current = fromIndex;
-      if (fromIndex === 0) {
+      // La pausa no aborta la petición en curso: se espera para no repetir su punto.
+      await sendingRef.current;
+      if (run.signal.aborted) return;
+
+      const total = getRoutePoints().length;
+      if (trip.next === 0) {
         addLog("Telemetría activada. Viaje iniciado desde Toledo.", "success");
-      } else if (fromIndex < points.length) {
-        addLog(`Viaje reanudado desde el punto ${fromIndex + 1}/${points.length}.`, "info");
+      } else if (trip.next < total) {
+        addLog(`Viaje reanudado desde el punto ${trip.next + 1}/${total}.`, "info");
       }
 
-      for (let i = fromIndex; i < points.length; i++) {
-        // El ritmo se respeta aunque se pause y reanude seguido.
+      while (trip.next < total) {
+        // El ritmo se respeta aunque se pause y reanude seguido, o haya reintentos.
         const wait = lastSentAtRef.current + PING_INTERVAL_MS - Date.now();
         if (wait > 0) await sleep(wait, run.signal);
-        const point = points[i];
-        if (run.signal.aborted || !point) return;
+        if (run.signal.aborted) return;
 
-        const [lat, lon] = point;
-        lastSentAtRef.current = Date.now();
-        nextIndexRef.current = i + 1;
-
-        try {
-          await postWithRetry(
-            TELEMETRY_INGEST_URL,
-            {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({
-                truck_id: activeTruckId,
-                location: { lon, lat },
-                timestamp: new Date().toISOString(),
-              }),
-            },
-            run.signal,
-          );
-        } catch (error) {
-          addLog(
-            `Ping ${i + 1}/${points.length} — Error de red tras ${MAX_RETRIES} intentos: ${error instanceof Error ? error.message : String(error)}`,
-            "warning",
-          );
-        }
+        sendingRef.current = sendPoint(trip.next, run.signal);
+        await sendingRef.current;
         if (run.signal.aborted) return;
       }
 
       addLog("Destino alcanzado: Peligros (Granada). Vehículo estacionado.", "success");
       runRef.current = null;
-      nextIndexRef.current = 0;
+      tripRef.current = { next: 0 };
       setResumeIndex(0);
       setIsSimulating(false);
       setIsFinished(true);
     },
-    [addLog, activeTruckId],
+    [addLog, sendPoint],
   );
 
   const toggleSimulation = useCallback(() => {
     if (runRef.current) {
       cancelRun();
-      setResumeIndex(nextIndexRef.current);
+      setResumeIndex(tripRef.current.next);
       addLog("Viaje pausado por el operador.", "info");
       return;
     }
@@ -127,7 +156,7 @@ export function useSimulation(addLog: AddLog, trackingId: string | null) {
   const stopSimulation = useCallback(() => {
     cancelRun();
     setIsFinished(false);
-    nextIndexRef.current = 0;
+    tripRef.current = { next: 0 };
     setResumeIndex(0);
   }, [cancelRun]);
 

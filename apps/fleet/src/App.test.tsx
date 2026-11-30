@@ -148,6 +148,17 @@ describe("seguimiento de un pedido", () => {
     expect(screen.getByText(DELIVERED_TEXT)).toBeTruthy();
   });
 
+  it("AC-12: al entregarse, el marcador va a la última posición aunque no llegara en vivo", async () => {
+    server.lastPosition = at(10);
+    render(<App />);
+    await advance(1000);
+    server.status = "DELIVERED";
+    server.lastPosition = at(route.length - 1);
+    await advance(6000);
+
+    expect(screen.getByTestId("map").textContent).toBe(route.at(-1)!.join(","));
+  });
+
   it("deja de enviar cuando el envío pasa a entregado a mitad de viaje", async () => {
     render(<App />);
     await advance(4500);

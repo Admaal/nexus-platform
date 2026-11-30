@@ -14,7 +14,8 @@ CREATE OR REPLACE FUNCTION public.mark_shipment_delivered()
 RETURNS trigger
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = ''
+-- PostGIS puede estar en extensions o en public según el proyecto: se resuelve por search_path.
+SET search_path = public, extensions
 AS $$
 BEGIN
   -- El camión de demo no es un pedido: no tiene envío.
@@ -28,9 +29,9 @@ BEGIN
    WHERE s.order_id = NEW.truck_id::uuid
      AND s.status = 'IN_TRANSIT'
      AND r.id = 'toledo-peligros'
-     AND extensions.ST_DWithin(
-       extensions.ST_SetSRID(extensions.ST_Point(NEW.lon, NEW.lat), 4326)::extensions.geography,
-       extensions.ST_EndPoint(r.path::extensions.geometry)::extensions.geography,
+     AND ST_DWithin(
+       ST_SetSRID(ST_Point(NEW.lon, NEW.lat), 4326)::geography,
+       ST_EndPoint(r.path::geometry)::geography,
        500
      );
   RETURN NULL;
