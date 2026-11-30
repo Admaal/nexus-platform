@@ -157,7 +157,7 @@ curl -X POST http://127.0.0.1:54321/functions/v1/order-worker -H "X-API-Key: loc
 
 | Comando | Qué comprueba |
 | --- | --- |
-| `npm test` | Dominio (64), tienda (45) y fleet (19) con Vitest y Testing Library |
+| `npm test` | Dominio (75), tienda (45) y fleet (19) con Vitest y Testing Library |
 | `npm run mutation` | Mutation testing del dominio con Stryker; rompe por debajo del 75 % (hoy 100 %) |
 | `npm run typecheck` | TypeScript estricto en apps, dominio, Edge Functions y E2E |
 | `npm run test:db` | pgTAP: RLS, permisos, Storage, cola, DLQ, redrive, límites, retención y privacidad de la telemetría (114) |
