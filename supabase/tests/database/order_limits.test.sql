@@ -1,5 +1,5 @@
 BEGIN;
-SELECT plan(28);
+SELECT plan(30);
 
 -- El tope global cuenta todos los pedidos: se parte de cero (la transaccion se revierte).
 DELETE FROM public.orders;
@@ -59,6 +59,12 @@ INSERT INTO t_sql VALUES
   ('dir_201',       pg_temp.call('Ada', 'v@test.local', repeat('c', 201))),
   ('dir_ctrl',      pg_temp.call('Ada', 'v@test.local', E'Calle 1\tbis')),
   ('uno',           pg_temp.call('Ada', 'uno@test.local', 'Calle 1')),
+  ('cantidad_100',  format('SELECT public.place_order(%L::jsonb, %L, %L, %L)',
+                      '[{"product_id":"00000000-0000-0000-0001-000000000001","quantity":100}]',
+                      'Ada', 'v@test.local', 'Calle 1')),
+  ('cantidad_101',  format('SELECT public.place_order(%L::jsonb, %L, %L, %L)',
+                      '[{"product_id":"00000000-0000-0000-0001-000000000001","quantity":101}]',
+                      'Ada', 'v@test.local', 'Calle 1')),
   ('victima',       pg_temp.call('Ada', 'Victima@Test.local', 'Calle 1'));
 
 -- ===== tamaño y formato =====
@@ -77,6 +83,12 @@ SELECT throws_ok((SELECT q FROM t_sql WHERE k = 'dir_201'), '22023', 'INVALID_AD
 SELECT throws_ok((SELECT q FROM t_sql WHERE k = 'dir_ctrl'), '22023', 'INVALID_ADDRESS', 'direccion con tabulador se rechaza');
 SELECT lives_ok((SELECT q FROM t_sql WHERE k = 'limites_min'), 'los minimos exactos se aceptan');
 SELECT lives_ok((SELECT q FROM t_sql WHERE k = 'limites_max'), 'los maximos exactos se aceptan');
+RESET ROLE;
+DELETE FROM public.orders;
+
+SELECT pg_temp.as_user('aaaaaaaa-0000-0000-0000-000000000001');
+SELECT throws_ok((SELECT q FROM t_sql WHERE k = 'cantidad_101'), '22023', 'INVALID_QUANTITY', '101 unidades se rechazan');
+SELECT lives_ok((SELECT q FROM t_sql WHERE k = 'cantidad_100'), '100 unidades se aceptan');
 RESET ROLE;
 DELETE FROM public.orders;
 
