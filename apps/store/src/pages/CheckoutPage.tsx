@@ -3,6 +3,7 @@ import { useNavigate } from "react-router-dom";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import * as z from "zod";
+import { ORDER_LIMITS } from "@nexus/domain";
 import { Navbar } from "../components/layout/Navbar";
 import { Button } from "../components/ui/Button";
 import { ResponsiveImage } from "../components/ui/ResponsiveImage";
@@ -14,9 +15,20 @@ import type { Cart } from "../hooks/useCart";
 import type { Orders } from "../hooks/useOrders";
 
 const checkoutSchema = z.object({
-  name: z.string().min(2, "El nombre debe tener al menos 2 caracteres"),
-  email: z.string().email("Correo electrónico inválido"),
-  address: z.string().min(5, "La dirección es obligatoria y debe ser real"),
+  name: z
+    .string()
+    .trim()
+    .min(ORDER_LIMITS.name.min, "El nombre debe tener al menos 2 caracteres")
+    .max(ORDER_LIMITS.name.max, "El nombre admite como máximo 80 caracteres"),
+  email: z
+    .string()
+    .email("Correo electrónico inválido")
+    .max(ORDER_LIMITS.email.max, "El correo admite como máximo 254 caracteres"),
+  address: z
+    .string()
+    .trim()
+    .min(ORDER_LIMITS.address.min, "La dirección es obligatoria y debe ser real")
+    .max(ORDER_LIMITS.address.max, "La dirección admite como máximo 200 caracteres"),
 });
 
 type CheckoutFormData = z.infer<typeof checkoutSchema>;
@@ -97,6 +109,7 @@ export function CheckoutPage({ cart, orders }: { cart: Cart; orders: Orders }) {
                 className={`form-input ${errors.name ? "form-input--error" : ""}`}
                 placeholder="Ada Lovelace"
                 autoComplete="name"
+                maxLength={ORDER_LIMITS.name.max}
                 {...register("name")}
               />
               {errors.name && <p className="form-error">{errors.name.message}</p>}
@@ -110,6 +123,7 @@ export function CheckoutPage({ cart, orders }: { cart: Cart; orders: Orders }) {
                 className={`form-input ${errors.email ? "form-input--error" : ""}`}
                 placeholder="ada@mail.com"
                 autoComplete="email"
+                maxLength={ORDER_LIMITS.email.max}
                 {...register("email")}
               />
               {errors.email && <p className="form-error">{errors.email.message}</p>}
@@ -123,6 +137,7 @@ export function CheckoutPage({ cart, orders }: { cart: Cart; orders: Orders }) {
                 className={`form-input ${errors.address ? "form-input--error" : ""}`}
                 placeholder="Calle Mayor 1, 28001 Madrid"
                 autoComplete="street-address"
+                maxLength={ORDER_LIMITS.address.max}
                 {...register("address")}
               />
               {errors.address && <p className="form-error">{errors.address.message}</p>}
@@ -131,7 +146,7 @@ export function CheckoutPage({ cart, orders }: { cart: Cart; orders: Orders }) {
             <div className="checkout__privacy-wrap">
               <p className="checkout__privacy-notice">
                 <InfoIcon className="icon--inline" /> <strong>Privacidad:</strong> Al usar este portfolio, aceptas que los datos introducidos (nombre, email, dirección)
-                se guarden temporalmente en una base de datos pública de prueba. <strong>Usa datos ficticios.</strong>
+                se guarden en una base de datos pública de prueba y se borran a los 30 días. <strong>Usa datos ficticios.</strong>
               </p>
             </div>
 

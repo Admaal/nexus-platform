@@ -43,19 +43,19 @@ SELECT is(
   '19.99',
   'el snapshot guarda el precio del catálogo');
 
-SELECT throws_ok($$SELECT public.place_order('[]'::jsonb,'A','a@test.local','x')$$,
+SELECT throws_ok($$SELECT public.place_order('[]'::jsonb,'Ada','a@test.local','Calle 1')$$,
   '22023', 'EMPTY_ORDER', 'pedido vacío');
 
 SELECT throws_ok(
-  $$SELECT public.place_order('[{"product_id":"00000000-0000-0000-0000-0000000000ff","quantity":1}]'::jsonb,'A','a@test.local','x')$$,
+  $$SELECT public.place_order('[{"product_id":"00000000-0000-0000-0000-0000000000ff","quantity":1}]'::jsonb,'Ada','a@test.local','Calle 1')$$,
   '22023', 'UNKNOWN_PRODUCT', 'producto inexistente');
 
 SELECT throws_ok(
-  $$SELECT public.place_order('[{"product_id":"00000000-0000-0000-0000-0000000000a1","quantity":0}]'::jsonb,'A','a@test.local','x')$$,
+  $$SELECT public.place_order('[{"product_id":"00000000-0000-0000-0000-0000000000a1","quantity":0}]'::jsonb,'Ada','a@test.local','Calle 1')$$,
   '22023', 'INVALID_QUANTITY', 'cantidad cero');
 
 SELECT throws_ok(
-  $$SELECT public.place_order('[{"product_id":"00000000-0000-0000-0000-0000000000a1","quantity":1.5}]'::jsonb,'A','a@test.local','x')$$,
+  $$SELECT public.place_order('[{"product_id":"00000000-0000-0000-0000-0000000000a1","quantity":1.5}]'::jsonb,'Ada','a@test.local','Calle 1')$$,
   '22023', 'INVALID_QUANTITY', 'cantidad no entera');
 
 SELECT throws_ok(
@@ -84,7 +84,7 @@ RESET ROLE;
 SET LOCAL ROLE anon;
 
 SELECT throws_ok(
-  $$SELECT public.place_order('[{"product_id":"00000000-0000-0000-0000-0000000000a1","quantity":1}]'::jsonb,'A','a@test.local','x')$$,
+  $$SELECT public.place_order('[{"product_id":"00000000-0000-0000-0000-0000000000a1","quantity":1}]'::jsonb,'Ada','a@test.local','Calle 1')$$,
   '42501', NULL, 'anon no puede ejecutar place_order');
 
 RESET ROLE;

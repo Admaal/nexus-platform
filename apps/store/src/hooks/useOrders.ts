@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { supabase } from "../lib/supabase";
+import { orderErrorMessage } from "../lib/orderErrors";
 import { useAuth } from "../contexts/AuthContext";
 import type { OrderStep } from "@nexus/domain";
 import type { CartItem, CustomerInfo, Order } from "../types";
@@ -106,7 +107,7 @@ export function useOrders() {
       });
 
       if (rpcError) {
-        return { error: rpcError };
+        return { error: { message: orderErrorMessage(rpcError.message) } };
       }
 
       const { data, error: readError } = await supabase
@@ -133,7 +134,7 @@ export function useOrders() {
   /** Pide al servidor que vuelva a procesar el pedido (solo el propietario). */
   const retryProcessOrder = useCallback(async (orderId: string) => {
     const { error } = await supabase.rpc("request_order_processing", { p_order_id: orderId });
-    if (error) return { data: null, error: { message: error.message } };
+    if (error) return { data: null, error: { message: orderErrorMessage(error.message) } };
     await fetchOrders();
     return { data: { requested: true }, error: null };
   }, [fetchOrders]);

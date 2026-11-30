@@ -81,6 +81,29 @@ describe("CheckoutPage", () => {
     expect(createOrder).not.toHaveBeenCalled();
   });
 
+  it("limita los campos como el servidor y avisa de cuándo se borran los datos", () => {
+    renderCheckout(makeCart([item]), makeOrders(vi.fn()));
+
+    expect(screen.getByLabelText("Nombre completo")).toHaveAttribute("maxlength", "80");
+    expect(screen.getByLabelText("Correo electrónico")).toHaveAttribute("maxlength", "254");
+    expect(screen.getByLabelText("Dirección de envío")).toHaveAttribute("maxlength", "200");
+    expect(screen.getByText(/se borran a los 30 días/)).toBeInTheDocument();
+  });
+
+  it("no acepta un nombre o una dirección rellenos solo de espacios", async () => {
+    const createOrder = vi.fn();
+    renderCheckout(makeCart([item]), makeOrders(createOrder));
+
+    await userEvent.type(screen.getByLabelText("Nombre completo"), "  A  ");
+    await userEvent.type(screen.getByLabelText("Correo electrónico"), "ada@mail.com");
+    await userEvent.type(screen.getByLabelText("Dirección de envío"), "      ");
+    await userEvent.click(screen.getByRole("button", { name: /Confirmar Pedido/ }));
+
+    expect(await screen.findByText("El nombre debe tener al menos 2 caracteres")).toBeInTheDocument();
+    expect(screen.getByText("La dirección es obligatoria y debe ser real")).toBeInTheDocument();
+    expect(createOrder).not.toHaveBeenCalled();
+  });
+
   it("crea el pedido con los datos del formulario, vacía el carrito y vuelve a la tienda", async () => {
     const createOrder = vi.fn<Orders["createOrder"]>(() => Promise.resolve({ error: null }));
     const cart = makeCart([item]);

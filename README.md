@@ -109,6 +109,7 @@ flowchart LR
 | [Facturas privadas con URL firmada](docs/adr/0006-facturas-privadas.md) | No basta el UUID para descargar datos personales | Los enlaces caducan |
 | [Telemetría por canal privado](docs/adr/0007-telemetria-publica.md) | Solo quien conoce el `tracking_id` ve el recorrido; un secreto en el navegador no protege nada | Quien conoce un id puede escribir telemetría, con límite |
 | [Tokens de diseño y axe en CI](docs/adr/0008-tokens-y-accesibilidad.md) | La accesibilidad no se degrada sin que falle el CI | axe no sustituye una revisión manual |
+| [Límites y retención](docs/adr/0009-limites-y-retencion.md) | La demo es pública y el login anónimo | Los datos caducan y un abusador puede agotar el cupo diario |
 
 El índice completo está en [`docs/adr`](docs/adr/README.md).
 
@@ -156,11 +157,11 @@ curl -X POST http://127.0.0.1:54321/functions/v1/order-worker -H "X-API-Key: loc
 
 | Comando | Qué comprueba |
 | --- | --- |
-| `npm test` | Dominio (54), tienda (33) y fleet (19) con Vitest y Testing Library |
+| `npm test` | Dominio (64), tienda (45) y fleet (19) con Vitest y Testing Library |
 | `npm run mutation` | Mutation testing del dominio con Stryker; rompe por debajo del 75 % (hoy 100 %) |
 | `npm run typecheck` | TypeScript estricto en apps, dominio, Edge Functions y E2E |
-| `npm run test:db` | pgTAP: RLS, permisos, Storage, cola, DLQ, redrive, rate limit y privacidad de la telemetría (55) |
-| `node scripts/e2e-events.mjs` | Integración del worker: cola, pasos, idempotencia, factura firmada, telemetría y su canal en vivo |
+| `npm run test:db` | pgTAP: RLS, permisos, Storage, cola, DLQ, redrive, límites, retención y privacidad de la telemetría (114) |
+| `node scripts/e2e-events.mjs` | Integración del worker: cola, pasos, idempotencia, factura firmada, telemetría y su canal en vivo, límite de pedidos y purga |
 | `npm run test:e2e` | Playwright: compra → factura → seguimiento, y auditoría axe WCAG 2.1 AA |
 
 `scripts/gates.ps1 full` ejecuta lint, typecheck, tests, builds y mutation, como los hooks. El CI corre todo lo anterior en tres jobs (`gates`, `db-tests`, `e2e`) y un job agregador, `Gate obligatorio`.
@@ -203,7 +204,8 @@ Pasos para Vercel y Supabase en [`docs/DEPLOY.md`](docs/DEPLOY.md).
 ## Limitaciones conocidas
 
 - Entrega «al menos una vez»: si el worker cae tras enviar el correo y antes de registrar el paso, el correo puede repetirse.
-- Sin panel de administración de la DLQ: cada usuario ve el motivo del fallo de sus pedidos y puede reprocesarlos.
+- Sin panel de administración de la DLQ: cada usuario ve el motivo del fallo de sus pedidos y puede reprocesarlos (hasta 3 veces por pedido).
+- Los límites de pedidos frenan el abuso, no lo impiden: el login anónimo permite estrenar usuario y no hay captcha ([ADR 0009](docs/adr/0009-limites-y-retencion.md)).
 - El simulador de GPS corre en el navegador; un sistema real autenticaría al dispositivo.
 
 ## Licencia
