@@ -15,10 +15,13 @@ const clientRoutes = [...read("../App.tsx").matchAll(/<Route\s+path="([^"]+)"/g)
   .filter((path) => path !== "/");
 
 describe("rutas del cliente en Vercel", () => {
-  it("sirve la app al recargar cada ruta de App.tsx", () => {
+  it("sirve la app al recargar cada ruta de App.tsx, con o sin barra final", () => {
     expect(clientRoutes).toContain("/checkout");
+    // Vercel compara la ruta tal cual: la barra final necesita su propia entrada.
     expect(rewrites).toEqual(
-      clientRoutes.map((source) => ({ source, destination: "/index.html" })),
+      clientRoutes
+        .flatMap((route) => [route, `${route}/`])
+        .map((source) => ({ source, destination: "/index.html" })),
     );
   });
 });
