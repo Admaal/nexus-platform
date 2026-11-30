@@ -13,6 +13,8 @@ coverage/
 **/.env.local
 .DS_Store
 *.log
+# Evidencia del RED (gates.ps1 fast): se versiona.
+!.cursor/red.log
 apps/*/supabase.bak/
 apps/*/.git/
 .supabase/

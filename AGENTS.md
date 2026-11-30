@@ -28,7 +28,7 @@ Cualquier trabajo nuevo empieza con un plan y un test en rojo.
 
 ## Valla
 
-1. **Pureza de dominio:** falla en el lint, no en la review.
+1. **Pureza de dominio:** falla en el lint, no en la review. `fast`, `full` y `ci` corren `npm run lint` (todos los workspaces).
 2. **TDD:** un test en rojo antes de implementar. `gates.ps1 fast` anota `RED` en `.cursor/red.log`.
 3. **Mutation testing** solo del dominio, umbral 75 % (`break`). `full` corre la incremental si el diff toca `packages/domain/src/`; `ci` corre la completa.
 4. **Hooks** (`.cursor/hooks.json`, PowerShell): `postToolUse` → `gates.ps1 fast`; `stop` → `gates.ps1 full`; `beforeShellExecution` → `guard-shell.ps1`.
