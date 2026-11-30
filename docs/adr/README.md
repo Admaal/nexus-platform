@@ -8,5 +8,5 @@
 | [0004](0004-reintentos-y-dlq.md) | Reintentos con backoff, DLQ y clasificación de errores en el dominio |
 | [0005](0005-dominio-puro.md) | Dominio puro compartido con mutation testing |
 | [0006](0006-facturas-privadas.md) | Facturas en un bucket privado con URLs firmadas |
-| [0007](0007-telemetria-publica.md) | Telemetría pública por diseño, defendida con validación, camiones conocidos y límite de ritmo |
+| [0007](0007-telemetria-publica.md) | El tracking_id es la capacidad: telemetría por canal privado e ingesta sin secreto |
 | [0008](0008-tokens-y-accesibilidad.md) | Tokens de diseño compartidos y accesibilidad verificada automáticamente |

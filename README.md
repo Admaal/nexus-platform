@@ -62,6 +62,7 @@ sequenceDiagram
   S-->>U: línea temporal en vivo
   U->>F: abre el seguimiento con tracking_id
   F->>DB: telemetry-ingest (Zod y límite de ritmo)
+  DB-->>F: Broadcast por el canal privado telemetry:tracking_id
 ```
 
 ## Arquitectura por capas
@@ -106,7 +107,7 @@ flowchart LR
 | [Reintentos y DLQ decididos en el dominio](docs/adr/0004-reintentos-y-dlq.md) | La política se prueba sin red | Sin jitter en el backoff |
 | [Dominio puro compartido](docs/adr/0005-dominio-puro.md) | Mismo código en web y worker, con mutation testing | Importación por ruta relativa en Deno |
 | [Facturas privadas con URL firmada](docs/adr/0006-facturas-privadas.md) | No basta el UUID para descargar datos personales | Los enlaces caducan |
-| [Telemetría pública con límites](docs/adr/0007-telemetria-publica.md) | Un secreto en el navegador no protege nada | Quien conoce un id puede escribir telemetría, con límite |
+| [Telemetría por canal privado](docs/adr/0007-telemetria-publica.md) | Solo quien conoce el `tracking_id` ve el recorrido; un secreto en el navegador no protege nada | Quien conoce un id puede escribir telemetría, con límite |
 | [Tokens de diseño y axe en CI](docs/adr/0008-tokens-y-accesibilidad.md) | La accesibilidad no se degrada sin que falle el CI | axe no sustituye una revisión manual |
 
 El índice completo está en [`docs/adr`](docs/adr/README.md).
@@ -155,11 +156,11 @@ curl -X POST http://127.0.0.1:54321/functions/v1/order-worker -H "X-API-Key: loc
 
 | Comando | Qué comprueba |
 | --- | --- |
-| `npm test` | Dominio (54), tienda (33) y fleet (8) con Vitest y Testing Library |
+| `npm test` | Dominio (54), tienda (33) y fleet (19) con Vitest y Testing Library |
 | `npm run mutation` | Mutation testing del dominio con Stryker; rompe por debajo del 75 % (hoy 100 %) |
 | `npm run typecheck` | TypeScript estricto en apps, dominio, Edge Functions y E2E |
-| `npm run test:db` | pgTAP: RLS, permisos, Storage, cola, DLQ, redrive y rate limit (43) |
-| `node scripts/e2e-events.mjs` | Integración del worker: cola, pasos, idempotencia, factura firmada y telemetría |
+| `npm run test:db` | pgTAP: RLS, permisos, Storage, cola, DLQ, redrive, rate limit y privacidad de la telemetría (55) |
+| `node scripts/e2e-events.mjs` | Integración del worker: cola, pasos, idempotencia, factura firmada, telemetría y su canal en vivo |
 | `npm run test:e2e` | Playwright: compra → factura → seguimiento, y auditoría axe WCAG 2.1 AA |
 
 `scripts/gates.ps1 full` ejecuta typecheck, tests, builds y mutation, como los hooks. El CI corre todo lo anterior en tres jobs (`gates`, `db-tests`, `e2e`) y un job agregador, `Gate obligatorio`.
@@ -186,6 +187,7 @@ docs/adr              Decisiones de arquitectura
 - `shipments` solo lo lee su propietario o quien conoce el `tracking_id`, y solo ve el estado.
 - La cola y sus funciones `worker_*` solo las ejecuta `service_role`; el worker exige `X-API-Key`.
 - Facturas en un bucket privado con URL firmada.
+- La telemetría no se puede leer ni listar: llega por un canal privado de Realtime que exige conocer el `tracking_id`, y los clientes no pueden publicar en él.
 - `telemetry-ingest` es público por diseño y se defiende con validación, camiones conocidos y límite de ritmo ([ADR 0007](docs/adr/0007-telemetria-publica.md)).
 
 **Nunca commitear:** `.env`, `service_role`, `BREVO_API_KEY`, ni `supabase/.temp/`.
