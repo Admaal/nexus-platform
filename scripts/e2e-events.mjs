@@ -60,9 +60,10 @@ check(!!intruderError, "un usuario anónimo no puede subir al bucket de facturas
 const { data: products } = await user.from("products").select("id").limit(2);
 const { data: orderId, error: orderError } = await user.rpc("place_order", {
   p_items: products.map((p) => ({ product_id: p.id, quantity: 1 })),
-  p_customer_name: "E2E",
+  // Texto que Helvetica no codifica y una dirección larga: la factura tiene que salir igual.
+  p_customer_name: "Łukasz 王伟 🎉",
   p_customer_email: `e2e-${Date.now()}@test.local`, // hay un tope diario por destinatario
-  p_shipping_address: "Toledo",
+  p_shipping_address: "ul. Świętokrzyska 12, portal B, 4.º izquierda, junto a la plaza mayor, 45001 Toledo, España",
 });
 check(!orderError && !!orderId, "place_order", orderError?.message);
 
