@@ -12,9 +12,10 @@ interface CartDrawerProps {
   total: number;
   onRemove: (id: string) => void;
   onUpdateQuantity: (id: string, quantity: number) => void;
+  notice?: string | null;
 }
 
-export function CartDrawer({ isOpen, onClose, items, total, onRemove, onUpdateQuantity }: CartDrawerProps) {
+export function CartDrawer({ isOpen, onClose, items, total, onRemove, onUpdateQuantity, notice }: CartDrawerProps) {
   const navigate = useNavigate();
   useEscapeToClose(isOpen, onClose);
 
@@ -39,6 +40,7 @@ export function CartDrawer({ isOpen, onClose, items, total, onRemove, onUpdateQu
         </div>
 
         <div className="drawer__body">
+          {notice && <p className="cart-notice" role="status">{notice}</p>}
           {items.length === 0 ? (
             <div className="drawer__empty">
               <CartIcon className="drawer__empty-icon" />

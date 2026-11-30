@@ -19,6 +19,8 @@ function makeCart(items: CartItem[]): Cart {
     removeItem: vi.fn(),
     updateQuantity: vi.fn(),
     clearCart: vi.fn(),
+    notice: null,
+    syncWithCatalog: vi.fn(),
   };
 }
 
@@ -71,6 +73,17 @@ describe("CheckoutPage", () => {
     expect(summary).not.toBeNull();
     expect(within(summary as HTMLElement).getByText("Teclado Mecánico Pro")).toBeInTheDocument();
     expect(within(summary as HTMLElement).getByText("379.00€", { selector: ".checkout-summary__total-amount" })).toBeInTheDocument();
+  });
+
+  it("avisa en el resumen si el catálogo cambió el carrito, y también si lo dejó vacío", () => {
+    const notice = "Ha cambiado el precio de Teclado Mecánico Pro.";
+    const { unmount } = renderCheckout({ ...makeCart([item]), notice }, makeOrders(vi.fn()));
+    const summary = screen.getByRole("heading", { name: "Resumen del pedido" }).closest("aside");
+    expect(within(summary as HTMLElement).getByRole("status")).toHaveTextContent(notice);
+    unmount();
+
+    renderCheckout({ ...makeCart([]), notice }, makeOrders(vi.fn()));
+    expect(screen.getAllByText(notice).length).toBeGreaterThan(0);
   });
 
   it("valida el formulario y no crea el pedido si hay errores", async () => {

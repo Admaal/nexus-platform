@@ -66,4 +66,43 @@ describe("useCart", () => {
     act(() => result.current.clearCart());
     expect(result.current.items).toEqual([]);
   });
+
+  it("toma los precios del catálogo, quita lo retirado, lo guarda y avisa", () => {
+    const { result } = renderHook(() => useCart());
+    act(() => {
+      result.current.addItem(keyboard);
+      result.current.addItem(mouse);
+    });
+
+    act(() => result.current.syncWithCatalog([{ ...keyboard, price: 200 }]));
+
+    expect(result.current.total).toBe(200);
+    expect(result.current.items.map((i) => i.id)).toEqual(["k"]);
+    expect(JSON.parse(localStorage.getItem(CART_KEY) ?? "[]")).toEqual([{ ...keyboard, price: 200, quantity: 1 }]);
+    expect(result.current.notice).toBe("Ha cambiado el precio de Teclado. Ya no está disponible: Ratón.");
+  });
+
+  it("sin cambios de precio ni retirados no avisa, y vaciar quita el aviso", () => {
+    const { result } = renderHook(() => useCart());
+    act(() => result.current.addItem(keyboard));
+    act(() => result.current.syncWithCatalog([keyboard, mouse]));
+    expect(result.current.notice).toBeNull();
+
+    act(() => result.current.syncWithCatalog([{ ...keyboard, price: 200 }]));
+    act(() => result.current.syncWithCatalog([{ ...keyboard, price: 200 }]));
+    expect(result.current.notice).toBe("Ha cambiado el precio de Teclado.");
+
+    act(() => result.current.clearCart());
+    expect(result.current.notice).toBeNull();
+  });
+
+  it("un catálogo vacío no borra el carrito", () => {
+    const { result } = renderHook(() => useCart());
+    act(() => result.current.addItem(keyboard));
+
+    act(() => result.current.syncWithCatalog([]));
+
+    expect(result.current.items).toHaveLength(1);
+    expect(result.current.notice).toBeNull();
+  });
 });
