@@ -13,7 +13,7 @@ Se revoca el INSERT directo sobre orders. La función SECURITY DEFINER place_ord
 ## Consecuencias
 
 - El cliente ya no puede manipular precios; está cubierto por tests pgTAP (supabase/tests/database/f1_security.test.sql).
-- Las reglas viven en SQL y se espejan en packages/domain (calculateOrderTotal, cart) con los mismos casos de prueba; hay una duplicación consciente que los tests mantienen sincronizada.
+- Las reglas viven en SQL y se prueban con pgTAP. packages/domain solo repite los límites que necesita la web (ORDER_LIMITS y la cantidad máxima del carrito).
 - Cambiar una regla exige una migración, no solo desplegar la web.
 
 ## Alternativas descartadas

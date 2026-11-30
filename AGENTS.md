@@ -22,7 +22,7 @@ Cualquier trabajo nuevo empieza con un plan y un test en rojo.
 ## Principios no negociables
 
 - El dominio no importa React, Supabase, pdf-lib, Node ni E/S. Comprobación: `npm run lint -w @nexus/domain`.
-- El precio de un pedido lo decide el servidor con el catálogo, nunca el cliente. Comprobación: tests de `calculateOrderTotal` y mutation del dominio.
+- El precio de un pedido lo decide el servidor con el catálogo, nunca el cliente. Comprobación: pgTAP de `place_order` (`supabase/tests/database/f1_security.test.sql`), en CI.
 - Sin `any` implícito ni índices sin comprobar. Comprobación: `npm run typecheck` (`strict`, `noUncheckedIndexedAccess`).
 - La UI cumple WCAG 2.1 AA. Comprobación: `e2e/a11y.spec.ts` (axe) y la auditoría dentro de `e2e/purchase.spec.ts`.
 
