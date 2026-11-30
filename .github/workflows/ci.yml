@@ -44,9 +44,18 @@ jobs:
         with:
           version: 3.1.0
       - name: Arrancar Supabase local
-        run: supabase start -x studio,imgproxy,mailpit,logflare,vector,edge-runtime,realtime,postgres-meta,supavisor
+        # realtime hace falta: crea realtime.messages, sobre la que hay una política.
+        run: supabase start -x studio,imgproxy,mailpit,logflare,vector,edge-runtime,postgres-meta,supavisor
       - name: supabase test db
         run: supabase test db
+      - name: Vuelta atrás y reaplicación (telemetría privada)
+        env:
+          DB_URL: postgresql://postgres:postgres@127.0.0.1:54322/postgres
+        run: |
+          psql "$DB_URL" -v ON_ERROR_STOP=1 -f supabase/rollbacks/20261130210000_private_telemetry.sql
+          psql "$DB_URL" -v ON_ERROR_STOP=1 -c "SET ROLE anon" -c "SELECT count(*) FROM public.telemetry"
+          psql "$DB_URL" -v ON_ERROR_STOP=1 -f supabase/migrations/20261130210000_private_telemetry.sql
+          supabase test db
 
   e2e:
     name: Integración y E2E (Supabase local + Playwright)
