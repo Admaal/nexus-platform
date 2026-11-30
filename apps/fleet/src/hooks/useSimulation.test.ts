@@ -101,6 +101,54 @@ describe("useSimulation: un solo bucle de envío", () => {
     expect(sent.length).toBe(1);
   });
 
+  it("AC-01: tras reintentar, el punto siguiente también espera 2 s", async () => {
+    let failures = 2;
+    respond = () => new Response("{}", { status: failures-- > 0 ? 503 : 200 });
+    const { result } = setup();
+    act(() => void result.current.toggleSimulation());
+    await advance(8000);
+
+    expect(sent.slice(0, 4)).toEqual([route[0], route[0], route[0], route[1]]);
+    expect((sentAt[3] ?? 0) - (sentAt[2] ?? 0)).toBeGreaterThanOrEqual(2000);
+  });
+
+  it("AC-03: un punto que no llegó a aceptarse se reenvía al reanudar, aunque sea el último", async () => {
+    respond = () => new Response("error", { status: 503 });
+    const { result } = setup();
+    act(() => void result.current.startSimulation(route.length - 1));
+    await advance(500);
+    act(() => void result.current.toggleSimulation()); // pausa mientras reintenta
+    await advance(5000);
+    respond = () => new Response("{}", { status: 200 });
+    act(() => void result.current.toggleSimulation());
+    await advance(5000);
+
+    expect(sent).toEqual([route.at(-1), route.at(-1)]);
+    expect(result.current.isFinished).toBe(true);
+  });
+
+  it("AC-03: pausar y reanudar con un envío en vuelo no lo repite", async () => {
+    let accept = () => {};
+    vi.stubGlobal("fetch", (_url: string, init: RequestInit) => {
+      const { location } = JSON.parse(String(init.body)) as { location: { lat: number; lon: number } };
+      sent.push([location.lat, location.lon]);
+      return new Promise<Response>((resolve) => {
+        accept = () => resolve(new Response("{}", { status: 200 }));
+      });
+    });
+    const { result } = setup();
+    act(() => void result.current.toggleSimulation());
+    await advance(100);
+    act(() => void result.current.toggleSimulation()); // pausa
+    act(() => void result.current.toggleSimulation()); // reanuda sin respuesta aún
+    await advance(5000);
+    expect(sent).toEqual([route[0]]);
+
+    await act(async () => accept());
+    await advance(100);
+    expect(sent).toEqual([route[0], route[1]]);
+  });
+
   it("AC-10: puede empezar en un punto de la ruta que no sea el primero", async () => {
     const { result } = setup();
     act(() => void result.current.startSimulation(10));

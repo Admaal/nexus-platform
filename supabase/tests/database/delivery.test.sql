@@ -1,5 +1,5 @@
 BEGIN;
-SELECT plan(13);
+SELECT plan(14);
 
 -- Dos pedidos (el trigger de orders crea su envío en PENDING) y un tercero sin telemetría.
 INSERT INTO public.orders (id, customer_email, total, items) VALUES
@@ -49,12 +49,18 @@ SET LOCAL ROLE service_role;
 SELECT lives_ok(
   $$UPDATE public.shipments SET status = 'IN_TRANSIT' WHERE order_id = 'dddddddd-0000-0000-0000-00000000000a'$$,
   'AC-06: el reintento del worker no falla');
+RESET ROLE;
+-- Se mira antes de otra posición: una en destino volvería a entregarlo y ocultaría el fallo.
+SELECT is(
+  (SELECT status FROM public.shipments WHERE order_id = 'dddddddd-0000-0000-0000-00000000000a'),
+  'DELIVERED', 'AC-06: el reintento no lo devuelve a IN_TRANSIT');
+SET LOCAL ROLE service_role;
 INSERT INTO public.telemetry (truck_id, lat, lon)
 VALUES ('dddddddd-0000-0000-0000-00000000000a', 37.230510, -3.628562);
 RESET ROLE;
 SELECT is(
   (SELECT status FROM public.shipments WHERE order_id = 'dddddddd-0000-0000-0000-00000000000a'),
-  'DELIVERED', 'AC-06: sigue entregado tras el reintento y otra posición');
+  'DELIVERED', 'AC-06: y sigue entregado tras otra posición');
 
 -- ===== Última posición (AC-13): la última en llegar, diga lo que diga el reloj del cliente =====
 SET LOCAL ROLE service_role;
