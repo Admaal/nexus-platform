@@ -8,6 +8,7 @@ import type { LogEntry, LogType } from "./types";
 import { orderRef } from "@nexus/domain";
 import { env } from "./lib/env";
 import { shipmentLabel } from "./lib/shipmentStatus";
+import { positionLabel } from "./lib/telemetryChannel";
 import { useShipmentStatus } from "./hooks/useShipmentStatus";
 
 let logIdCounter = 0;
@@ -27,7 +28,7 @@ function App() {
     setAlertsLog((prev) => [{ id: ++logIdCounter, time, msg, type }, ...prev]);
   }, []);
 
-  const { truckPosition, isDeviated, resetPosition, resetDeviation } =
+  const { truckPosition, lastPosition, isDeviated, resetPosition, resetDeviation } =
     useSupabaseRealtime(addLog, trackingId);
 
   const { isSimulating, isFinished, resumeIndex, toggleSimulation, stopSimulation } =
@@ -119,6 +120,9 @@ function App() {
           </p>
           <p className="tracking-card__shipment">
             Envío: <strong>{shipmentLabel(shipmentStatus)}</strong>
+          </p>
+          <p className="tracking-card__shipment">
+            Última posición: <strong>{positionLabel(lastPosition)}</strong>
           </p>
           <div className="tracking-card__status" role="status" aria-live="polite">
             <span

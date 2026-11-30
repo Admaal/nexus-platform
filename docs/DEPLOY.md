@@ -48,6 +48,17 @@ Para revertir el esquema: `supabase/rollbacks/20261130220000_order_limits_and_re
 SELECT policyname, cmd, roles FROM pg_policies WHERE schemaname = 'storage' AND tablename = 'objects';
 ```
 
+- Telemetría privada: la primera consulta no debe devolver filas, y la segunda solo `Recibir posiciones por canal` (`SELECT`).
+
+```sql
+SELECT policyname, cmd, roles FROM pg_policies WHERE schemaname = 'public' AND tablename = 'telemetry';
+SELECT policyname, cmd, roles FROM pg_policies WHERE schemaname = 'realtime' AND tablename = 'messages';
+```
+
+### Pasar a telemetría privada un proyecto ya desplegado
+
+La migración `20261130210000` y el panel de flota tienen que llegar juntos: el panel anterior escucha la tabla y el nuevo escucha el canal. Aplica la migración y despliega fleet a continuación (con Vercel conectado, al fusionar). Entre ambos pasos el seguimiento no recibe posiciones. La vuelta atrás está en `supabase/rollbacks/` y vuelve a hacer pública la lectura: solo para emergencias.
+
 ## 2. Tienda (Vercel)
 
 | Campo | Valor |
