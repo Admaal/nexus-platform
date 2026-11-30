@@ -2,6 +2,7 @@ import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { describe, expect, it, vi } from "vitest";
+import * as z from "zod";
 import { CheckoutPage } from "./CheckoutPage";
 import type { Cart } from "../hooks/useCart";
 import type { CreateOrderResult, Orders } from "../hooks/useOrders";
@@ -51,6 +52,10 @@ async function fillForm() {
 }
 
 describe("CheckoutPage", () => {
+  it("valida sin que Zod pruebe new Function, que la CSP bloquea", () => {
+    expect(z.config().jitless).toBe(true);
+  });
+
   it("con el carrito vacío ofrece volver a la tienda", async () => {
     renderCheckout(makeCart([]), makeOrders(vi.fn()));
 
