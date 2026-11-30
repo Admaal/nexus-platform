@@ -36,6 +36,11 @@ Si quieres que la demo no envíe correos reales, configura `EMAIL_PROVIDER=log` 
 - `supabase test db` contra una copia local de las mismas migraciones.
 - Hacer un pedido y comprobar que la línea temporal llega a «Envío en marcha».
 - `select * from cron.job` debe listar `order-worker-sweep` y `telemetry-rate-cleanup`.
+- Políticas de Storage del proyecto remoto: la consulta siguiente debe devolver solo `Leer facturas propias` (`SELECT`). Los tests locales no ven lo que exista solo en remoto.
+
+```sql
+SELECT policyname, cmd, roles FROM pg_policies WHERE schemaname = 'storage' AND tablename = 'objects';
+```
 
 ## 2. Tienda (Vercel)
 
