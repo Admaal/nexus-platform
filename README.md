@@ -72,7 +72,7 @@ El dominio no depende de nada: lo comprueba una regla de ESLint. Los adaptadores
 ```mermaid
 flowchart LR
   subgraph Dominio["packages/domain (puro)"]
-    order["order.ts<br/>calculateOrderTotal"]
+    limits["limits.ts<br/>límites del pedido"]
     cart["cart.ts"]
     events["events.ts<br/>reintentos y DLQ"]
     timeline["timeline.ts"]
@@ -102,7 +102,7 @@ flowchart LR
 | Decisión | Por qué | Coste |
 | --- | --- | --- |
 | [pgmq en lugar de Pub/Sub](docs/adr/0001-cola-pgmq.md) | Sin infraestructura nueva y el encolado es transaccional | No escala como un broker; hace falta despertar al worker |
-| [RPC `place_order` en lugar de INSERT con RLS](docs/adr/0002-precio-en-servidor.md) | El servidor valida y calcula el total | Reglas duplicadas en SQL y dominio, sincronizadas por tests |
+| [RPC `place_order` en lugar de INSERT con RLS](docs/adr/0002-precio-en-servidor.md) | El servidor valida y calcula el total | Los límites se repiten en SQL y en la web |
 | [Evento en la misma transacción + pasos idempotentes](docs/adr/0003-evento-transaccional-idempotencia.md) | No se pierde ni se inventa un evento | Entrega «al menos una vez»: un email podría repetirse |
 | [Reintentos y DLQ decididos en el dominio](docs/adr/0004-reintentos-y-dlq.md) | La política se prueba sin red | Sin jitter en el backoff |
 | [Dominio puro compartido](docs/adr/0005-dominio-puro.md) | Mismo código en web y worker, con mutation testing | Importación por ruta relativa en Deno |
@@ -157,10 +157,10 @@ curl -X POST http://127.0.0.1:54321/functions/v1/order-worker -H "X-API-Key: loc
 
 | Comando | Qué comprueba |
 | --- | --- |
-| `npm test` | Dominio (80), tienda (59) y fleet (52) con Vitest y Testing Library |
+| `npm test` | Dominio (70), tienda (59) y fleet (52) con Vitest y Testing Library |
 | `npm run mutation` | Mutation testing del dominio con Stryker; rompe por debajo del 75 % (hoy 100 %) |
 | `npm run typecheck` | TypeScript estricto en apps, dominio, Edge Functions y E2E |
-| `npm run test:db` | pgTAP: RLS, permisos, Storage, cola, DLQ, redrive, límites, retención y privacidad de la telemetría (128) |
+| `npm run test:db` | pgTAP: RLS, permisos, Storage, cola, DLQ, redrive, límites, retención y privacidad de la telemetría (130) |
 | `node scripts/e2e-events.mjs` | Integración del worker: cola, pasos, idempotencia, factura firmada, telemetría y su canal en vivo, límite de pedidos y purga |
 | `npm run test:e2e` | Playwright: compra → factura → seguimiento, y auditoría axe WCAG 2.1 AA |
 
