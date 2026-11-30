@@ -90,6 +90,9 @@ test('compra → factura firmada → seguimiento en el panel de flota', async ({
   await expect(fleet.getByText(`Pedido Ref: ${orderId.split('-')[0]?.toUpperCase()}`)).toBeVisible()
   await expect(fleet.getByText('En tránsito hacia Peligros')).toBeVisible({ timeout: 20_000 })
 
+  // Y vuelve en vivo: la posición de la tarjeta solo puede llegar por Realtime.
+  await expect(fleet.getByText(/Última posición: -?\d+\.\d+, -?\d+\.\d+/)).toBeVisible()
+
   // La telemetría del navegador llegó a la base de datos pasando por la Edge Function.
   await expect
     .poll(async () => {

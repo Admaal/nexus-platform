@@ -105,6 +105,50 @@ check((await post({ truck_id: orderId, location: { lat: 999, lon: -4.02 } })).st
 check((await post({ truck_id: "no-existe", location: { lat: 1, lon: 1 } })).status === 404, "camión desconocido rechazado (404)");
 check((await post({ truck_id: "demo-truck-1", location: { lat: 39.86, lon: -4.02 } })).status === 200, "camión demo aceptado");
 
+// ---------- Seguimiento en vivo: canal privado por camión, solo de recepción ----------
+const listed = await createClient(API, ANON_KEY).from("telemetry").select("truck_id");
+check(listed.error?.code === "42501", "anon no puede listar telemetry", listed.error?.message ?? `${listed.data?.length} filas`);
+
+async function join(truckId) {
+  const channel = createClient(API, ANON_KEY).channel(`telemetry:${truckId}`, { config: { private: true } });
+  const received = [];
+  channel.on("broadcast", { event: "position" }, ({ payload }) => received.push(payload));
+  const status = await new Promise((resolve) => {
+    channel.subscribe((s) => s !== "CLOSED" && resolve(s));
+  });
+  return { channel, received, status };
+}
+
+async function waitFor(condition, timeoutMs = 10_000) {
+  const until = Date.now() + timeoutMs;
+  while (Date.now() < until && !condition()) await sleep(200);
+  return condition();
+}
+
+const own = await join(orderId);
+const other = await join("demo-truck-1");
+check(own.status === "SUBSCRIBED" && other.status === "SUBSCRIBED", "anon entra al canal privado", `${own.status}, ${other.status}`);
+
+await post({ truck_id: orderId, location: { lat: 38.5, lon: -4.0 } });
+check(await waitFor(() => own.received.some((p) => p.lat === 38.5)), "el canal del pedido recibe su posición en vivo");
+check(!other.received.some((p) => p.truck_id === orderId), "otro canal no la recibe");
+
+const intruder = await join(orderId);
+const forged = { truck_id: orderId, lat: 0, lon: 0 };
+await intruder.channel.send({ type: "broadcast", event: "position", payload: forged });
+// Ni por la API HTTP de Broadcast, que es la otra vía de envío.
+await fetch(`${API}/realtime/v1/api/broadcast`, {
+  method: "POST",
+  headers: { apikey: ANON_KEY, Authorization: `Bearer ${ANON_KEY}`, "Content-Type": "application/json" },
+  body: JSON.stringify({ messages: [{ topic: `telemetry:${orderId}`, event: "position", payload: forged, private: true }] }),
+});
+await post({ truck_id: orderId, location: { lat: 38.6, lon: -4.0 } });
+await waitFor(() => own.received.some((p) => p.lat === 38.6));
+check(
+  intruder.status === "SUBSCRIBED" && !own.received.some((p) => p.lat === 0),
+  "un cliente no puede publicar posiciones en el canal",
+);
+
 let limited = false;
 for (let i = 0; i < 70 && !limited; i++) {
   limited = (await post({ truck_id: orderId, location: { lat: 39.86, lon: -4.02 } })).status === 429;
