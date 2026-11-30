@@ -19,7 +19,7 @@ El panel usa el id del pedido como `truck_id`. Con `telemetry` legible por todos
 - Sin el `tracking_id` no se puede ver ni escribir la telemetría de un pedido: ya no hay forma de listar ids.
 - Quien conoce un id puede escribir telemetría de ese pedido, dentro del límite. Es aceptable en una demo; un sistema real autenticaría al dispositivo.
 - El canal del camión de demo (`DEMO_TRUCK_ID`) es público de hecho, porque su id está en el bundle.
-- No hay historial al abrir el enlace: se ve la siguiente posición que llegue.
+- No hay historial al abrir el enlace: solo la última posición recibida ([0010](0010-entrega-y-reapertura.md)).
 - `realtime.send` no hace fallar la inserción si no puede publicar: se perdería la posición en vivo, no el registro.
 - Los ids que se hubieran copiado antes del cambio siguen valiendo para ver el estado del envío y escribir telemetría de ese pedido.
 

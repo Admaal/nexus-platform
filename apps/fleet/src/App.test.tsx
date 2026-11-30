@@ -1,0 +1,173 @@
+// @vitest-environment jsdom
+import { act, cleanup, render, screen } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import App from "./App";
+import { getRoutePoints } from "./lib/route";
+
+const TRACKING_ID = "cccccccc-0000-4000-8000-00000000000a";
+const DELIVERED_TEXT = "¡Pedido Entregado con éxito!";
+const CONFIRMING_TEXT = "Vehículo en destino. Confirmando entrega…";
+
+// Lo que responde el servidor en cada test.
+const server = vi.hoisted(() => ({
+  status: "IN_TRANSIT" as string | null,
+  lastPosition: null as { lat: number; lon: number } | null,
+  positionFails: false,
+}));
+
+vi.mock("./lib/env", () => ({
+  env: { TELEMETRY_INGEST_URL: "http://ingest.test", TRUCK_ID: "demo-truck-1", STORE_URL: "http://store.test" },
+}));
+
+vi.mock("./lib/supabase", () => {
+  const channel = { on: () => channel, subscribe: () => channel };
+  return {
+    STARTING_POINT: [39.8641, -4.0226],
+    getSupabase: () => ({
+      channel: () => channel,
+      removeChannel: async () => "ok",
+      rpc: async (name: string) => {
+        if (name === "get_shipment") {
+          return { data: server.status === null ? [] : [{ status: server.status }], error: null };
+        }
+        if (name === "get_last_position" && !server.positionFails) {
+          return { data: server.lastPosition ? [server.lastPosition] : [], error: null };
+        }
+        return { data: null, error: { message: "fallo" } };
+      },
+    }),
+  };
+});
+
+vi.mock("./components/FleetMap", () => ({
+  FleetMap: ({ truckPosition }: { truckPosition: [number, number] }) => (
+    <div data-testid="map">{truckPosition.join(",")}</div>
+  ),
+}));
+
+const route = getRoutePoints();
+let sent: [number, number][] = [];
+
+const advance = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+const at = (index: number) => {
+  const [lat, lon] = route[index]!;
+  return { lat, lon };
+};
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  server.status = "IN_TRANSIT";
+  server.lastPosition = null;
+  server.positionFails = false;
+  sent = [];
+  window.history.replaceState({}, "", `/?tracking_id=${TRACKING_ID}`);
+  vi.stubGlobal("fetch", async (_url: string, init: RequestInit) => {
+    const { location } = JSON.parse(String(init.body)) as { location: { lat: number; lon: number } };
+    sent.push([location.lat, location.lon]);
+    return new Response("{}", { status: 200 });
+  });
+});
+
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
+
+describe("seguimiento de un pedido", () => {
+  it.each([
+    ["PENDING", "PENDING"],
+    ["desconocido", null],
+  ])("AC-09: con el envío %s no envía nada", async (_label, status) => {
+    server.status = status;
+    render(<App />);
+    await advance(20_000);
+
+    expect(sent).toEqual([]);
+  });
+
+  it("AC-09: arranca solo cuando el envío pasa a IN_TRANSIT", async () => {
+    server.status = "PENDING";
+    render(<App />);
+    await advance(10_000);
+    server.status = "IN_TRANSIT";
+    await advance(6000);
+
+    expect(sent[0]).toEqual(route[0]);
+  });
+
+  it("AC-10: continúa desde la última posición guardada", async () => {
+    server.lastPosition = at(10);
+    render(<App />);
+    await advance(1000);
+
+    expect(sent).toEqual([route[11]]);
+  });
+
+  it("AC-11: sin posiciones empieza en Toledo", async () => {
+    render(<App />);
+    await advance(1000);
+
+    expect(sent).toEqual([route[0]]);
+  });
+
+  it("si no puede leer la última posición no arranca desde Toledo y reintenta", async () => {
+    server.positionFails = true;
+    server.lastPosition = at(10);
+    render(<App />);
+    await advance(12_000);
+    expect(sent).toEqual([]);
+
+    server.positionFails = false;
+    await advance(5000);
+    expect(sent[0]).toEqual(route[11]);
+  });
+
+  it("AC-12: un envío entregado se muestra entregado, en su última posición y sin enviar", async () => {
+    server.status = "DELIVERED";
+    server.lastPosition = at(route.length - 1);
+    render(<App />);
+    await advance(10_000);
+
+    expect(screen.getByText(DELIVERED_TEXT)).toBeTruthy();
+    expect(screen.getByTestId("map").textContent).toBe(route.at(-1)!.join(","));
+    expect(sent).toEqual([]);
+  });
+
+  it("AC-07, AC-08: acabar la ruta no es entregar; lo dice el servidor", async () => {
+    server.lastPosition = at(route.length - 2);
+    render(<App />);
+    await advance(10_000);
+
+    expect(sent).toEqual([route.at(-1)]);
+    expect(screen.getByText(CONFIRMING_TEXT)).toBeTruthy();
+    expect(screen.queryByText(DELIVERED_TEXT)).toBeNull();
+
+    server.status = "DELIVERED";
+    await advance(5000);
+    expect(screen.getByText(DELIVERED_TEXT)).toBeTruthy();
+  });
+
+  it("AC-12: al entregarse, el marcador va a la última posición aunque no llegara en vivo", async () => {
+    server.lastPosition = at(10);
+    render(<App />);
+    await advance(1000);
+    server.status = "DELIVERED";
+    server.lastPosition = at(route.length - 1);
+    await advance(6000);
+
+    expect(screen.getByTestId("map").textContent).toBe(route.at(-1)!.join(","));
+  });
+
+  it("deja de enviar cuando el envío pasa a entregado a mitad de viaje", async () => {
+    render(<App />);
+    await advance(4500);
+    server.status = "DELIVERED";
+    await advance(6000);
+    const total = sent.length;
+    await advance(10_000);
+
+    expect(total).toBeGreaterThan(0);
+    expect(sent.length).toBe(total);
+  });
+});

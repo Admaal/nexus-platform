@@ -185,7 +185,7 @@ docs/adr              Decisiones de arquitectura
 ## Seguridad
 
 - El total del pedido lo calcula el servidor; `orders` no admite INSERT directo.
-- `shipments` solo lo lee su propietario o quien conoce el `tracking_id`, y solo ve el estado.
+- `shipments` solo lo lee su propietario o quien conoce el `tracking_id`; con él se ven el estado y la última posición. Solo el servidor lo escribe, y es quien decide la entrega ([ADR 0010](docs/adr/0010-entrega-y-reapertura.md)).
 - La cola y sus funciones `worker_*` solo las ejecuta `service_role`; el worker exige `X-API-Key`.
 - Facturas en un bucket privado con URL firmada.
 - La telemetría no se puede leer ni listar: llega por un canal privado de Realtime que exige conocer el `tracking_id`, y los clientes no pueden publicar en él.
