@@ -176,6 +176,8 @@ function Get-MutationInvocation([string]$gateMode, [string[]]$domainFiles) {
     $rel = Get-StrykerRelative $file
     if ($rel -match '(?i)\.(test|spec)\.(ts|tsx|js|jsx)$') { continue }
     if ($rel -match '(^|/)__tests__/') { continue }
+    # --mutate anula las exclusiones de la config de Stryker.
+    if ($MutationExclude -contains $rel) { continue }
     if (-not $prod.Contains($rel)) { $prod.Add($rel) }
   }
   # npx pasa los flags directamente a Stryker; npm run necesita `--`.
