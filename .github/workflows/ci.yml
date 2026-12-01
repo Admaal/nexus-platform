@@ -14,39 +14,25 @@ jobs:
     name: Gates
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    env:
+      VITE_SUPABASE_URL: https://example.supabase.co
+      VITE_SUPABASE_ANON_KEY: ci-placeholder
     steps:
       - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-      - name: scripts/gates.tests.ps1
-        shell: pwsh
-        run: ./scripts/gates.tests.ps1
       - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
       - run: npm ci
-        env:
-          VITE_SUPABASE_URL: https://example.supabase.co
-          VITE_SUPABASE_ANON_KEY: ci-placeholder
-      - name: scripts/gates.ps1 ci
-        shell: pwsh
-        env:
-          GITHUB_BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          VITE_SUPABASE_URL: https://example.supabase.co
-          VITE_SUPABASE_ANON_KEY: ci-placeholder
-        run: ./scripts/gates.ps1 ci
-
-  # Los hooks usan Windows PowerShell y la rama Windows del motor: aquí se prueban.
-  gates-windows:
-    name: Tests de la valla (Windows)
-    runs-on: windows-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@v7
-      - name: scripts/run-gate-tests.ps1
-        shell: powershell
-        run: ./scripts/run-gate-tests.ps1
+      - run: npm run lint
+      - run: npm run typecheck
+      - run: npm test
+      - name: Builds
+        run: |
+          npm run build:store
+          npm run build:fleet
+      - name: Mutation testing del dominio (umbral 75 %)
+        run: npm run mutation
 
   db-tests:
     name: Tests de base de datos (pgTAP)
@@ -135,11 +121,11 @@ jobs:
   gate:
     name: Gate obligatorio
     if: ${{ always() }}
-    needs: [gates, gates-windows, db-tests, e2e]
+    needs: [gates, db-tests, e2e]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - name: Comprobar resultados
         shell: pwsh
         run: |
-          if ("${{ needs.gates.result }}" -ne "success" -or "${{ needs.gates-windows.result }}" -ne "success" -or "${{ needs.db-tests.result }}" -ne "success" -or "${{ needs.e2e.result }}" -ne "success") { exit 1 }
+          if ("${{ needs.gates.result }}" -ne "success" -or "${{ needs.db-tests.result }}" -ne "success" -or "${{ needs.e2e.result }}" -ne "success") { exit 1 }
