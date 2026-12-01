@@ -114,4 +114,4 @@ Solicita la clave en [CARTO Basemaps](https://carto.com/basemaps/apikey/) y rest
 
 Para el cron de keep-alive, en **Settings → Secrets and variables → Actions**: `SUPABASE_URL` y `SUPABASE_ANON_KEY`.
 
-El flujo `CI` no necesita secretos: levanta su propio Supabase local. Para proteger `main`, exige el check `Gate obligatorio` (ver `AGENTS.md`).
+El flujo `CI` no necesita secretos: levanta su propio Supabase local. Para proteger `main`, exige el check `Gate obligatorio`.

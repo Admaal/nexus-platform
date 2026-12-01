@@ -164,7 +164,7 @@ curl -X POST http://127.0.0.1:54321/functions/v1/order-worker -H "X-API-Key: loc
 | `node scripts/e2e-events.mjs` | Integración del worker: cola, pasos, idempotencia, factura firmada, telemetría y su canal en vivo, límite de pedidos y purga |
 | `npm run test:e2e` | Playwright: compra → factura → seguimiento, y auditoría axe WCAG 2.1 AA |
 
-`scripts/gates.ps1 full` ejecuta lint, typecheck, tests, builds y mutation, como los hooks. El CI corre todo lo anterior en tres jobs (`gates`, `db-tests`, `e2e`) y un job agregador, `Gate obligatorio`.
+El CI corre todo lo anterior, más lint y builds, en tres jobs (`gates`, `db-tests`, `e2e`) y un job agregador, `Gate obligatorio`.
 
 No hay un informe de cobertura de líneas: la calidad del dominio se mide con mutation testing y la de la interfaz con tests de comportamiento y E2E.
 
@@ -192,10 +192,6 @@ docs/adr              Decisiones de arquitectura
 - `telemetry-ingest` es público por diseño y se defiende con validación, camiones conocidos y límite de ritmo ([ADR 0007](docs/adr/0007-telemetria-publica.md)).
 
 **Nunca commitear:** `.env`, `service_role`, `BREVO_API_KEY`, ni `supabase/.temp/`.
-
-## Cómo trabajo con IA
-
-Uso agentes de IA con guardarraíles mecánicos en lugar de confianza: cada cambio de comportamiento empieza con un test en rojo, el dominio pasa por mutation testing, y hooks y CI ejecutan los mismos gates (`scripts/gates.ps1`). El fichero [`AGENTS.md`](AGENTS.md) recoge la fase actual, las reglas y cómo recuperar un checkpoint; el historial está en [`docs/fases.md`](docs/fases.md).
 
 ## Despliegue
 

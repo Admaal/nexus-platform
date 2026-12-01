@@ -4,8 +4,11 @@ dist/
 # Docs internas (SDD, performance) — no publicar en portfolio
 docs/specs/
 docs/performance/
-.cursor/hooks/gauntlet.lock
-.cursor/hooks/gate-timings.log
+# Kit de trabajo privado: no se publica.
+.cursor/
+AGENTS.md
+scripts/gates*.ps1
+scripts/run-gate-tests.ps1
 coverage/
 **/.env
 !**/.env.example
@@ -13,8 +16,6 @@ coverage/
 **/.env.local
 .DS_Store
 *.log
-# Evidencia del RED (gates.ps1 fast): se versiona.
-!.cursor/red.log
 apps/*/supabase.bak/
 apps/*/.git/
 .supabase/
