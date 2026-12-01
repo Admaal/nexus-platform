@@ -37,6 +37,17 @@ jobs:
           VITE_SUPABASE_ANON_KEY: ci-placeholder
         run: ./scripts/gates.ps1 ci
 
+  # Los hooks usan Windows PowerShell y la rama Windows del motor: aquí se prueban.
+  gates-windows:
+    name: Tests de la valla (Windows)
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - name: scripts/run-gate-tests.ps1
+        shell: powershell
+        run: ./scripts/run-gate-tests.ps1
+
   db-tests:
     name: Tests de base de datos (pgTAP)
     runs-on: ubuntu-latest
@@ -124,11 +135,11 @@ jobs:
   gate:
     name: Gate obligatorio
     if: ${{ always() }}
-    needs: [gates, db-tests, e2e]
+    needs: [gates, gates-windows, db-tests, e2e]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - name: Comprobar resultados
         shell: pwsh
         run: |
-          if ("${{ needs.gates.result }}" -ne "success" -or "${{ needs.db-tests.result }}" -ne "success" -or "${{ needs.e2e.result }}" -ne "success") { exit 1 }
+          if ("${{ needs.gates.result }}" -ne "success" -or "${{ needs.gates-windows.result }}" -ne "success" -or"${{ needs.db-tests.result }}" -ne "success" -or "${{ needs.e2e.result }}" -ne "success") { exit 1 }

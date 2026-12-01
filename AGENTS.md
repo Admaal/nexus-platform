@@ -33,7 +33,7 @@ Cualquier trabajo nuevo empieza con un plan y un test en rojo.
 3. **Mutation testing** solo del dominio, umbral 75 % (`break`). `full` corre la incremental si el diff toca `packages/domain/src/`; `ci` corre la completa.
 4. **Hooks** (`.cursor/hooks.json`, PowerShell): `postToolUse` → `gates.ps1 fast`; `stop` → `gates.ps1 full`; `beforeShellExecution` → `guard-shell.ps1`.
    - Medición `full` en caliente: ~20 s (2026-11-15, domain + 2 apps, sin mutación pesada). El presupuesto del bucle rápido se fija tras medir `fast` varias veces; pendiente.
-5. **CI** (`.github/workflows/ci.yml`): el job `gates` prueba el motor con `scripts/gates.tests.ps1` y luego llama a `scripts/gates.ps1 ci`; job agregador `Gate obligatorio`.
+5. **CI** (`.github/workflows/ci.yml`): el job `gates` prueba el motor con `scripts/gates.tests.ps1` y luego llama a `scripts/gates.ps1 ci`; el job `gates-windows` corre todos los `scripts/gates*.tests.ps1` en Windows PowerShell, el shell de los hooks; job agregador `Gate obligatorio`.
 6. **Rama `main`:** protegida por el ruleset `main protegida` de GitHub (repo público): exige el check `Gate obligatorio` (el job agregador de `ci.yml`; si lo renombras, actualiza también el ruleset) y prohíbe force push y borrado. Sin excepciones para administradores: todo llega por PR con CI en verde (`gh pr checks`).
 
 ## Cómo trabajo con IA
@@ -45,5 +45,6 @@ Uso agentes de IA con guardarraíles mecánicos, no confianza: TDD con test rojo
 - Rápido: `powershell -NoProfile -File scripts/gates.ps1 fast <ruta>`
 - Completo local: `powershell -NoProfile -File scripts/gates.ps1 full`
 - CI: `powershell -NoProfile -File scripts/gates.ps1 ci`
+- Tests de la valla: `powershell -NoProfile -File scripts/run-gate-tests.ps1`
 - Config del proyecto: `scripts/gates.config.ps1`
 - Recuperar un checkpoint de `guard-shell`: `git restore --source=<ref de refs/valla/checkpoints> -- .`
