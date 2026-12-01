@@ -71,20 +71,22 @@ function New-Fixture([string]$tool, [string]$root, [string]$mutation = "") {
     & chmod +x $recorder
   }
   if (-not $mutation) { $mutation = $recorder }
-  $configSource = Join-Path $PSScriptRoot "gates.config.ps1"
-  $config = [System.IO.File]::ReadAllText($configSource)
-  $config = $config.Replace('$MutationTool = "TODO-MUTATION-TOOL"', "`$MutationTool = `"$tool`"")
-  $config = $config.Replace('$MutationRoot = "TODO-MUTATION-ROOT"', "`$MutationRoot = `"$root`"")
-  $config = $config.Replace('"TODO-PIT-INCREMENTAL-ARG"', '"-PpitIncremental=true"')
-  $config = $config.Replace('"TODO-MUTATION"', ('"' + $mutation + '"'))
-  $config = $config.Replace('"TODO-LINT"', ('"' + $okCmd + '"'))
-  $config = $config.Replace('"TODO-TEST-DOMAIN"', ('"' + $okCmd + '"'))
-  $config = $config.Replace('"TODO-TEST-APP"', ('"' + $okCmd + '"'))
-  $config = $config.Replace('"TODO-TEST"', ('"' + $okCmd + '"'))
-  $config = $config.Replace('"TODO-FULL"', ('"' + $okCmd + '"'))
-  $config = $config.Replace('"TODO-DOMAIN-PREFIX"', '"src/domain/"')
-  $config = $config.Replace('"TODO-APP-PREFIX"', '"src/app/"')
-  $config = $config.Replace('@("TODO-DOMAIN")', '@("src/domain/")')
+  # Config propia del fixture: la del proyecto lanzaria sus npm en el repo temporal.
+  $config = @"
+`$LintCommand = "$okCmd"
+`$FastTestCommand = "$okCmd"
+`$FastRoutes = @(
+  @{ Prefix = "src/domain/"; Command = "$okCmd" },
+  @{ Prefix = "src/app/"; Command = "$okCmd" }
+)
+`$FullCommands = @("$okCmd")
+`$MutationCommand = "$mutation"
+`$MutationTool = "$tool"
+`$MutationRoot = "$root"
+`$PitIncrementalArg = "-PpitIncremental=true"
+`$DomainPaths = @("src/domain/")
+`$TestFilePattern = '(?i)(\.(test|spec)\.[^/]+|_test\.[^/]+|Test\.(kt|java)`$|__tests__/|(^|/)test/)'
+"@
   $scripts = Join-Path $repo "scripts"
   New-Item -ItemType Directory -Path $scripts -Force | Out-Null
   [System.IO.File]::WriteAllText((Join-Path $scripts "gates.ps1"), [System.IO.File]::ReadAllText($source))
