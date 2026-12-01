@@ -1,0 +1,27 @@
+import { render, screen } from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
+import { describe, expect, it } from "vitest";
+import { Navbar } from "./Navbar";
+
+function renderNavbar() {
+  return render(
+    <MemoryRouter>
+      <Navbar itemCount={0} onCartOpen={() => undefined} onOrdersOpen={() => undefined} />
+    </MemoryRouter>,
+  );
+}
+
+describe("Navbar", () => {
+  it("el botón de pedidos se lee como texto, no solo como icono", () => {
+    renderNavbar();
+    const button = screen.getByRole("button", { name: "Pedidos" });
+    expect(button).toHaveTextContent("Pedidos");
+  });
+
+  it("el botón de pedidos usa el icono de caja, no la silueta de usuario", () => {
+    renderNavbar();
+    const button = screen.getByRole("button", { name: "Pedidos" });
+    expect(button.querySelector("circle")).toBeNull();
+    expect(button.querySelector("svg")).toHaveAttribute("aria-hidden", "true");
+  });
+});
