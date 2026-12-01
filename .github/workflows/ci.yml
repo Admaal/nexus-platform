@@ -142,4 +142,4 @@ jobs:
       - name: Comprobar resultados
         shell: pwsh
         run: |
-          if ("${{ needs.gates.result }}" -ne "success" -or "${{ needs.gates-windows.result }}" -ne "success" -or"${{ needs.db-tests.result }}" -ne "success" -or "${{ needs.e2e.result }}" -ne "success") { exit 1 }
+          if ("${{ needs.gates.result }}" -ne "success" -or "${{ needs.gates-windows.result }}" -ne "success" -or "${{ needs.db-tests.result }}" -ne "success" -or "${{ needs.e2e.result }}" -ne "success") { exit 1 }
