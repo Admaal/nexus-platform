@@ -18,6 +18,8 @@ $MutationCommand = "npm run mutation -w @nexus/domain"
 $MutationTool = "stryker"
 # Prefijo git que Stryker no ve (se ejecuta dentro del paquete).
 $MutationRoot = "packages/domain/"
+# Relativos a $MutationRoot: las mismas exclusiones que stryker.config.json.
+$MutationExclude = @("src/index.ts")
 $PitIncrementalArg = ""
 $DomainPaths = @("packages/domain/src/")
 $TestFilePattern = '(?i)(\.(test|spec)\.[^/]+|_test\.[^/]+|Test\.(kt|java)$|__tests__/|(^|/)test/)'
