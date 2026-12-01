@@ -1,4 +1,5 @@
 import { Link } from "react-router-dom";
+import { PackageIcon } from "../ui/Icon";
 
 interface NavbarProps {
   itemCount: number;
@@ -19,11 +20,9 @@ export function Navbar({ itemCount, onCartOpen, onOrdersOpen }: NavbarProps) {
         </ul>
 
         <div className="navbar__actions">
-          <button type="button" className="navbar__icon-btn navbar__orders-btn" onClick={onOrdersOpen} aria-label="Mis Pedidos">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
-              <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path>
-              <circle cx="12" cy="7" r="4"></circle>
-            </svg>
+          <button type="button" className="navbar__icon-btn navbar__orders-btn" onClick={onOrdersOpen}>
+            <PackageIcon strokeWidth={1.5} />
+            <span className="navbar__orders-label">Pedidos</span>
           </button>
           <button type="button" className="navbar__icon-btn navbar__cart-btn" onClick={onCartOpen} aria-label={itemCount > 0 ? `Carrito, ${itemCount} artículos` : "Carrito"}>
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
