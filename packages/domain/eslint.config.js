@@ -17,7 +17,7 @@ export default tseslint.config(
     rules: {
       'no-restricted-imports': ['error', { patterns: FORBIDDEN.map((group) => ({
         group: [group],
-        message: 'El dominio es puro: nada de framework, datos ni E/S (ver AGENTS.md).',
+        message: 'El dominio es puro: nada de framework, datos ni E/S.',
       })) }],
       'no-restricted-globals': ['error', 'fetch', 'process', 'window', 'document', 'localStorage'],
     },
