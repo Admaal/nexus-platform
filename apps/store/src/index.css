@@ -179,7 +179,11 @@ button { font-family: inherit; cursor: pointer; }
 }
 
 .navbar__orders-btn {
+  gap: 6px;
   color: var(--text-secondary);
+  font: inherit;
+  font-size: 0.875rem;
+  cursor: pointer;
 }
 .navbar__orders-btn:hover { color: var(--text); }
 
