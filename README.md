@@ -6,7 +6,7 @@
 ![Accesibilidad](https://img.shields.io/badge/WCAG%202.1-AA%20(axe)-blueviolet)
 [![Licencia: MIT](https://img.shields.io/badge/licencia-MIT-lightgrey)](LICENSE)
 
-Una tienda online y un panel de seguimiento de flota enlazados por el id del pedido. Lo interesante no es la tienda, sino lo que ocurre al pulsar «Confirmar pedido»: un **flujo event-driven** con cola, pasos idempotentes, reintentos con backoff y cola de mensajes fallidos (DLQ), cuyo progreso se ve en vivo.
+Una tienda online y un panel de seguimiento de flota enlazados por el id del pedido. Lo interesante no es la tienda, sino lo que ocurre al pulsar «Confirmar pedido»: un **flujo event-driven** con cola, pasos idempotentes, reintentos con backoff y cola de mensajes fallidos (DLQ), cuyo progreso se ve en vivo. [English summary below](#in-english).
 
 > Demo pública con datos de prueba. No uses datos personales reales.
 
@@ -203,6 +203,14 @@ Pasos para Vercel y Supabase en [`docs/DEPLOY.md`](docs/DEPLOY.md).
 - Sin panel de administración de la DLQ: cada usuario ve el motivo del fallo de sus pedidos y puede reprocesarlos (hasta 3 veces por pedido).
 - Los límites de pedidos frenan el abuso, no lo impiden: el login anónimo permite estrenar usuario y no hay captcha ([ADR 0009](docs/adr/0009-limites-y-retencion.md)).
 - El simulador de GPS corre en el navegador; un sistema real autenticaría al dispositivo.
+
+## In English
+
+An online store and a fleet-tracking panel linked by the order id. The point is what happens after "Confirm order": an event-driven backend on Postgres (pgmq) where the order and its event are written in one transaction, and an idempotent worker runs each step with retries, backoff and a dead-letter queue, streamed live to the UI. Pure TypeScript domain with mutation testing (100 % today), pgTAP tests for RLS and the queue, Playwright E2E and an axe accessibility audit, all in CI. Live demo: https://nexus-store-nu.vercel.app (UI in Spanish).
+
+## Autor
+
+Antonio David, desarrollador backend y cloud. [Portfolio](https://admaal.com) · [LinkedIn](https://linkedin.com/in/admaal)
 
 ## Licencia
 
