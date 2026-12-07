@@ -31,8 +31,8 @@
   },
   "devDependencies": {
     "@axe-core/playwright": "^4.14.1",
-    "@playwright/test": "^1.65.1",
-    "@supabase/supabase-js": "^2.119.2",
+    "@playwright/test": "^1.65.2",
+    "@supabase/supabase-js": "^2.120.0",
     "pdf-lib": "^1.17.1"
   }
 }
