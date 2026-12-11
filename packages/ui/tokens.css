@@ -1,45 +1,93 @@
 /*
- * Tokens de diseño compartidos (store y fleet).
- * Los colores de estado cumplen contraste AA (>= 4.5:1) como texto sobre blanco.
+ * Tokens de diseño compartidos (store y fleet). Tema Hallmark: Coral.
+ * Papel gris cálido, General Sans, cifras en Geist Mono y coral solo para lo ya resuelto.
+ * Los colores de estado cumplen contraste AA (>= 4.5:1) como texto sobre el papel.
  */
+@font-face {
+  font-family: "General Sans";
+  src: url("/fonts/general-sans-400.woff2") format("woff2");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "General Sans";
+  src: url("/fonts/general-sans-500.woff2") format("woff2");
+  font-weight: 500;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "General Sans";
+  src: url("/fonts/general-sans-600.woff2") format("woff2");
+  font-weight: 600;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Geist Mono";
+  src: url("/fonts/geist-mono-400-latin.woff2") format("woff2");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
 :root {
-  --nx-font-sans: 'Inter', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
-  --nx-font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  color-scheme: light;
 
-  /* Estados semánticos */
-  --nx-success: #15803d;
-  --nx-success-soft: #dcfce7;
-  --nx-warning: #b45309;
-  --nx-warning-soft: #fef3c7;
-  --nx-error: #b91c1c;
-  --nx-error-soft: #fee2e2;
-  --nx-info: #1d4ed8;
-  --nx-info-soft: #dbeafe;
-  --nx-processing: #6d28d9;
-  --nx-processing-soft: #ede9fe;
+  /* Escala compartida */
+  --space-3xs: 2px; --space-2xs: 4px; --space-xs: 8px; --space-sm: 12px; --space-md: 16px; --space-lg: 24px; --space-xl: 40px; --space-2xl: 64px; --space-3xl: 96px; --space-4xl: 144px;
+  --text-xs: 0.8125rem; --text-sm: 0.875rem; --text-md: 1rem; --text-lg: 1.25rem; --text-xl: 1.5625rem; --text-2xl: 1.953rem; --text-3xl: 2.441rem;
+  --text-display-s: clamp(2.25rem, 4vw + 0.5rem, 3.75rem); --text-display: clamp(2.75rem, 5vw + 1rem, 5.25rem);
+  --text-section: clamp(2rem, 2.5vw + 1rem, 3.5rem); --text-title: clamp(1.25rem, 0.75vw + 0.875rem, 1.625rem); --text-lead: clamp(1.125rem, 0.35vw + 1rem, 1.375rem);
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1); --ease-in: cubic-bezier(0.7, 0, 0.84, 0); --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
+  --dur-micro: 120ms; --dur-short: 220ms; --dur-long: 420ms;
+  --color-error: oklch(52% 0.19 27); --color-success: oklch(50% 0.12 150);
+  --container: 1440px; --gutter: 64px; --gap-columns: 32px; --section-gap-s: 120px; --section-gap: 144px; --section-gap-l: 176px;
+  --z-base: 1; --z-raised: 10; --z-dropdown: 100; --z-sticky: 200; --z-sticky-nav: 300; --z-modal: 400; --z-toast: 500; --z-tooltip: 600;
 
-  /* Texto neutro sobre fondo claro (AA) */
-  --nx-text: #1a1a1a;
-  --nx-text-secondary: #595959;
-  --nx-text-muted: #6b6b6b;
+  /* Coral */
+  --color-paper: oklch(97% 0.006 55); --color-paper-2: oklch(94.5% 0.007 55); --color-paper-3: oklch(91.5% 0.009 55);
+  --color-ink: oklch(21% 0.012 38); --color-ink-2: oklch(29% 0.013 40); --color-muted: oklch(47% 0.013 45);
+  --color-rule: oklch(87% 0.009 55); --color-rule-2: oklch(81% 0.011 55);
+  --color-accent: oklch(74% 0.125 30); --color-accent-ink: oklch(21% 0.012 38); --color-accent-2: oklch(54% 0.165 29); --color-focus: oklch(54% 0.17 30);
+  --color-cotton: oklch(98.8% 0.0045 80); --color-desk: oklch(94.3% 0.008 64); --color-print: oklch(23% 0.012 38);
+  --color-board: oklch(22% 0.011 40); --color-board-type: oklch(96.5% 0.006 70); --color-paid: oklch(55.5% 0.15 33);
+  --color-scrim: oklch(21% 0.012 38 / 0.42);
+  --tex-cotton: url("./cotton.svg"); --tex-desk: url("./felt.svg");
+  --shade: 32% 0.03 50; --lit: 100% 0.005 80; --deep: 7% 0.01 40;
+  --font-display: "General Sans", ui-sans-serif, system-ui, sans-serif; --font-body: var(--font-display);
+  --font-outlier: "Geist Mono", ui-monospace, monospace;
+  --radius-card: 8px; --radius-input: 6px; --radius-pill: 999px; --radius-stock: 8px; --rule-hair: 1px;
+  --shadow-card: 0 1px 2px oklch(20% 0.01 35 / 0.05);
+  --edge-stock: inset 0 1px 0 oklch(var(--lit) / 0.9), inset 0 -1px 0 oklch(var(--shade) / 0.07), 0 0 0 0.5px oklch(var(--shade) / 0.22), 0 1px 0 oklch(var(--shade) / 0.12);
+  --cast-stock: 6px 5px 10px -6px oklch(var(--shade) / 0.3); --cast-stock-lift: 12px 10px 18px -8px oklch(var(--shade) / 0.3);
+  --cast-deep: 8px 10px 24px -10px oklch(var(--deep) / 0.55);
+  --press-groove: inset 1px 1.5px 2px oklch(var(--shade) / 0.16), inset -1px -1px 0 oklch(var(--lit) / 0.9), 0 0 0 0.5px oklch(var(--shade) / 0.2);
+  --tracking-display: -0.03em; --display-weight: 600;
 
-  /* Foco visible */
-  --nx-focus: #2563eb;
+  /* Estados semánticos (texto AA sobre papel) */
+  --color-warning: oklch(52% 0.12 65);
+  --color-warning-soft: oklch(94% 0.04 80);
+  --color-error-soft: oklch(94% 0.03 27);
+  --color-success-soft: oklch(94% 0.035 150);
+  --color-info: oklch(45% 0.06 240);
 
-  /* Escala de espaciado y radios */
-  --nx-space-1: 4px;
-  --nx-space-2: 8px;
-  --nx-space-3: 12px;
-  --nx-space-4: 16px;
-  --nx-space-6: 24px;
-  --nx-space-8: 32px;
-  --nx-radius-sm: 4px;
-  --nx-radius-md: 8px;
-  --nx-radius-lg: 16px;
-  --nx-radius-full: 9999px;
-
-  /* Movimiento */
-  --nx-duration-fast: 150ms;
-  --nx-duration: 250ms;
-  --nx-ease: cubic-bezier(0.2, 0, 0, 1);
+  /* Alias heredados, para el código que aún los nombra */
+  --nx-font-sans: var(--font-body);
+  --nx-font-mono: var(--font-outlier);
+  --nx-success: var(--color-success);
+  --nx-success-soft: var(--color-success-soft);
+  --nx-warning: var(--color-warning);
+  --nx-warning-soft: var(--color-warning-soft);
+  --nx-error: var(--color-error);
+  --nx-error-soft: var(--color-error-soft);
+  --nx-info: var(--color-info);
+  --nx-text: var(--color-ink);
+  --nx-text-secondary: var(--color-ink-2);
+  --nx-text-muted: var(--color-muted);
+  --nx-focus: var(--color-focus);
+  --nx-radius-sm: var(--radius-input);
+  --nx-radius-md: var(--radius-card);
+  --nx-radius-full: var(--radius-pill);
 }

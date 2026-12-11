@@ -33,21 +33,23 @@ function Stars({ count }: { count: number }) {
 
 export function ReviewsSection() {
   return (
-    <section className="section">
+    <section className="section reviews" aria-labelledby="reviews-title">
       <div className="container">
-        <div className="section__header">
-          <p className="section__eyebrow">Reseñas</p>
-          <h2 className="section__title">Lo que dicen nuestros clientes</h2>
-        </div>
-        <div className="reviews-grid">
+        <h2 className="section__title" id="reviews-title">Lo que dicen nuestros clientes</h2>
+        <ul className="reviews__cards">
           {REVIEWS.map((r) => (
-            <div key={r.author} className="review-card">
+            <li key={r.author} className="review-card stock">
               <Stars count={r.stars} />
-              <p className="review-card__text">"{r.text}"</p>
-              <p className="review-card__author">{r.author} · {r.role}</p>
-            </div>
+              <blockquote className="review-card__text">
+                <p>{r.text}</p>
+              </blockquote>
+              <p className="review-card__author">
+                {r.author}
+                <span className="review-card__role">{r.role}</span>
+              </p>
+            </li>
           ))}
-        </div>
+        </ul>
       </div>
     </section>
   );

@@ -4,29 +4,11 @@ import type { LogEntry, LogType } from "../types";
 function getLogStyle(type: LogType) {
   switch (type) {
     case "warning":
-      return {
-        bg: "rgba(239, 68, 68, 0.1)",
-        border: "#ef4444",
-        color: "#ef4444",
-        label: "ALERTA",
-        Icon: AlertIcon,
-      };
+      return { tone: "warning", label: "Alerta", Icon: AlertIcon };
     case "success":
-      return {
-        bg: "rgba(16, 185, 129, 0.1)",
-        border: "#10b981",
-        color: "#10b981",
-        label: "SISTEMA",
-        Icon: CheckIcon,
-      };
+      return { tone: "success", label: "Sistema", Icon: CheckIcon };
     default:
-      return {
-        bg: "rgba(59, 130, 246, 0.1)",
-        border: "#3b82f6",
-        color: "#3b82f6",
-        label: "INFO",
-        Icon: InfoIcon,
-      };
+      return { tone: "info", label: "Info", Icon: InfoIcon };
   }
 }
 
@@ -40,26 +22,19 @@ export function EventConsole({ alertsLog }: { alertsLog: LogEntry[] }) {
 
       <div className="event-console-list">
         {alertsLog.length === 0 ? (
-          <p className="event-empty">Sistemas listos...</p>
+          <p className="event-empty">Sistemas listos…</p>
         ) : (
           alertsLog.map((log) => {
             const s = getLogStyle(log.type);
             const LogIcon = s.Icon;
             return (
-              <div
-                key={log.id}
-                className="event-item"
-                style={{
-                  backgroundColor: s.bg,
-                  borderLeft: `4px solid ${s.border}`,
-                }}
-              >
+              <div key={log.id} className={`event-item event-item--${s.tone}`}>
                 <div className="event-item-header">
-                  <span className="event-label" style={{ color: s.color }}>
+                  <span className="event-label">
                     <LogIcon className="icon--inline" />
                     {s.label}
                   </span>
-                  <span className="event-time">{log.time}</span>
+                  <span className="event-time fig">{log.time}</span>
                 </div>
                 <p className="event-msg">{log.msg}</p>
               </div>

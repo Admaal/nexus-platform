@@ -10,7 +10,7 @@ const HERO_IMAGE = {
 
 export function HeroSection({ onShopClick }: { onShopClick: () => void }) {
   return (
-    <section className="hero">
+    <section className="hero" aria-labelledby="hero-title">
       <ResponsiveImage
         {...HERO_IMAGE}
         alt="Premium workspace setup"
@@ -21,14 +21,13 @@ export function HeroSection({ onShopClick }: { onShopClick: () => void }) {
         width={1600}
         height={900}
       />
-      <div className="hero__overlay">
-        <div className="hero__content">
-          <p className="hero__eyebrow">Nueva Colección 2025</p>
-          <h1 className="hero__title">Diseñado para crear.</h1>
-          <p className="hero__subtitle">
-            Equipamiento premium para profesionales que valoran la calidad, el diseño y el rendimiento.
+      <div className="container hero__frame">
+        <div className="hero__sheet stock">
+          <h1 className="hero__title" id="hero-title">Diseñado para crear.</h1>
+          <p className="hero__subtitle lead">
+            Equipamiento para profesionales que valoran la calidad, el diseño y el rendimiento.
           </p>
-          <button className="hero__cta" onClick={onShopClick}>
+          <button type="button" className="btn btn--ink btn--lg hero__cta" onClick={onShopClick}>
             Explorar la colección
           </button>
         </div>

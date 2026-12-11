@@ -12,16 +12,14 @@ export function ControlPanel({ isSimulating, onToggle, onReset }: ControlPanelPr
     <div className="control-panel">
       <div className="control-panel-header">
         <h2 className="control-panel-title">Estado de Flota</h2>
-        <div className="status-indicator">
-          <div className={`status-dot ${isSimulating ? "active" : "inactive"}`} />
-          <span className={`status-label ${isSimulating ? "active" : "inactive"}`}>
-            {isSimulating ? "EN RUTA" : "DETENIDO"}
-          </span>
-        </div>
+        <span className={`status-label ${isSimulating ? "active" : "inactive"}`} role="status">
+          {isSimulating ? "En ruta" : "Detenido"}
+        </span>
       </div>
 
       <div className="control-buttons">
         <button
+          type="button"
           onClick={onToggle}
           className={`btn-primary ${isSimulating ? "btn-stop" : "btn-start"}`}
         >
@@ -33,6 +31,7 @@ export function ControlPanel({ isSimulating, onToggle, onReset }: ControlPanelPr
         </button>
 
         <button
+          type="button"
           onClick={onReset}
           disabled={isSimulating}
           className={`btn-secondary ${isSimulating ? "disabled" : "enabled"}`}
