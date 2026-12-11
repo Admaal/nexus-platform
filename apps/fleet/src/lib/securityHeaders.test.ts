@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import vercel from "../../vercel.json";
-import { blueIcon, redIcon } from "../constants/mapIcons";
+import { deviatedIcon, routeIcon } from "../constants/mapIcons";
 import { getMapTileConfig } from "./mapTiles";
 
 // Leaflet necesita DOM; aquí solo interesan las URLs de los iconos.
@@ -61,12 +61,13 @@ describe("cabeceras de seguridad de fleet", () => {
     expect(allows("img-src", tileUrl(""))).toBe(true);
   });
 
-  it("deja cargar los iconos de los marcadores", () => {
-    for (const icon of [blueIcon, redIcon]) {
-      const { iconUrl, shadowUrl } = icon.options as { iconUrl: string; shadowUrl: string };
-      expect(allows("img-src", iconUrl)).toBe(true);
-      expect(allows("img-src", shadowUrl)).toBe(true);
+  it("sirve los iconos de los marcadores desde el propio origen", () => {
+    for (const icon of [routeIcon, deviatedIcon]) {
+      const { iconUrl, shadowUrl } = icon.options as { iconUrl: string; shadowUrl?: string };
+      expect(iconUrl).toMatch(/^\/(?!\/)/);
+      expect(shadowUrl).toBeUndefined();
     }
+    expect(csp.get("img-src")).toContain("'self'");
     expect(csp.get("img-src")).toContain("data:");
   });
 

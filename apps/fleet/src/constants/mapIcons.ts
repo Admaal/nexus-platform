@@ -1,23 +1,12 @@
 import L from "leaflet";
 
-export const blueIcon = new L.Icon({
-  iconUrl:
-    "https://raw.githubusercontent.com/pointhi/leaflet-color-markers/master/img/marker-icon-2x-blue.png",
-  shadowUrl:
-    "https://cdnjs.cloudflare.com/ajax/libs/leaflet/0.7.7/images/marker-shadow.png",
-  iconSize: [25, 41],
-  iconAnchor: [12, 41],
-  popupAnchor: [1, -34],
-  shadowSize: [41, 41],
-});
+/** Marcadores del tema Coral, servidos desde el propio origen (CSP img-src 'self'). */
+const PIN = {
+  iconSize: [32, 46] as [number, number],
+  iconAnchor: [16, 42] as [number, number],
+  popupAnchor: [0, -38] as [number, number],
+};
 
-export const redIcon = new L.Icon({
-  iconUrl:
-    "https://raw.githubusercontent.com/pointhi/leaflet-color-markers/master/img/marker-icon-2x-red.png",
-  shadowUrl:
-    "https://cdnjs.cloudflare.com/ajax/libs/leaflet/0.7.7/images/marker-shadow.png",
-  iconSize: [25, 41],
-  iconAnchor: [12, 41],
-  popupAnchor: [1, -34],
-  shadowSize: [41, 41],
-});
+export const routeIcon = new L.Icon({ iconUrl: "/markers/vehiculo.svg", ...PIN });
+
+export const deviatedIcon = new L.Icon({ iconUrl: "/markers/vehiculo-desviado.svg", ...PIN });

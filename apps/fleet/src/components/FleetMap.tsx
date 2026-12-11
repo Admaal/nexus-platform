@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { MapContainer, TileLayer, Marker, Popup, ZoomControl } from "react-leaflet";
 import "leaflet/dist/leaflet.css";
-import { blueIcon, redIcon } from "../constants/mapIcons";
+import { deviatedIcon, routeIcon } from "../constants/mapIcons";
 import { env } from "../lib/env";
 import { getMapTileConfig, type MapTileConfig } from "../lib/mapTiles";
 import type { LatLon } from "../types";
@@ -40,7 +40,7 @@ export function FleetMap({ truckPosition, isDeviated }: { truckPosition: LatLon;
           maxZoom={tileConfig.maxZoom}
           eventHandlers={{ tileerror: handleTileError }}
         />
-        <Marker position={truckPosition} icon={isDeviated ? redIcon : blueIcon}>
+        <Marker position={truckPosition} icon={isDeviated ? deviatedIcon : routeIcon}>
           <Popup>
             <strong>Vehículo NEXUS-1</strong>
             <br />
