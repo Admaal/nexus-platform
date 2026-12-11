@@ -71,6 +71,15 @@ describe("cabeceras de seguridad de fleet", () => {
     expect(csp.get("img-src")).toContain("data:");
   });
 
+  it("solo permite imágenes propias y las teselas del mapa", () => {
+    expect(csp.get("img-src")).toEqual([
+      "'self'",
+      "data:",
+      "https://*.basemaps.cartocdn.com",
+      "https://*.tile.openstreetmap.org",
+    ]);
+  });
+
   it("conecta con Supabase por HTTPS y WSS, y con nadie más", () => {
     expect(allows("connect-src", "https://ref.supabase.co/functions/v1/telemetry-ingest")).toBe(true);
     expect(allows("connect-src", "wss://ref.supabase.co/realtime/v1/websocket")).toBe(true);
