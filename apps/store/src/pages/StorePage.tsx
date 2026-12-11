@@ -5,7 +5,6 @@ import { Footer } from "../components/layout/Footer";
 import { HeroSection } from "../components/sections/HeroSection";
 import { FeaturesSection } from "../components/sections/FeaturesSection";
 import { ReviewsSection } from "../components/sections/ReviewsSection";
-import { NewsletterSection } from "../components/sections/NewsletterSection";
 import { ProductGrid } from "../components/products/ProductGrid";
 import { CartDrawer } from "../components/cart/CartDrawer";
 import { OrdersDrawer } from "../components/orders/OrdersDrawer";
@@ -37,27 +36,25 @@ export function StorePage({ cart, orders }: { cart: Cart; orders: Orders }) {
         onOrdersOpen={() => setOrdersOpen(true)}
       />
 
-      <HeroSection onShopClick={scrollToProducts} />
+      <main>
+        <HeroSection onShopClick={scrollToProducts} />
 
-      <section className="section" id="productos">
-        <div className="container">
-          <div className="section__header">
-            <p className="section__eyebrow">Colección</p>
-            <h2 className="section__title">Productos destacados</h2>
+        <section className="section catalog" id="productos" aria-labelledby="catalog-title">
+          <div className="container">
+            <h2 className="section__title" id="catalog-title">Productos destacados</h2>
+            <ProductGrid products={products} loading={loading} error={error} onRetry={reload} onAddToCart={cart.addItem} />
           </div>
-          <ProductGrid products={products} loading={loading} error={error} onRetry={reload} onAddToCart={cart.addItem} />
+        </section>
+
+        <div id="reviews">
+          <ReviewsSection />
         </div>
-      </section>
 
-      <div id="features">
-        <FeaturesSection />
-      </div>
+        <div id="features">
+          <FeaturesSection />
+        </div>
+      </main>
 
-      <div id="reviews">
-        <ReviewsSection />
-      </div>
-
-      <NewsletterSection />
       <Footer />
 
       <CartDrawer

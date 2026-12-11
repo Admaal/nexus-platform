@@ -60,7 +60,6 @@ export function OrderCard({ order, onRetryProcess, onOpenInvoice, steps = [] }: 
               type="button"
               className="order-card__invoice-link"
               onClick={() => void onOpenInvoice?.(order)}
-              style={{ background: "none", border: "none", padding: 0, cursor: "pointer", fontFamily: "inherit" }}
             >
               <FileIcon className="icon--inline" /> Descargar Factura PDF
             </button>
@@ -70,7 +69,6 @@ export function OrderCard({ order, onRetryProcess, onOpenInvoice, steps = [] }: 
               className="order-card__processing"
               onClick={handleRetry}
               disabled={retrying}
-              style={{ background: "none", border: "none", padding: 0, cursor: "pointer" }}
             >
               {retrying ? "Reenviando pedido..." : "No se pudo procesar. Pulsa para reintentar"}
             </button>

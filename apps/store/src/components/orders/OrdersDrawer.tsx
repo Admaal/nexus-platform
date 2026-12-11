@@ -34,7 +34,7 @@ export function OrdersDrawer({ isOpen, onClose, orders, onRetryProcess, onOpenIn
 
         <div className="drawer__body">
           {checkoutWarning && (
-            <p className="form-error form-error--global" style={{ marginBottom: "12px" }}>
+            <p className="form-error form-error--global">
               {checkoutWarning}
             </p>
           )}

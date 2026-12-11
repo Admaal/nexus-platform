@@ -18,16 +18,14 @@ export function Sidebar({ isSimulating, alertsLog, onToggle, onReset, isOpen, on
   return (
     <aside className={`sidebar ${isOpen ? "open" : ""}`}>
       <div className="sidebar-header">
-        <div className="sidebar-logo">
-          <TruckIcon className="sidebar-logo__icon" />
-        </div>
+        <TruckIcon className="sidebar-logo__icon" />
         <div>
           <h1 className="sidebar-title">
-            Nexus<span style={{ color: "#3b82f6" }}>Logistics</span>
+            Nexus<span className="sidebar-title__product">Logistics</span>
           </h1>
           <p className="sidebar-subtitle">Control Central</p>
         </div>
-        <button className="sidebar-close-btn" onClick={onClose} aria-label="Cerrar menú">
+        <button type="button" className="sidebar-close-btn" onClick={onClose} aria-label="Cerrar menú">
           <svg
             width="18"
             height="18"

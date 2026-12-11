@@ -14,12 +14,6 @@ import { useTrackedTrip } from "./hooks/useTrackedTrip";
 
 let logIdCounter = 0;
 
-const TONES = {
-  done: { dot: "#3b82f6", text: "#1d4ed8" },
-  moving: { dot: "#22c55e", text: "#15803d" },
-  waiting: { dot: "#eab308", text: "#b45309" },
-};
-
 function App() {
   const [alertsLog, setAlertsLog] = useState<LogEntry[]>([]);
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -72,6 +66,7 @@ function App() {
       {/* 1. MODO ADMIN: Solo mostramos el botón del menú si NO es un cliente */}
       {!sidebarOpen && !isCustomerMode && (
         <button
+          type="button"
           className="menu-toggle"
           onClick={() => setSidebarOpen(true)}
           aria-label="Abrir menú"
@@ -114,12 +109,12 @@ function App() {
 
       {/* 3. MODO CLIENTE: Una tarjeta flotante bonita y de solo lectura */}
       {isCustomerMode && (
-        <div className="tracking-card">
-          <h3 className="tracking-card__title">
+        <section className="tracking-card" aria-labelledby="tracking-title">
+          <h1 className="tracking-card__title" id="tracking-title">
             <PackageIcon className="icon--inline" /> Rastreo de Envío
-          </h3>
+          </h1>
           <p className="tracking-card__ref">
-            Pedido Ref: <strong style={{ color: "#0f172a" }}>{orderRef(trackingId)}</strong>
+            Pedido Ref: <strong className="fig">{orderRef(trackingId)}</strong>
           </p>
           <p className="tracking-card__shipment">
             Envío: <strong>{shipmentLabel(shipmentStatus)}</strong>
@@ -127,16 +122,13 @@ function App() {
           <p className="tracking-card__shipment">
             Última posición: <strong>{positionLabel(lastPosition)}</strong>
           </p>
-          <div className="tracking-card__status" role="status" aria-live="polite">
-            <span className="tracking-card__dot" style={{ backgroundColor: TONES[progress.tone].dot }} />
-            <span className="tracking-card__label" style={{ color: TONES[progress.tone].text }}>
-              {progress.label}
-            </span>
+          <div className={`tracking-card__status tracking-card__status--${progress.tone}`} role="status" aria-live="polite">
+            <span className="tracking-card__label">{progress.label}</span>
           </div>
           <a className="tracking-card__link" href={env.STORE_URL}>
-            ← Volver a la tienda
+            Volver a la tienda
           </a>
-        </div>
+        </section>
       )}
 
       {/* El mapa es común para ambos modos */}

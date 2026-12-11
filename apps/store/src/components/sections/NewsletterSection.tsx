@@ -10,32 +10,29 @@ export function NewsletterSection() {
   };
 
   return (
-    <section className="section section--alt">
-      <div className="container newsletter">
-        <div className="section__header">
-          <p className="section__eyebrow">Newsletter</p>
-          <h2 className="section__title">Sé el primero en saber</h2>
-        </div>
-        {submitted ? (
-          <p style={{ textAlign: "center", color: "var(--text-secondary)" }}>
-            ¡Gracias! Te mantendremos informado.
-          </p>
-        ) : (
-          <form className="newsletter__form" onSubmit={handleSubmit}>
-            <input
-              type="email"
-              className="newsletter__input"
-              placeholder="tu@email.com"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              required
-            />
-            <button type="submit" className="newsletter__btn">
-              Suscribirme
-            </button>
-          </form>
-        )}
-      </div>
-    </section>
+    <div className="newsletter">
+      <h2 className="newsletter__title" id="newsletter-title">Sé el primero en saber</h2>
+      {submitted ? (
+        <p className="newsletter__note" role="status">
+          La newsletter aún no está conectada: tu correo no se ha guardado.
+        </p>
+      ) : (
+        <form className="newsletter__form" onSubmit={handleSubmit} aria-labelledby="newsletter-title" data-endpoint="">
+          <label className="visually-hidden" htmlFor="newsletter-email">Correo electrónico</label>
+          <input
+            id="newsletter-email"
+            type="email"
+            className="form-input newsletter__input"
+            placeholder="tu@email.com"
+            value={email}
+            onChange={(e) => setEmail(e.target.value)}
+            required
+          />
+          <button type="submit" className="btn btn--card newsletter__btn">
+            Suscribirme
+          </button>
+        </form>
+      )}
+    </div>
   );
 }

@@ -21,8 +21,8 @@ export function FleetMap({ truckPosition, isDeviated }: { truckPosition: LatLon;
   return (
     <div className="map-wrapper">
       {isDeviated && (
-        <div className="deviation-banner">
-          <AlertIcon className="icon--inline" /> VEHÍCULO FUERA DE RUTA
+        <div className="deviation-banner" role="alert">
+          <AlertIcon className="icon--inline" /> Vehículo fuera de ruta
         </div>
       )}
       <MapContainer
