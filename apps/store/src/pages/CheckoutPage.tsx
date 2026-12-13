@@ -88,11 +88,7 @@ export function CheckoutPage({ cart, orders }: { cart: Cart; orders: Orders }) {
           onUpdateQuantity={cart.updateQuantity}
           notice={cart.notice}
         />
-        <OrdersDrawer
-          isOpen={ordersOpen}
-          onClose={() => setOrdersOpen(false)}
-          orders={orders.orders}
-        />
+        <CheckoutOrdersDrawer isOpen={ordersOpen} onClose={() => setOrdersOpen(false)} orders={orders} />
       </div>
     );
   }
@@ -213,11 +209,23 @@ export function CheckoutPage({ cart, orders }: { cart: Cart; orders: Orders }) {
         onUpdateQuantity={cart.updateQuantity}
         notice={cart.notice}
       />
-      <OrdersDrawer
-        isOpen={ordersOpen}
-        onClose={() => setOrdersOpen(false)}
-        orders={orders.orders}
-      />
+      <CheckoutOrdersDrawer isOpen={ordersOpen} onClose={() => setOrdersOpen(false)} orders={orders} />
     </div>
+  );
+}
+
+/** Mismo panel de pedidos que en la tienda: pagar, reintentar, cancelar y factura. */
+function CheckoutOrdersDrawer({ isOpen, onClose, orders }: { isOpen: boolean; onClose: () => void; orders: Orders }) {
+  return (
+    <OrdersDrawer
+      isOpen={isOpen}
+      onClose={onClose}
+      orders={orders.orders}
+      onRetryProcess={orders.retryProcessOrder}
+      onPay={orders.payOrder}
+      onCancel={orders.cancelOrder}
+      onOpenInvoice={orders.openInvoice}
+      stepsByOrder={orders.steps}
+    />
   );
 }

@@ -7,6 +7,7 @@ const LABELS: Record<TimelineStep["key"], string> = {
   invoice: "Factura generada",
   email: "Email enviado",
   shipment: "Envío en marcha",
+  refund: "Reembolso",
 };
 
 const STATE_TEXT: Record<StepState, string> = {

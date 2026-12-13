@@ -2,20 +2,25 @@
 // (factura -> email -> envío), reintenta con backoff y manda a la DLQ lo irrecuperable.
 
 import { createClient, type SupabaseClient } from "npm:@supabase/supabase-js@2";
+import Stripe from "npm:stripe@23.3.0";
 import {
   decideOnFailure,
   type ErrorClass,
   type OrderStep,
   pendingSteps,
 } from "../../../packages/domain/src/events.ts";
+import { paymentProvider } from "../../../packages/domain/src/payments.ts";
+import { refundRoute } from "../../../packages/domain/src/refunds.ts";
 import {
   buildOrderEmail,
   createMailer,
   errorFromStatus,
   type Mailer,
   type OrderRecord,
+  refundWithStripe,
   renderInvoicePdf,
   StepError,
+  type StripeRefundClient,
 } from "./adapters.ts";
 
 const MAX_ATTEMPTS = Number(Deno.env.get("ORDER_MAX_ATTEMPTS") ?? "5");
@@ -34,10 +39,17 @@ const supabase: SupabaseClient = createClient(
 );
 const mailer: Mailer = createMailer((key) => Deno.env.get(key));
 
+// El proveedor configurado decide si se puede devolver un cobro de Stripe (refundRoute).
+const stripeKey = Deno.env.get("STRIPE_SECRET_KEY");
+const configuredProvider = paymentProvider({ secretKey: stripeKey, fakeEnabled: Deno.env.get("PAYMENTS_FAKE") });
+const stripe: StripeRefundClient | null = configuredProvider === "stripe" && stripeKey
+  ? (new Stripe(stripeKey, { httpClient: Stripe.createFetchHttpClient() }) as unknown as StripeRefundClient)
+  : null;
+
 interface QueueMessage {
   msg_id: number;
   read_ct: number;
-  payload: { event_id: string; type: string; order_id: string; correlation_id: string };
+  payload: { event_id: string; type: string; order_id: string; correlation_id: string; refund_id?: string };
 }
 
 function log(level: "info" | "warn" | "error", msg: string, fields: Record<string, unknown> = {}): void {
@@ -80,7 +92,12 @@ async function stepEmail(order: OrderRecord): Promise<void> {
 }
 
 async function stepShipment(order: OrderRecord): Promise<void> {
-  const { error } = await supabase.from("shipments").update({ status: "IN_TRANSIT" }).eq("order_id", order.id);
+  // Solo desde PENDING: un envío cancelado (o ya en camino) no se toca.
+  const { error } = await supabase
+    .from("shipments")
+    .update({ status: "IN_TRANSIT" })
+    .eq("order_id", order.id)
+    .eq("status", "PENDING");
   if (error) throw new StepError(`Actualizar envío: ${error.message}`, "transient");
 }
 
@@ -110,6 +127,11 @@ async function processOrder(orderId: string, correlationId: string): Promise<voi
   const done = (doneRows ?? []).map((r: { step: string }) => r.step as OrderStep);
 
   for (const step of pendingSteps(done)) {
+    // Una cancelación puede llegar entre pasos: se relee el estado y se para.
+    if (!(await stillProcessing(orderId))) {
+      log("info", "order.stopped", { correlation_id: correlationId, order_id: orderId, step });
+      return;
+    }
     await STEP_HANDLERS[step](record);
     // on conflict do nothing: si otra entrega concurrente ya lo registró, no pasa nada.
     const { error: markError } = await supabase
@@ -122,18 +144,75 @@ async function processOrder(orderId: string, correlationId: string): Promise<voi
   const { error: completeError } = await supabase
     .from("orders")
     .update({ status: "COMPLETED", failure_reason: null })
-    .eq("id", orderId);
+    .eq("id", orderId)
+    .in("status", ["PENDING", "PROCESSING"]);
   if (completeError) throw new StepError(`Completar pedido: ${completeError.message}`, "transient");
 }
 
+async function stillProcessing(orderId: string): Promise<boolean> {
+  const { data, error } = await supabase.from("orders").select("status").eq("id", orderId).maybeSingle();
+  if (error) throw new StepError(`Releer pedido: ${error.message}`, "transient");
+  return data?.status === "PENDING" || data?.status === "PROCESSING";
+}
+
+// ---------- Reembolso ----------
+async function processRefund(refundId: string | undefined, correlationId: string): Promise<void> {
+  if (!refundId) throw new StepError("refund.requested sin refund_id", "permanent");
+
+  const { data, error } = await supabase
+    .from("refunds")
+    .select("id, order_id, amount_minor, reason, status, payments(provider, provider_ref)")
+    .eq("id", refundId)
+    .maybeSingle();
+  if (error) throw new StepError(`Leer reembolso: ${error.message}`, "transient");
+  if (!data) throw new StepError("Reembolso inexistente", "permanent");
+
+  const row = data as unknown as {
+    id: string;
+    order_id: string;
+    amount_minor: number;
+    reason: string;
+    status: string;
+    payments: { provider: string; provider_ref: string } | null;
+  };
+  if (row.status === "succeeded") return;
+  if (!row.payments) throw new StepError("Reembolso sin cobro", "permanent");
+
+  const route = refundRoute({ paymentProvider: row.payments.provider, configured: configuredProvider });
+  if (route === "misconfigured") {
+    throw new StepError(`No se puede devolver un cobro ${row.payments.provider} con el proveedor ${configuredProvider}`, "permanent");
+  }
+
+  const providerRefundId = route === "stripe" && stripe
+    ? await refundWithStripe(stripe, { ...row, provider_ref: row.payments.provider_ref })
+    : `fake_re_${row.id}`;
+
+  const { data: result, error: completeError } = await supabase.rpc("complete_refund", {
+    p_refund_id: row.id,
+    p_provider_refund_id: providerRefundId,
+  });
+  if (completeError) throw new StepError(`Completar reembolso: ${completeError.message}`, "transient");
+  log("info", "refund.completed", {
+    correlation_id: correlationId,
+    order_id: row.order_id,
+    refund_id: row.id,
+    reason: row.reason,
+    result,
+  });
+}
+
 async function handleMessage(msg: QueueMessage): Promise<"ack" | "retry" | "dead-letter"> {
-  const { order_id: orderId, correlation_id: correlationId } = msg.payload;
-  const base = { correlation_id: correlationId, order_id: orderId, attempt: msg.read_ct };
+  const { order_id: orderId, correlation_id: correlationId, type } = msg.payload;
+  const base = { correlation_id: correlationId, order_id: orderId, attempt: msg.read_ct, type };
 
   try {
-    await processOrder(orderId, correlationId);
+    if (type === "refund.requested") {
+      await processRefund(msg.payload.refund_id, correlationId);
+    } else {
+      await processOrder(orderId, correlationId);
+    }
     await supabase.rpc("worker_ack_event", { p_msg_id: msg.msg_id });
-    log("info", "order.completed", base);
+    log("info", type === "refund.requested" ? "refund.acked" : "order.completed", base);
     return "ack";
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);

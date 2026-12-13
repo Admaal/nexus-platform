@@ -77,3 +77,26 @@ describe('buildTimeline', () => {
     expect(afterPayment(buildTimeline({ status: 'PROCESSING' }, ['email']))).toEqual(['done', 'current', 'done', 'pending'])
   })
 })
+
+describe('buildTimeline con cancelación', () => {
+  it('un pedido en reembolso conserva lo hecho, deja pendiente el resto y muestra el reembolso en curso', () => {
+    const steps = buildTimeline({ status: 'REFUNDING' }, ['invoice', 'email'])
+    expect(steps.map((s) => s.key)).toEqual(['payment', 'received', 'invoice', 'email', 'shipment', 'refund'])
+    expect(steps.map((s) => s.event)).toEqual([
+      'payment.succeeded', 'order.created', 'invoice.generated', 'email.sent', 'shipment.started', 'refund.succeeded',
+    ])
+    expect(steps.at(-1)).toEqual({ key: 'refund', event: 'refund.succeeded', state: 'current' })
+    expect(states(steps)).toEqual(['done', 'done', 'done', 'done', 'pending', 'current'])
+  })
+
+  it('un pedido reembolsado muestra el reembolso hecho', () => {
+    const steps = buildTimeline({ status: 'REFUNDED' }, ['invoice', 'email', 'shipment'])
+    expect(states(steps)).toEqual(['done', 'done', 'done', 'done', 'done', 'done'])
+  })
+
+  it('un pedido reembolsado sin pasos registrados no los da por hechos', () => {
+    expect(states(buildTimeline({ status: 'REFUNDED' }, []))).toEqual([
+      'done', 'done', 'pending', 'pending', 'pending', 'done',
+    ])
+  })
+})

@@ -44,6 +44,23 @@ describe('decidePayment', () => {
     expect(decidePayment(order, { amountMinor: 1999, currency: 'usd' })).toBe('currency-mismatch')
   })
 
+  it('un cobro de otra sesión sobre un pedido ya pagado no es un duplicado', () => {
+    const paidOrder = { status: 'COMPLETED', total: 19.99, paidProviderRef: 'cs_1' } as const
+    expect(decidePayment(paidOrder, { amountMinor: 1999, currency: 'eur', providerRef: 'cs_2' })).toBe('already-paid')
+    expect(decidePayment(paidOrder, { amountMinor: 1999, currency: 'eur', providerRef: 'cs_1' })).toBe('duplicate')
+  })
+
+  it('sin referencia del cobro no se da por hecho que sea otro', () => {
+    const paidOrder = { status: 'COMPLETED', total: 19.99, paidProviderRef: 'cs_1' } as const
+    expect(decidePayment(paidOrder, { amountMinor: 1999, currency: 'eur' })).toBe('duplicate')
+  })
+
+  it('un pedido en reembolso o reembolsado no se puede pagar', () => {
+    for (const status of ['REFUNDING', 'REFUNDED']) {
+      expect(decidePayment({ status, total: 19.99 }, paid)).toBe('not-payable')
+    }
+  })
+
   it('un pedido cancelado o fallido no se puede pagar', () => {
     for (const status of ['CANCELLED', 'FAILED']) {
       expect(decidePayment({ status, total: 19.99 }, paid)).toBe('not-payable')

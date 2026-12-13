@@ -42,6 +42,7 @@ describe("useOrders: rechazos del servidor", () => {
     ["RETRY_TOO_SOON", "Espera un minuto antes de volver a reintentar."],
     ["RETRY_LIMIT", "Este pedido ya no admite más reintentos."],
     ["NOT_PAID", "Este pedido aún no está pagado."],
+    ["ORDER_CANCELLED", "Este pedido está cancelado."],
   ])("al reintentar, traduce %s", async (code, message) => {
     rpc.mockResolvedValue({ data: null, error: { message: code } });
     const { result } = renderHook(() => useOrders());
@@ -131,5 +132,51 @@ describe("useOrders: cobro", () => {
 
     expect(invoke).toHaveBeenCalledWith("create-checkout", { body: { order_id: "o9" } });
     expect(assign).toHaveBeenCalledWith("https://checkout.stripe.com/c/pay/cs_test_2");
+  });
+});
+
+describe("useOrders: cancelación", () => {
+  beforeEach(() => rpc.mockReset());
+
+  it("pide al servidor cancelar el pedido y devuelve su decisión", async () => {
+    rpc.mockResolvedValue({ data: "cancel-and-refund", error: null });
+    const { result } = renderHook(() => useOrders());
+
+    const outcome = await act(() => result.current.cancelOrder("o1"));
+
+    expect(rpc).toHaveBeenCalledWith("request_order_cancellation", { p_order_id: "o1" });
+    expect(outcome).toEqual({ error: null, result: "cancel-and-refund" });
+  });
+
+  it("cancelar sin pagar no es un error", async () => {
+    rpc.mockResolvedValue({ data: "cancel-unpaid", error: null });
+    const { result } = renderHook(() => useOrders());
+
+    const outcome = await act(() => result.current.cancelOrder("o1"));
+
+    expect(outcome).toEqual({ error: null, result: "cancel-unpaid" });
+  });
+
+  it.each([
+    ["too-late", "El pedido ya se entregó: no se puede cancelar."],
+    ["already-cancelled", "Este pedido ya está cancelado."],
+    ["order-not-found", "No se encontró el pedido."],
+    ["not-cancellable", "Este pedido no se puede cancelar."],
+  ])("explica por qué no se cancela (%s)", async (decision, message) => {
+    rpc.mockResolvedValue({ data: decision, error: null });
+    const { result } = renderHook(() => useOrders());
+
+    const outcome = await act(() => result.current.cancelOrder("o1"));
+
+    expect(outcome.error).toEqual({ message });
+  });
+
+  it("un fallo de red se muestra como error", async () => {
+    rpc.mockResolvedValue({ data: null, error: { message: "Failed to fetch" } });
+    const { result } = renderHook(() => useOrders());
+
+    const outcome = await act(() => result.current.cancelOrder("o1"));
+
+    expect(outcome.error).toEqual({ message: "Failed to fetch" });
   });
 });

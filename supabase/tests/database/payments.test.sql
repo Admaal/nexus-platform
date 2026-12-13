@@ -22,7 +22,8 @@ BEGIN
 END $$;
 
 CREATE FUNCTION pg_temp.queued() RETURNS int LANGUAGE sql AS $$
-  SELECT count(*)::int FROM pgmq.q_order_events WHERE message->>'order_id' = (SELECT order_id::text FROM t_ctx);
+  SELECT count(*)::int FROM pgmq.q_order_events
+   WHERE message->>'order_id' = (SELECT order_id::text FROM t_ctx) AND message->>'type' = 'order.created';
 $$;
 CREATE FUNCTION pg_temp.status() RETURNS text LANGUAGE sql AS $$
   SELECT status FROM public.orders WHERE id = (SELECT order_id FROM t_ctx);

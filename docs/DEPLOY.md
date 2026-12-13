@@ -57,6 +57,10 @@ stripe events resend <evt_...>   # un reenvío no duplica el cobro ni el pedido
 
 La migración `20261213180000` va **antes** que la tienda nueva: la tienda anterior no sabe pagar y sus pedidos se quedarían en `AWAITING_PAYMENT`. La vuelta atrás está en `supabase/rollbacks/20261213180000_stripe_payments.down.sql`: marca como `FAILED` los pedidos sin pagar o cancelados y borra el registro de cobros (en Stripe siguen).
 
+### Cancelación y reembolso
+
+El reembolso lo ejecuta `order-worker` con la misma `STRIPE_SECRET_KEY`: tras aplicar la migración `20261213210000` hay que volver a desplegar `order-worker`. Con un worker sin clave, un reembolso de un cobro de Stripe va a la DLQ y queda `pending` (nunca se finge). La migración puede ir antes que la tienda: la anterior no ofrece cancelar y no se rompe nada. La vuelta atrás está en `supabase/rollbacks/20261213210000_refunds.down.sql`: deja `CANCELLED` los pedidos reembolsados y borra los reembolsos pendientes (revísalos antes en Stripe) ([ADR 0012](adr/0012-cancelacion-y-reembolso.md)).
+
 ### Comprobaciones tras desplegar
 
 - `supabase test db` contra una copia local de las mismas migraciones.

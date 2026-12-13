@@ -11,3 +11,4 @@ Historial de fases del proyecto.
 | 4 · Diseño y producto | Línea temporal en vivo, tokens compartidos, accesibilidad AA con axe |
 | 5 · Documentación | README con diagramas, ocho ADRs y guía de despliegue |
 | 6 · Cobro con Stripe | Checkout en modo test, webhook firmado e idempotente por `event_id`, importe validado en BD y proveedor fake solo con `PAYMENTS_FAKE=true` para local y CI ([ADR 0011](adr/0011-cobro-checkout-webhook.md)) |
+| 7 · Cancelación y reembolso | El cliente cancela hasta la entrega, el reembolso va por la cola con idempotencia y DLQ, y todo cobro que no paga un pedido se devuelve solo ([ADR 0012](adr/0012-cancelacion-y-reembolso.md)) |

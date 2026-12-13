@@ -1,7 +1,7 @@
-import { useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { Badge } from "../ui/Badge";
 import { FileIcon, TruckIcon } from "../ui/Icon";
-import { orderRef, type OrderStep } from "@nexus/domain";
+import { isCancellable, orderRef, type OrderStep } from "@nexus/domain";
 import { OrderTimeline } from "./OrderTimeline";
 import type { Order } from "../../types";
 
@@ -9,18 +9,53 @@ interface OrderCardProps {
   order: Order;
   onRetryProcess?: ((orderId: string) => unknown) | undefined;
   onPay?: ((orderId: string) => unknown) | undefined;
+  onCancel?: ((orderId: string) => unknown) | undefined;
   onOpenInvoice?: ((order: Order) => unknown) | undefined;
   steps?: readonly OrderStep[];
 }
 
-export function OrderCard({ order, onRetryProcess, onPay, onOpenInvoice, steps = [] }: OrderCardProps) {
+export function OrderCard({ order, onRetryProcess, onPay, onCancel, onOpenInvoice, steps = [] }: OrderCardProps) {
   const isCompleted = order.status === "COMPLETED";
   const ref = orderRef(order.id);
   const [retrying, setRetrying] = useState(false);
   const [retryError, setRetryError] = useState<string | null>(null);
   const [paying, setPaying] = useState(false);
   const [payError, setPayError] = useState<string | null>(null);
+  const [confirming, setConfirming] = useState(false);
+  const [cancelling, setCancelling] = useState(false);
+  const [cancelError, setCancelError] = useState<string | null>(null);
+  const cancelButton = useRef<HTMLButtonElement>(null);
+  const confirmButton = useRef<HTMLButtonElement>(null);
+  const reopenFocus = useRef(false);
+  const confirmTitleId = useId();
   const firstItem = order.items[0];
+  const canCancel = !!onCancel && isCancellable({ orderStatus: order.status, shipmentStatus: order.shipments?.status });
+  const isPaid = order.status !== "AWAITING_PAYMENT";
+
+  // Al abrir la confirmación el foco va a «Sí, cancelar»; al cerrarla vuelve a «Cancelar pedido».
+  useEffect(() => {
+    if (confirming) confirmButton.current?.focus();
+    else if (reopenFocus.current) cancelButton.current?.focus();
+    reopenFocus.current = false;
+  }, [confirming]);
+
+  const closeConfirm = () => {
+    reopenFocus.current = true;
+    setConfirming(false);
+  };
+
+  const handleCancel = async () => {
+    if (!onCancel || cancelling) return;
+    setCancelling(true);
+    setCancelError(null);
+    try {
+      const result = (await onCancel(order.id)) as { error?: { message: string } | null } | undefined;
+      setCancelError(result?.error?.message ?? null);
+      setConfirming(false);
+    } finally {
+      setCancelling(false);
+    }
+  };
 
   const handleRetry = async () => {
     if (!onRetryProcess || retrying) return;
@@ -83,7 +118,13 @@ export function OrderCard({ order, onRetryProcess, onPay, onOpenInvoice, steps =
               {paying ? "Abriendo el pago..." : "Pagar ahora"}
             </button>
           ) : order.status === "CANCELLED" ? (
-            <span className="order-card__processing">Pago caducado: el pedido se ha cancelado.</span>
+            <span className="order-card__processing">
+              {order.failure_reason === "USER_CANCELLED" ? "Pedido cancelado." : "Pago caducado: el pedido se ha cancelado."}
+            </span>
+          ) : order.status === "REFUNDING" ? (
+            <span className="order-card__processing">Reembolso en curso... (se actualiza solo)</span>
+          ) : order.status === "REFUNDED" ? (
+            <span className="order-card__processing">Pedido cancelado y reembolsado.</span>
           ) : order.status === "FAILED" ? (
             <button
               type="button"
@@ -104,6 +145,41 @@ export function OrderCard({ order, onRetryProcess, onPay, onOpenInvoice, steps =
           {retryError && order.status === "FAILED" && (
             <p className="form-error" role="status">{retryError}</p>
           )}
+          {canCancel && !confirming && (
+            <button
+              ref={cancelButton}
+              type="button"
+              className="order-card__cancel"
+              onClick={() => setConfirming(true)}
+            >
+              Cancelar pedido
+            </button>
+          )}
+          {canCancel && confirming && (
+            <div className="order-card__confirm" role="group" aria-labelledby={confirmTitleId}>
+              <p id={confirmTitleId} className="order-card__confirm-title">¿Cancelar el pedido?</p>
+              <p className="order-card__confirm-text">
+                {isPaid
+                  ? `Se te devolverán ${order.total.toFixed(2)}€ al mismo medio de pago.`
+                  : "No se te cobrará nada."}
+              </p>
+              <div className="order-card__confirm-actions">
+                <button
+                  ref={confirmButton}
+                  type="button"
+                  className="order-card__cancel order-card__cancel--confirm"
+                  onClick={handleCancel}
+                  disabled={cancelling}
+                >
+                  {cancelling ? "Cancelando..." : "Sí, cancelar"}
+                </button>
+                <button type="button" className="order-card__cancel" onClick={closeConfirm} disabled={cancelling}>
+                  No, mantener
+                </button>
+              </div>
+            </div>
+          )}
+          {cancelError && <p className="form-error" role="status">{cancelError}</p>}
         </div>
         <a
           href={`${(import.meta.env.VITE_FLEET_URL || "http://localhost:5174").replace(/\/$/, "")}/?tracking_id=${order.id}`}

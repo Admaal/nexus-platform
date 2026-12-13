@@ -1,0 +1,65 @@
+// Reembolsos con Stripe (ADR 0012). Sin dependencias npm: el cliente se inyecta y se prueba con Vitest.
+import { errorFromStatus, StepError } from "./errors.ts";
+
+/** Lo mínimo de Stripe que necesita el reembolso: inyectable para no depender de la red. */
+export interface StripeRefundClient {
+  checkout: { sessions: { retrieve(id: string): Promise<{ payment_intent: string | { id: string } | null }> } };
+  refunds: {
+    create(
+      params: { payment_intent: string; amount: number; metadata: Record<string, string> },
+      options: { idempotencyKey: string },
+    ): Promise<{ id: string; status: string | null }>;
+  };
+}
+
+export interface RefundToExecute {
+  id: string;
+  order_id: string;
+  amount_minor: number;
+  reason: string;
+  provider_ref: string;
+}
+
+/** Errores de Stripe: por código HTTP; sin código (red, timeout) se reintenta. */
+export function stripeError(context: string, error: unknown): StepError {
+  const status = Number((error as { statusCode?: unknown })?.statusCode);
+  const detail = error instanceof Error ? error.message : String(error);
+  return Number.isFinite(status) && status > 0
+    ? errorFromStatus(context, status, detail)
+    : new StepError(`${context}: ${detail}`, "transient");
+}
+
+/**
+ * Devuelve el cobro en Stripe. La clave refund:<id> hace que un reintento del worker
+ * (o dos entregas del mismo mensaje) creen un único reembolso.
+ */
+export async function refundWithStripe(stripe: StripeRefundClient, refund: RefundToExecute): Promise<string> {
+  let paymentIntent: string;
+  try {
+    const session = await stripe.checkout.sessions.retrieve(refund.provider_ref);
+    const pi = session.payment_intent;
+    if (!pi) throw new StepError(`Sesión ${refund.provider_ref} sin payment_intent`, "permanent");
+    paymentIntent = typeof pi === "string" ? pi : pi.id;
+  } catch (error) {
+    if (error instanceof StepError) throw error;
+    throw stripeError("Leer sesión de Checkout", error);
+  }
+
+  try {
+    const created = await stripe.refunds.create(
+      {
+        payment_intent: paymentIntent,
+        amount: refund.amount_minor,
+        metadata: { refund_id: refund.id, order_id: refund.order_id, reason: refund.reason },
+      },
+      { idempotencyKey: `refund:${refund.id}` },
+    );
+    if (created.status === "failed" || created.status === "canceled") {
+      throw new StepError(`Stripe rechazó el reembolso ${created.id}: ${created.status}`, "permanent");
+    }
+    return created.id;
+  } catch (error) {
+    if (error instanceof StepError) throw error;
+    throw stripeError("Crear reembolso", error);
+  }
+}

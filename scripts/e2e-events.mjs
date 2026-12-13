@@ -166,16 +166,16 @@ const newOrder = async (label) => {
     p_shipping_address: `Calle ${label} 1`,
   });
   const { data: row } = await admin.from("orders").select("total").eq("id", data).single();
-  return { id: data, amount: Math.round(Number(row.total) * 100) };
+  return { id: data, amount: Math.round(Number(row.total) * 100), buyer };
 };
-const sessionEvent = (type, id, amount, suffix) =>
+const sessionEvent = (type, id, amount, suffix, session = `cs_e2e_${suffix}_${Date.now()}`) =>
   JSON.stringify({
     id: `evt_e2e_${suffix}_${Date.now()}`,
     object: "event",
     type,
     data: {
       object: {
-        id: `cs_e2e_${suffix}_${Date.now()}`,
+        id: session,
         object: "checkout.session",
         client_reference_id: id,
         payment_status: type === "checkout.session.completed" ? "paid" : "unpaid",
@@ -198,8 +198,9 @@ check((await queuedFor(short.id)) === "AWAITING_PAYMENT", "el pedido con importe
 // Dos eventos distintos a la vez para el mismo pedido: un solo cobro (FOR UPDATE en la RPC).
 const race = await newOrder("Carrera");
 const [a, b] = await Promise.all([
-  send(sessionEvent("checkout.session.completed", race.id, race.amount, "race_a")),
-  send(sessionEvent("checkout.session.completed", race.id, race.amount, "race_b")),
+  // Misma sesión, dos eventos distintos: un solo cobro que llega dos veces.
+  send(sessionEvent("checkout.session.completed", race.id, race.amount, "race_a", `cs_e2e_race_${race.id}`)),
+  send(sessionEvent("checkout.session.completed", race.id, race.amount, "race_b", `cs_e2e_race_${race.id}`)),
 ]);
 const results = [a.body.result, b.body.result].sort();
 check(JSON.stringify(results) === JSON.stringify(["duplicate", "mark-paid"]), "dos eventos simultáneos: uno paga y el otro es duplicado", JSON.stringify(results));
@@ -238,6 +239,84 @@ console.log("worker (redrive):", JSON.stringify(await kickWorker()));
 const again = await waitForStatus(orderId, "COMPLETED");
 const { data: stepsAfter } = await admin.from("order_event_steps").select("step, completed_at").eq("order_id", orderId);
 check(!!again && stepsAfter?.length === 3, "reprocesar deja el pedido COMPLETED con 3 pasos");
+
+// ---------- Cancelación y reembolso (ADR 0012) ----------
+// Despierta al worker hasta que el reembolso de un pedido quede como se espera.
+async function waitForRefunds(orderId, predicate, timeoutMs = 20_000) {
+  const until = Date.now() + timeoutMs;
+  while (Date.now() < until) {
+    await kickWorker();
+    const { data } = await admin.from("refunds").select("reason, status, amount_minor, provider_refund_id").eq("order_id", orderId);
+    if (data && predicate(data)) return data;
+    await sleep(500);
+  }
+  return null;
+}
+
+const toCancel = await newOrder("Cancela");
+const paidToCancel = await toCancel.buyer.functions.invoke("create-checkout", { body: { order_id: toCancel.id } });
+check(paidToCancel.data?.result === "mark-paid", "pedido pagado para cancelar", JSON.stringify(paidToCancel.data));
+
+const outsider = await stranger.rpc("request_order_cancellation", { p_order_id: toCancel.id });
+check(outsider.data === "order-not-found", "no se cancela un pedido ajeno", JSON.stringify(outsider.data ?? outsider.error?.message));
+check((await queuedFor(toCancel.id)) === "PENDING", "el pedido ajeno sigue intacto");
+
+const cancels = await Promise.all([
+  toCancel.buyer.rpc("request_order_cancellation", { p_order_id: toCancel.id }),
+  toCancel.buyer.rpc("request_order_cancellation", { p_order_id: toCancel.id }),
+]);
+const cancelResults = cancels.map((r) => r.data).sort();
+check(
+  JSON.stringify(cancelResults) === JSON.stringify(["already-cancelled", "cancel-and-refund"]),
+  "dos cancelaciones simultáneas: una cancela y la otra no hace nada",
+  JSON.stringify(cancels.map((r) => r.data ?? r.error?.message)),
+);
+const cancelRefunds = await waitForRefunds(toCancel.id, (rows) => rows.every((r) => r.status === "succeeded"));
+check(
+  cancelRefunds?.length === 1 && cancelRefunds[0].reason === "USER_CANCELLED" &&
+    cancelRefunds[0].amount_minor === toCancel.amount && cancelRefunds[0].provider_refund_id?.startsWith("fake_re_"),
+  "el worker ejecuta un único reembolso por el importe cobrado",
+  JSON.stringify(cancelRefunds),
+);
+check((await queuedFor(toCancel.id)) === "REFUNDED", "el pedido cancelado queda REFUNDED");
+const { data: cancelledShipment } = await admin.from("shipments").select("status").eq("order_id", toCancel.id).single();
+check(cancelledShipment?.status === "CANCELLED", "su envío queda cancelado", cancelledShipment?.status);
+// Carrera worker/cancelación, sin depender de tiempos: con los pasos borrados, un order.created
+// que llega tarde (reintento o reenvío) no debe ejecutar ninguno sobre un pedido ya reembolsado.
+const { error: clearStepsError } = await admin.from("order_event_steps").delete().eq("order_id", toCancel.id);
+check(!clearStepsError, "se borran los pasos del pedido cancelado", clearStepsError?.message);
+const { error: lateEventError } = await admin.rpc("enqueue_order_event", { p_order_id: toCancel.id });
+check(!lateEventError, "se reencola su order.created", lateEventError?.message);
+await kickWorker();
+const { data: stepsAfterLate } = await admin.from("order_event_steps").select("step").eq("order_id", toCancel.id);
+check(
+  (stepsAfterLate?.length ?? 0) === 0,
+  "el worker no ejecuta pasos de un pedido que ya no está en curso",
+  stepsAfterLate?.map((s) => s.step).join(","),
+);
+check((await queuedFor(toCancel.id)) === "REFUNDED", "y el pedido sigue REFUNDED");
+
+// Cobro huérfano: cancelar sin pagar y pagar después esa sesión.
+const orphan = await newOrder("Huerfano");
+const unpaidCancel = await orphan.buyer.rpc("request_order_cancellation", { p_order_id: orphan.id });
+check(unpaidCancel.data === "cancel-unpaid", "cancelar sin pagar no reembolsa nada", JSON.stringify(unpaidCancel.data));
+const latePay = await send(sessionEvent("checkout.session.completed", orphan.id, orphan.amount, "orphan"));
+check(latePay.body.result === "not-payable", "un pago tardío no reabre el pedido", JSON.stringify(latePay.body));
+// El webhook registra el cobro como de Stripe; aquí el worker solo tiene el proveedor fake, así que
+// no puede devolverlo: queda pendiente en la DLQ (nunca un reembolso fingido) y el pedido no cambia.
+const orphanRefunds = await waitForRefunds(orphan.id, (rows) => rows.length === 1);
+await kickWorker();
+const { data: orphanAfter } = await admin.from("refunds").select("reason, status").eq("order_id", orphan.id);
+check(
+  orphanAfter?.length === 1 && orphanAfter[0].reason === "ORPHAN_PAYMENT" && orphanAfter[0].status === "pending",
+  "el pago tardío crea su reembolso; sin clave de Stripe queda pendiente",
+  JSON.stringify(orphanAfter ?? orphanRefunds),
+);
+check((await queuedFor(orphan.id)) === "CANCELLED", "y el pedido sigue cancelado, no FAILED");
+
+const { data: shortRefunds } = await admin.from("refunds").select("reason").eq("order_id", short.id);
+check(shortRefunds?.length === 1 && shortRefunds[0].reason === "ORPHAN_PAYMENT", "el cobro con importe distinto tiene su reembolso", JSON.stringify(shortRefunds));
+check((await queuedFor(short.id)) === "AWAITING_PAYMENT", "y su pedido sigue esperando el pago, no FAILED");
 
 // ---------- Telemetría ----------
 const post = (body) =>
