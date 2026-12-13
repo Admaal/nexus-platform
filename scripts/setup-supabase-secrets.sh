@@ -14,10 +14,15 @@ npx supabase secrets set --project-ref "$PROJECT_REF" \
   SENDER_EMAIL="$SENDER_EMAIL" \
   BREVO_API_KEY="$BREVO_API_KEY" \
   ${DEMO_TRUCK_ID:+DEMO_TRUCK_ID="$DEMO_TRUCK_ID"} \
-  ${FLEET_TRACKING_URL:+FLEET_TRACKING_URL="$FLEET_TRACKING_URL"}
+  ${FLEET_TRACKING_URL:+FLEET_TRACKING_URL="$FLEET_TRACKING_URL"} \
+  ${STRIPE_SECRET_KEY:+STRIPE_SECRET_KEY="$STRIPE_SECRET_KEY"} \
+  ${STRIPE_WEBHOOK_SECRET:+STRIPE_WEBHOOK_SECRET="$STRIPE_WEBHOOK_SECRET"} \
+  ${STORE_URL:+STORE_URL="$STORE_URL"}
 
 npx supabase functions deploy order-worker --project-ref "$PROJECT_REF" --no-verify-jwt
 npx supabase functions deploy telemetry-ingest --project-ref "$PROJECT_REF" --no-verify-jwt
+npx supabase functions deploy create-checkout --project-ref "$PROJECT_REF"
+npx supabase functions deploy stripe-webhook --project-ref "$PROJECT_REF" --no-verify-jwt
 npx supabase db push --linked
 
 echo "Recuerda crear los secrets en Vault (SQL Editor):"

@@ -37,10 +37,30 @@ La migración `20261130220000` programa `data-retention`, que cada día borra lo
 
 Para revertir el esquema: `supabase/rollbacks/20261130220000_order_limits_and_retention.down.sql` en el SQL Editor. No recupera datos borrados.
 
+### Cobro con Stripe (modo test)
+
+Sin `STRIPE_SECRET_KEY` de test el cobro está desactivado: `create-checkout` responde 503 y los pedidos se quedan en `AWAITING_PAYMENT`. El proveedor fake, que da los pedidos por pagados sin cobrar, solo existe con `PAYMENTS_FAKE=true` y **no debe configurarse nunca en un proyecto público**. Para cobrar con Stripe en modo test:
+
+1. En el panel de Stripe (modo test), crea un endpoint de webhook hacia `https://<project-ref>.supabase.co/functions/v1/stripe-webhook` con los eventos `checkout.session.completed` y `checkout.session.expired`.
+2. Guarda los secretos y despliega las funciones con el script de arriba, añadiendo `STRIPE_SECRET_KEY=sk_test_...`, `STRIPE_WEBHOOK_SECRET=whsec_...` y `STORE_URL=https://tu-tienda.vercel.app`.
+3. Haz una compra con la tarjeta `4242 4242 4242 4242`, cualquier fecha futura y cualquier CVC.
+
+Una clave `sk_live_` desactiva el cobro a propósito: la demo nunca cobra de verdad ([ADR 0011](adr/0011-cobro-checkout-webhook.md)).
+
+En local, con la CLI de Stripe:
+
+```bash
+stripe listen --forward-to http://127.0.0.1:54321/functions/v1/stripe-webhook   # imprime el whsec_ local
+# pon STRIPE_SECRET_KEY y ese whsec_ en supabase/.env.local y reinicia functions serve
+stripe events resend <evt_...>   # un reenvío no duplica el cobro ni el pedido
+```
+
+La migración `20261213180000` va **antes** que la tienda nueva: la tienda anterior no sabe pagar y sus pedidos se quedarían en `AWAITING_PAYMENT`. La vuelta atrás está en `supabase/rollbacks/20261213180000_stripe_payments.down.sql`: marca como `FAILED` los pedidos sin pagar o cancelados y borra el registro de cobros (en Stripe siguen).
+
 ### Comprobaciones tras desplegar
 
 - `supabase test db` contra una copia local de las mismas migraciones.
-- Hacer un pedido y comprobar que la línea temporal llega a «Envío en marcha».
+- Hacer un pedido, pagarlo y comprobar que la línea temporal llega a «Envío en marcha».
 - `select * from cron.job` debe listar `order-worker-sweep`, `telemetry-rate-cleanup` y `data-retention`.
 - Políticas de Storage del proyecto remoto: la consulta siguiente debe devolver solo `Leer facturas propias` (`SELECT`). Los tests locales no ven lo que exista solo en remoto.
 

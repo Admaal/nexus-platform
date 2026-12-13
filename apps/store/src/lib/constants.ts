@@ -39,10 +39,12 @@ const PRODUCT_MATCHERS: readonly (readonly [string, string])[] = [
 const DEFAULT_ASSET = productAsset("default");
 
 export const ORDER_STATUS = {
+  AWAITING_PAYMENT: "AWAITING_PAYMENT",
   PENDING: "PENDING",
   PROCESSING: "PROCESSING",
   COMPLETED: "COMPLETED",
   FAILED: "FAILED",
+  CANCELLED: "CANCELLED",
 };
 
 export const getProductImageAsset = (name = "") => {

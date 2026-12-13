@@ -10,3 +10,4 @@ Historial de fases del proyecto.
 | 3 · Tests reales | Carrito en el dominio, tests de comportamiento, integración del worker y E2E Playwright en CI |
 | 4 · Diseño y producto | Línea temporal en vivo, tokens compartidos, accesibilidad AA con axe |
 | 5 · Documentación | README con diagramas, ocho ADRs y guía de despliegue |
+| 6 · Cobro con Stripe | Checkout en modo test, webhook firmado e idempotente por `event_id`, importe validado en BD y proveedor fake solo con `PAYMENTS_FAKE=true` para local y CI ([ADR 0011](adr/0011-cobro-checkout-webhook.md)) |

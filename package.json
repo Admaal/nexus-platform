@@ -20,7 +20,7 @@
     "typecheck": "npm run typecheck --workspaces --if-present && npm run typecheck:functions",
     "test": "npm run test --workspaces --if-present",
     "mutation": "npm run mutation -w @nexus/domain",
-    "typecheck:functions": "tsc -p supabase/functions/order-worker && tsc -p supabase/functions/telemetry-ingest && tsc -p e2e",
+    "typecheck:functions": "tsc -p supabase/functions/order-worker && tsc -p supabase/functions/telemetry-ingest && tsc -p supabase/functions/create-checkout && tsc -p supabase/functions/stripe-webhook && tsc -p e2e",
     "test:db": "supabase test db",
     "test:e2e": "node scripts/run-e2e.mjs"
   },
@@ -33,6 +33,7 @@
     "@axe-core/playwright": "^4.14.1",
     "@playwright/test": "^1.65.2",
     "@supabase/supabase-js": "^2.120.0",
-    "pdf-lib": "^1.17.1"
+    "pdf-lib": "^1.17.1",
+    "stripe": "^23.3.0"
   }
 }

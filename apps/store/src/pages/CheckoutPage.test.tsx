@@ -32,6 +32,7 @@ function makeOrders(createOrder: Orders["createOrder"]): Orders {
     fetchOrders: vi.fn(() => Promise.resolve()),
     createOrder,
     retryProcessOrder: vi.fn(() => Promise.resolve({ data: { requested: true }, error: null })),
+    payOrder: vi.fn(() => Promise.resolve({ error: null })),
     openInvoice: vi.fn(() => Promise.resolve()),
   };
 }

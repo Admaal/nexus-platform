@@ -9,12 +9,13 @@ interface OrdersDrawerProps {
   onClose: () => void;
   orders: Order[];
   onRetryProcess?: (orderId: string) => unknown;
+  onPay?: (orderId: string) => unknown;
   onOpenInvoice?: (order: Order) => unknown;
   checkoutWarning?: string | undefined;
   stepsByOrder?: Record<string, OrderStep[]>;
 }
 
-export function OrdersDrawer({ isOpen, onClose, orders, onRetryProcess, onOpenInvoice, checkoutWarning, stepsByOrder = {} }: OrdersDrawerProps) {
+export function OrdersDrawer({ isOpen, onClose, orders, onRetryProcess, onPay, onOpenInvoice, checkoutWarning, stepsByOrder = {} }: OrdersDrawerProps) {
   useEscapeToClose(isOpen, onClose);
 
   return (
@@ -46,7 +47,7 @@ export function OrdersDrawer({ isOpen, onClose, orders, onRetryProcess, onOpenIn
           ) : (
             <div className="orders-list">
               {orders.map((order) => (
-                <OrderCard key={order.id} order={order} onRetryProcess={onRetryProcess} onOpenInvoice={onOpenInvoice} steps={stepsByOrder[order.id] ?? []} />
+                <OrderCard key={order.id} order={order} onRetryProcess={onRetryProcess} onPay={onPay} onOpenInvoice={onOpenInvoice} steps={stepsByOrder[order.id] ?? []} />
               ))}
             </div>
           )}

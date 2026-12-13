@@ -40,8 +40,9 @@ test('compra → factura firmada → seguimiento en el panel de flota', async ({
   const orderCard = page.locator('.order-card').first()
   await expect(orderCard).toContainText('Ref:')
 
-  // Línea temporal: recién creado, la factura está en curso y aún no hay envío.
+  // Línea temporal: cobrado (proveedor fake en local y CI), la factura está en curso y aún no hay envío.
   const timeline = orderCard.getByRole('list', { name: 'Progreso del pedido' })
+  await expect(timeline).toContainText('Pago confirmado — completado')
   await expect(timeline).toContainText('Pedido recibido — completado')
   await expect(timeline).toContainText('Factura generada — en curso')
   await expect(timeline).toContainText('Envío en marcha — pendiente')
@@ -57,7 +58,7 @@ test('compra → factura firmada → seguimiento en el panel de flota', async ({
   if ((await orderCard.locator('details').getAttribute('open')) === null) {
     await orderCard.getByText('Cómo funciona').click()
   }
-  await expect(orderCard.locator('.timeline__item--done')).toHaveCount(4)
+  await expect(orderCard.locator('.timeline__item--done')).toHaveCount(5)
   await expect(timeline).toContainText('Envío en marcha — completado')
 
   // El panel de pedidos abierto, con línea temporal, cumple WCAG 2.1 AA.

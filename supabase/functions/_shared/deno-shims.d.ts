@@ -16,3 +16,8 @@ declare module "npm:pdf-lib@1.17.1" {
 declare module "npm:zod@4" {
   export * from "zod";
 }
+
+declare module "npm:stripe@23.3.0" {
+  import Stripe from "stripe";
+  export default Stripe;
+}

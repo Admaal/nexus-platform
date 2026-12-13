@@ -22,7 +22,9 @@ export function StorePage({ cart, orders }: { cart: Cart; orders: Orders }) {
   const location = useLocation();
   const state = location.state as LocationState | null;
   const [cartOpen, setCartOpen] = useState(false);
-  const [ordersOpen, setOrdersOpen] = useState(() => !!state?.ordersOpen);
+  // Stripe vuelve con ?paid=<id> o ?cancelled=<id>: se abren los pedidos para ver su estado.
+  const returnedFromCheckout = /[?&](paid|cancelled)=/.test(location.search);
+  const [ordersOpen, setOrdersOpen] = useState(() => !!state?.ordersOpen || returnedFromCheckout);
 
   const scrollToProducts = () => {
     document.getElementById("productos")?.scrollIntoView({ behavior: "smooth" });
@@ -71,6 +73,7 @@ export function StorePage({ cart, orders }: { cart: Cart; orders: Orders }) {
         onClose={() => setOrdersOpen(false)}
         orders={orders.orders}
         onRetryProcess={orders.retryProcessOrder}
+        onPay={orders.payOrder}
         onOpenInvoice={orders.openInvoice}
         stepsByOrder={orders.steps}
         checkoutWarning={state?.checkoutWarning}

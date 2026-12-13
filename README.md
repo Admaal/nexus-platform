@@ -28,6 +28,7 @@ Haz un pedido con datos ficticios y mira cómo avanza la línea temporal. La dem
 ## Qué demuestra
 
 - **Backend event-driven sobre Postgres:** el pedido y el evento `order.created` se guardan en la misma transacción; un worker los consume con reintentos y DLQ ([ADR 0001](docs/adr/0001-cola-pgmq.md), [0003](docs/adr/0003-evento-transaccional-idempotencia.md), [0004](docs/adr/0004-reintentos-y-dlq.md)).
+- **Cobro idempotente con Stripe:** Checkout en modo test; el webhook firmado confirma el pago en una transacción que deduplica por `event_id`, comprueba el importe y solo entonces encola el pedido ([ADR 0011](docs/adr/0011-cobro-checkout-webhook.md)).
 - **Seguridad en el servidor:** el cliente no decide el precio, no hay secretos en el navegador, las facturas son privadas ([0002](docs/adr/0002-precio-en-servidor.md), [0006](docs/adr/0006-facturas-privadas.md)).
 - **Calidad medible:** dominio puro con mutation testing, tests de RLS con pgTAP, E2E con Playwright y auditoría de accesibilidad con axe, todo en CI ([0005](docs/adr/0005-dominio-puro.md), [0008](docs/adr/0008-tokens-y-accesibilidad.md)).
 
@@ -39,14 +40,21 @@ sequenceDiagram
   actor U as Usuario
   participant S as Tienda (React)
   participant DB as Postgres (RPC + pgmq)
+  participant P as Stripe Checkout
+  participant H as stripe-webhook (Edge Function)
   participant W as order-worker (Edge Function)
   participant X as Storage y Brevo
   participant F as Fleet (React)
 
   U->>S: Confirma el pedido
   S->>DB: rpc place_order(ids y cantidades)
-  Note over DB: Una transacción: calcula el total con el catálogo,<br/>inserta el pedido y encola order.created
+  Note over DB: Calcula el total con el catálogo<br/>y guarda el pedido en AWAITING_PAYMENT
   DB-->>S: order_id
+  S->>P: create-checkout (importe desde la BD) y redirección
+  U->>P: paga con la tarjeta de prueba
+  P-)H: checkout.session.completed (firmado, al menos una vez)
+  H->>DB: confirm_order_payment(event_id, importe)
+  Note over DB: Una transacción: descarta event_id repetidos, comprueba el importe,<br/>pasa a PENDING y encola order.created
   DB-)W: pg_net avisa (y pg_cron barre cada minuto)
   W->>DB: worker_read_events (visibility timeout 60 s)
   loop pasos pendientes: invoice, email, shipment
@@ -110,6 +118,7 @@ flowchart LR
 | [Telemetría por canal privado](docs/adr/0007-telemetria-publica.md) | Solo quien conoce el `tracking_id` ve el recorrido; un secreto en el navegador no protege nada | Quien conoce un id puede escribir telemetría, con límite |
 | [Tokens de diseño y axe en CI](docs/adr/0008-tokens-y-accesibilidad.md) | La accesibilidad no se degrada sin que falle el CI | axe no sustituye una revisión manual |
 | [Límites y retención](docs/adr/0009-limites-y-retencion.md) | La demo es pública y el login anónimo | Los datos caducan y un abusador puede agotar el cupo diario |
+| [Cobro con Checkout y webhook idempotente](docs/adr/0011-cobro-checkout-webhook.md) | Solo un pago confirmado por Stripe, con el importe exacto, pone el pedido en marcha | Los pedidos abandonados esperan a que caduque la sesión |
 
 El índice completo está en [`docs/adr`](docs/adr/README.md).
 
@@ -135,7 +144,7 @@ npm install
 npx supabase start -x studio,imgproxy,mailpit,logflare,vector,edge-runtime,postgres-meta,supavisor
 npx supabase status -o env        # URL y claves locales
 
-# 2. Edge Functions (worker y telemetría), sin enviar correos reales
+# 2. Edge Functions (worker, telemetría y cobro), sin correos reales y con el cobro en modo fake (`PAYMENTS_FAKE=true`)
 cp supabase/.env.local.example supabase/.env.local
 npx supabase functions serve --env-file supabase/.env.local --no-verify-jwt
 
@@ -157,11 +166,11 @@ curl -X POST http://127.0.0.1:54321/functions/v1/order-worker -H "X-API-Key: loc
 
 | Comando | Qué comprueba |
 | --- | --- |
-| `npm test` | Dominio (70), tienda (59) y fleet (52) con Vitest y Testing Library |
+| `npm test` | Dominio (83), tienda (72) y fleet (53) con Vitest y Testing Library |
 | `npm run mutation` | Mutation testing del dominio con Stryker; rompe por debajo del 75 % (hoy 100 %) |
 | `npm run typecheck` | TypeScript estricto en apps, dominio, Edge Functions y E2E |
-| `npm run test:db` | pgTAP: RLS, permisos, Storage, cola, DLQ, redrive, límites, retención y privacidad de la telemetría (130) |
-| `node scripts/e2e-events.mjs` | Integración del worker: cola, pasos, idempotencia, factura firmada, telemetría y su canal en vivo, límite de pedidos y purga |
+| `npm run test:db` | pgTAP: RLS, permisos, Storage, cobro e idempotencia del webhook, cola, DLQ, redrive, límites, retención y privacidad de la telemetría (153) |
+| `node scripts/e2e-events.mjs` | Integración del cobro (firma del webhook, reenvíos, pedido ajeno) y del worker: cola, pasos, idempotencia, factura firmada, telemetría y su canal en vivo, límite de pedidos y purga |
 | `npm run test:e2e` | Playwright: compra → factura → seguimiento, y auditoría axe WCAG 2.1 AA |
 
 El CI corre todo lo anterior, más lint y builds, en tres jobs (`gates`, `db-tests`, `e2e`) y un job agregador, `Gate obligatorio`.
@@ -176,7 +185,7 @@ apps/fleet            Panel de seguimiento y simulador (React + Leaflet)
 packages/domain       Lógica pura: pedido, carrito, reintentos, línea temporal
 packages/ui           Tokens de diseño y base de accesibilidad
 supabase/migrations   Esquema, RLS, RPC, cola y rate limit
-supabase/functions    order-worker y telemetry-ingest (Deno)
+supabase/functions    order-worker, telemetry-ingest, create-checkout y stripe-webhook (Deno)
 supabase/tests        pgTAP
 e2e                   Playwright (compra y accesibilidad)
 docs/adr              Decisiones de arquitectura
@@ -188,10 +197,11 @@ docs/adr              Decisiones de arquitectura
 - `shipments` solo lo lee su propietario o quien conoce el `tracking_id`; con él se ven el estado y la última posición. Solo el servidor lo escribe, y es quien decide la entrega ([ADR 0010](docs/adr/0010-entrega-y-reapertura.md)).
 - La cola y sus funciones `worker_*` solo las ejecuta `service_role`; el worker exige `X-API-Key`.
 - Facturas en un bucket privado con URL firmada.
+- El importe del cobro sale de `orders.total`; el webhook verifica la firma de Stripe y solo `service_role` confirma pagos. Las claves de Stripe viven en los secretos de las funciones y un test lo comprueba en el código y el build de las apps.
 - La telemetría no se puede leer ni listar: llega por un canal privado de Realtime que exige conocer el `tracking_id`, y los clientes no pueden publicar en él.
 - `telemetry-ingest` es público por diseño y se defiende con validación, camiones conocidos y límite de ritmo ([ADR 0007](docs/adr/0007-telemetria-publica.md)).
 
-**Nunca commitear:** `.env`, `service_role`, `BREVO_API_KEY`, ni `supabase/.temp/`.
+**Nunca commitear:** `.env`, `service_role`, `BREVO_API_KEY`, `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, ni `supabase/.temp/`.
 
 ## Despliegue
 
@@ -203,10 +213,11 @@ Pasos para Vercel y Supabase en [`docs/DEPLOY.md`](docs/DEPLOY.md).
 - Sin panel de administración de la DLQ: cada usuario ve el motivo del fallo de sus pedidos y puede reprocesarlos (hasta 3 veces por pedido).
 - Los límites de pedidos frenan el abuso, no lo impiden: el login anónimo permite estrenar usuario y no hay captcha ([ADR 0009](docs/adr/0009-limites-y-retencion.md)).
 - El simulador de GPS corre en el navegador; un sistema real autenticaría al dispositivo.
+- Sin reembolsos todavía: un cobro que no cuadra o llega tarde queda registrado como `unmatched` y se concilia a mano.
 
 ## In English
 
-An online store and a fleet-tracking panel linked by the order id. The point is what happens after "Confirm order": an event-driven backend on Postgres (pgmq) where the order and its event are written in one transaction, and an idempotent worker runs each step with retries, backoff and a dead-letter queue, streamed live to the UI. Pure TypeScript domain with mutation testing (100 % today), pgTAP tests for RLS and the queue, Playwright E2E and an axe accessibility audit, all in CI. Live demo: https://nexus-store-nu.vercel.app (UI in Spanish).
+An online store and a fleet-tracking panel linked by the order id. The point is what happens after "Confirm order": an event-driven backend on Postgres (pgmq) where Stripe Checkout payments are confirmed by a signed, idempotent webhook before the order event is written in the same transaction, and an idempotent worker runs each step with retries, backoff and a dead-letter queue, streamed live to the UI. Pure TypeScript domain with mutation testing (100 % today), pgTAP tests for RLS and the queue, Playwright E2E and an axe accessibility audit, all in CI. Live demo: https://nexus-store-nu.vercel.app (UI in Spanish).
 
 ## Autor
 

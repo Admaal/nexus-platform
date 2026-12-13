@@ -25,10 +25,12 @@ SELECT pg_temp.as_user('aaaaaaaa-0000-0000-0000-000000000001');
 INSERT INTO t_ctx SELECT public.place_order(
   '[{"product_id":"00000000-0000-0000-0000-0000000000a1","quantity":1}]'::jsonb, 'Ada', 'ada@test.local', 'Calle 1');
 RESET ROLE;
+-- El cobro confirmado es lo que encola (ver payments.test.sql).
+SELECT public.confirm_order_payment('evt_f2', (SELECT order_id FROM t_ctx), 'fake', 'cs_f2', 1999, 'eur');
 
 SELECT is(
   (SELECT count(*)::int FROM pgmq.q_order_events WHERE message->>'order_id' = (SELECT order_id::text FROM t_ctx)),
-  1, 'place_order encola exactamente un evento');
+  1, 'el pago confirmado encola exactamente un evento');
 
 SELECT is(
   (SELECT message->>'type' FROM pgmq.q_order_events WHERE message->>'order_id' = (SELECT order_id::text FROM t_ctx)),

@@ -6,11 +6,40 @@ import type { OrderStep } from "@nexus/domain";
 import type { CartItem, CustomerInfo, Order } from "../types";
 
 const INVOICE_URL_TTL_SECONDS = 60 * 10;
+const CHECKOUT_ORIGIN = "https://checkout.stripe.com";
+const PAYMENT_NOT_STARTED = "Pedido creado, pero no se pudo iniciar el pago. Puedes pagarlo desde Mis Pedidos.";
 
 export interface CreateOrderResult {
   error: { message: string } | null;
   order?: Order;
   warning?: string;
+  /** El navegador se va a Stripe Checkout: no hay nada más que mostrar aquí. */
+  redirecting?: boolean;
+}
+
+type CheckoutOutcome = "redirecting" | "paid" | "failed";
+
+/** Solo se sigue una URL de Stripe Checkout: la respuesta no decide a dónde va el navegador. */
+function isStripeCheckoutUrl(url: unknown): url is string {
+  if (typeof url !== "string") return false;
+  try {
+    return new URL(url).origin === CHECKOUT_ORIGIN;
+  } catch {
+    return false;
+  }
+}
+
+/** Inicia el cobro: con Stripe redirige a Checkout; en modo de prueba el servidor ya lo confirma. */
+async function startCheckout(orderId: string): Promise<CheckoutOutcome> {
+  const { data, error } = await supabase.functions.invoke("create-checkout", { body: { order_id: orderId } });
+  if (error || !data) return "failed";
+  const body = data as { mode?: string; url?: unknown; result?: string };
+  if (body.mode === "stripe") {
+    if (!isStripeCheckoutUrl(body.url)) return "failed";
+    window.location.assign(body.url);
+    return "redirecting";
+  }
+  return body.mode === "fake" && body.result === "mark-paid" ? "paid" : "failed";
 }
 
 export type Orders = ReturnType<typeof useOrders>;
@@ -110,6 +139,9 @@ export function useOrders() {
         return { error: { message: orderErrorMessage(rpcError.message) } };
       }
 
+      const checkout = await startCheckout(orderId as string);
+      if (checkout === "redirecting") return { error: null, redirecting: true };
+
       const { data, error: readError } = await supabase
         .from("orders")
         .select("*")
@@ -118,6 +150,9 @@ export function useOrders() {
 
       await fetchOrders();
 
+      if (checkout === "failed") {
+        return { error: null, warning: PAYMENT_NOT_STARTED, ...(data ? { order: data as Order } : {}) };
+      }
       if (readError || !data) {
         return { error: null, warning: "Pedido creado, pero no se pudo leer su estado todavía." };
       }
@@ -139,6 +174,14 @@ export function useOrders() {
     return { data: { requested: true }, error: null };
   }, [fetchOrders]);
 
+  /** Reintenta el cobro de un pedido que se quedó sin pagar. */
+  const payOrder = useCallback(async (orderId: string) => {
+    const checkout = await startCheckout(orderId);
+    if (checkout === "failed") return { error: { message: "No se pudo iniciar el pago. Inténtalo de nuevo." } };
+    if (checkout === "paid") await fetchOrders();
+    return { error: null };
+  }, [fetchOrders]);
+
   /** Abre la factura con una URL firmada de corta duración. */
   const openInvoice = useCallback(async (order: Order) => {
     if (!order.invoice_path) return;
@@ -152,5 +195,5 @@ export function useOrders() {
     window.open(data.signedUrl, "_blank", "noopener,noreferrer");
   }, []);
 
-  return { orders, steps, loading, fetchOrders, createOrder, retryProcessOrder, openInvoice };
+  return { orders, steps, loading, fetchOrders, createOrder, retryProcessOrder, payOrder, openInvoice };
 }
