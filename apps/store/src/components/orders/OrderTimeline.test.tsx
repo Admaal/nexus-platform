@@ -10,6 +10,7 @@ describe("OrderTimeline", () => {
     const items = within(list).getAllByRole("listitem");
 
     expect(items.map((li) => li.textContent)).toEqual([
+      "Pago confirmado — completadopayment.succeeded",
       "Pedido recibido — completadoorder.created",
       "Factura generada — completadoinvoice.generated",
       "Email enviado — en cursoemail.sent",

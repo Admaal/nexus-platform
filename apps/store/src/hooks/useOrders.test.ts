@@ -3,8 +3,16 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useOrders } from "./useOrders";
 
 const rpc = vi.hoisted(() => vi.fn());
+const invoke = vi.hoisted(() => vi.fn());
+const single = vi.hoisted(() => vi.fn());
 
-vi.mock("../lib/supabase", () => ({ supabase: { rpc } }));
+vi.mock("../lib/supabase", () => ({
+  supabase: {
+    rpc,
+    functions: { invoke },
+    from: () => ({ select: () => ({ eq: () => ({ single }) }) }),
+  },
+}));
 vi.mock("../contexts/AuthContext", () => ({
   useAuth: () => ({ user: null, ensureAuth: () => Promise.resolve({ id: "u1" }) }),
 }));
@@ -33,6 +41,7 @@ describe("useOrders: rechazos del servidor", () => {
   it.each([
     ["RETRY_TOO_SOON", "Espera un minuto antes de volver a reintentar."],
     ["RETRY_LIMIT", "Este pedido ya no admite más reintentos."],
+    ["NOT_PAID", "Este pedido aún no está pagado."],
   ])("al reintentar, traduce %s", async (code, message) => {
     rpc.mockResolvedValue({ data: null, error: { message: code } });
     const { result } = renderHook(() => useOrders());
@@ -49,5 +58,78 @@ describe("useOrders: rechazos del servidor", () => {
     const outcome = await act(() => result.current.createOrder([item], customer));
 
     expect(outcome.error).toEqual({ message: "algo raro" });
+  });
+});
+
+describe("useOrders: cobro", () => {
+  const assign = vi.fn();
+
+  beforeEach(() => {
+    rpc.mockReset();
+    invoke.mockReset();
+    single.mockReset();
+    assign.mockReset();
+    vi.stubGlobal("location", { ...window.location, assign });
+    rpc.mockResolvedValue({ data: "o1", error: null });
+    single.mockResolvedValue({ data: { id: "o1", status: "PENDING" }, error: null });
+  });
+
+  it("tras crear el pedido inicia el cobro de ese pedido", async () => {
+    invoke.mockResolvedValue({ data: { mode: "fake", result: "mark-paid" }, error: null });
+    const { result } = renderHook(() => useOrders());
+
+    await act(() => result.current.createOrder([item], customer));
+
+    expect(invoke).toHaveBeenCalledWith("create-checkout", { body: { order_id: "o1" } });
+  });
+
+  it("con Stripe redirige a Checkout", async () => {
+    invoke.mockResolvedValue({ data: { mode: "stripe", url: "https://checkout.stripe.com/c/pay/cs_test_1" }, error: null });
+    const { result } = renderHook(() => useOrders());
+
+    const outcome = await act(() => result.current.createOrder([item], customer));
+
+    expect(assign).toHaveBeenCalledWith("https://checkout.stripe.com/c/pay/cs_test_1");
+    expect(outcome).toEqual({ error: null, redirecting: true });
+  });
+
+  it("no redirige a una URL que no sea de Stripe", async () => {
+    invoke.mockResolvedValue({ data: { mode: "stripe", url: "https://evil.example/pay" }, error: null });
+    const { result } = renderHook(() => useOrders());
+
+    const outcome = await act(() => result.current.createOrder([item], customer));
+
+    expect(assign).not.toHaveBeenCalled();
+    expect(outcome.warning).toBe("Pedido creado, pero no se pudo iniciar el pago. Puedes pagarlo desde Mis Pedidos.");
+  });
+
+  it("en modo de prueba no redirige y devuelve el pedido", async () => {
+    invoke.mockResolvedValue({ data: { mode: "fake", result: "mark-paid" }, error: null });
+    const { result } = renderHook(() => useOrders());
+
+    const outcome = await act(() => result.current.createOrder([item], customer));
+
+    expect(assign).not.toHaveBeenCalled();
+    expect(outcome.order).toEqual({ id: "o1", status: "PENDING" });
+  });
+
+  it("si el cobro no arranca, el pedido queda creado con un aviso", async () => {
+    invoke.mockResolvedValue({ data: null, error: new Error("boom") });
+    const { result } = renderHook(() => useOrders());
+
+    const outcome = await act(() => result.current.createOrder([item], customer));
+
+    expect(outcome.error).toBeNull();
+    expect(outcome.warning).toBe("Pedido creado, pero no se pudo iniciar el pago. Puedes pagarlo desde Mis Pedidos.");
+  });
+
+  it("payOrder reintenta el cobro de un pedido pendiente de pago", async () => {
+    invoke.mockResolvedValue({ data: { mode: "stripe", url: "https://checkout.stripe.com/c/pay/cs_test_2" }, error: null });
+    const { result } = renderHook(() => useOrders());
+
+    await act(() => result.current.payOrder("o9"));
+
+    expect(invoke).toHaveBeenCalledWith("create-checkout", { body: { order_id: "o9" } });
+    expect(assign).toHaveBeenCalledWith("https://checkout.stripe.com/c/pay/cs_test_2");
   });
 });

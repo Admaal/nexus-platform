@@ -2,6 +2,7 @@ import { buildTimeline, type OrderStep, type StepState, type TimelineStep } from
 import type { Order } from "../../types";
 
 const LABELS: Record<TimelineStep["key"], string> = {
+  payment: "Pago confirmado",
   received: "Pedido recibido",
   invoice: "Factura generada",
   email: "Email enviado",

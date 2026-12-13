@@ -1,4 +1,4 @@
-export type OrderStatus = "PENDING" | "PROCESSING" | "COMPLETED" | "FAILED";
+export type OrderStatus = "AWAITING_PAYMENT" | "PENDING" | "PROCESSING" | "COMPLETED" | "FAILED" | "CANCELLED";
 
 export interface Product {
   id: string;

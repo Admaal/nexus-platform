@@ -4,14 +4,21 @@
  *   ANON_KEY=... SERVICE_ROLE_KEY=... ORDER_WORKER_SECRET=local-worker-secret \
  *     node scripts/e2e-events.mjs
  *
- * Comprueba: place_order -> cola -> worker -> pasos -> factura firmada, idempotencia al
+ * Comprueba: place_order -> cobro (proveedor fake y webhook firmado) -> cola -> worker -> pasos ->
+ * factura firmada, idempotencia del webhook y al
  * reprocesar, la ingesta de telemetría (validación, camión desconocido, rate limit), el límite
  * de pedidos bajo concurrencia y el borrado de la factura al vencer la retención.
  */
+import { createHmac } from "node:crypto";
 import { createClient } from "@supabase/supabase-js";
 
 const API = process.env.LOCAL_API_URL ?? "http://127.0.0.1:54321";
-const { ANON_KEY, SERVICE_ROLE_KEY, ORDER_WORKER_SECRET = "local-worker-secret" } = process.env;
+const {
+  ANON_KEY,
+  SERVICE_ROLE_KEY,
+  ORDER_WORKER_SECRET = "local-worker-secret",
+  STRIPE_WEBHOOK_SECRET = "whsec_local_test",
+} = process.env;
 if (!ANON_KEY || !SERVICE_ROLE_KEY) {
   console.error("Define ANON_KEY y SERVICE_ROLE_KEY (salida de `supabase status`).");
   process.exit(1);
@@ -66,6 +73,144 @@ const { data: orderId, error: orderError } = await user.rpc("place_order", {
   p_shipping_address: "ul. Świętokrzyska 12, portal B, 4.º izquierda, junto a la plaza mayor, 45001 Toledo, España",
 });
 check(!orderError && !!orderId, "place_order", orderError?.message);
+
+// ---------- Cobro ----------
+const queuedFor = async (id) => {
+  const { data } = await admin.from("orders").select("status").eq("id", id).single();
+  return data?.status;
+};
+check((await queuedFor(orderId)) === "AWAITING_PAYMENT", "el pedido nuevo espera el pago");
+
+const checkout = (client, id) => client.functions.invoke("create-checkout", { body: { order_id: id } });
+
+// Otro usuario no puede iniciar el cobro de un pedido ajeno: la RLS no se lo deja ver.
+const stranger = createClient(API, ANON_KEY, { auth: { persistSession: false, storageKey: "e2e-stranger" } });
+await stranger.auth.signInAnonymously();
+const foreign = await checkout(stranger, orderId);
+const foreignBody = await foreign.error?.context?.json?.().catch(() => null);
+check(
+  foreign.error?.context?.status === 404 && foreignBody?.error === "ORDER_NOT_FOUND",
+  "create-checkout rechaza un pedido ajeno (404)",
+  `${foreign.error?.context?.status} ${JSON.stringify(foreignBody)}`,
+);
+
+// Con PAYMENTS_FAKE=true el proveedor es fake: confirma el cobro por la misma RPC que el webhook.
+// El importe que mande el cliente se ignora: el cobro registrado es el total de la BD.
+const paid = await user.functions.invoke("create-checkout", { body: { order_id: orderId, amount: 1, amount_minor: 1 } });
+check(paid.data?.mode === "fake" && paid.data?.result === "mark-paid", "create-checkout (fake) confirma el cobro", JSON.stringify(paid.data ?? paid.error?.message));
+check((await queuedFor(orderId)) === "PENDING", "el pedido pagado pasa a PENDING");
+const { data: orderRow } = await admin.from("orders").select("total").eq("id", orderId).single();
+const { data: fakePayment } = await admin.from("payments").select("amount_minor").eq("order_id", orderId).single();
+check(
+  fakePayment?.amount_minor === Math.round(Number(orderRow?.total) * 100),
+  "el cobro usa el total de la BD, no el importe del cliente",
+  `${fakePayment?.amount_minor}`,
+);
+const again1 = await checkout(user, orderId);
+check(again1.error?.context?.status === 409, "un segundo checkout del mismo pedido se rechaza (409)", `${again1.error?.context?.status}`);
+
+// ---------- Webhook de Stripe ----------
+const webhook = (payload, signature) =>
+  fetch(`${API}/functions/v1/stripe-webhook`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...(signature ? { "Stripe-Signature": signature } : {}) },
+    body: payload,
+  });
+const sign = (payload) => {
+  const t = Math.floor(Date.now() / 1000);
+  return `t=${t},v1=${createHmac("sha256", STRIPE_WEBHOOK_SECRET).update(`${t}.${payload}`).digest("hex")}`;
+};
+const { data: hookOrderId } = await user.rpc("place_order", {
+  p_items: [{ product_id: products[0].id, quantity: 2 }],
+  p_customer_name: "Webhook",
+  p_customer_email: `hook-${Date.now()}@test.local`,
+  p_shipping_address: "Calle Webhook 1",
+});
+const { data: hookOrder } = await admin.from("orders").select("total").eq("id", hookOrderId).single();
+const completedEvent = JSON.stringify({
+  id: `evt_e2e_${Date.now()}`,
+  object: "event",
+  type: "checkout.session.completed",
+  data: {
+    object: {
+      id: `cs_e2e_${Date.now()}`,
+      object: "checkout.session",
+      client_reference_id: hookOrderId,
+      payment_status: "paid",
+      amount_total: Math.round(Number(hookOrder.total) * 100),
+      currency: "eur",
+    },
+  },
+});
+
+check((await webhook(completedEvent)).status === 400, "webhook sin firma rechazado (400)");
+check((await webhook(completedEvent, "t=1,v1=deadbeef")).status === 400, "webhook con firma falsa rechazado (400)");
+check((await queuedFor(hookOrderId)) === "AWAITING_PAYMENT", "una firma inválida no toca el pedido");
+
+const first = await webhook(completedEvent, sign(completedEvent));
+const firstBody = await first.json();
+check(first.status === 200 && firstBody.result === "mark-paid", "webhook firmado marca el pedido como pagado", JSON.stringify(firstBody));
+const resent = await webhook(completedEvent, sign(completedEvent));
+check(resent.status === 200 && (await resent.json()).result === "duplicate", "el mismo evento reenviado es un duplicado");
+const { data: hookPayments } = await admin.from("payments").select("status").eq("order_id", hookOrderId);
+check(hookPayments?.length === 1 && hookPayments[0].status === "succeeded", "un solo pago registrado", JSON.stringify(hookPayments));
+
+// Crea un pedido con un usuario anónimo nuevo (cada usuario admite 3 pedidos cada 10 min).
+const newOrder = async (label) => {
+  const buyer = createClient(API, ANON_KEY, { auth: { persistSession: false, storageKey: `e2e-${label}` } });
+  await buyer.auth.signInAnonymously();
+  const { data } = await buyer.rpc("place_order", {
+    p_items: [{ product_id: products[0].id, quantity: 1 }],
+    p_customer_name: label,
+    p_customer_email: `${label.toLowerCase()}-${Date.now()}@test.local`,
+    p_shipping_address: `Calle ${label} 1`,
+  });
+  const { data: row } = await admin.from("orders").select("total").eq("id", data).single();
+  return { id: data, amount: Math.round(Number(row.total) * 100) };
+};
+const sessionEvent = (type, id, amount, suffix) =>
+  JSON.stringify({
+    id: `evt_e2e_${suffix}_${Date.now()}`,
+    object: "event",
+    type,
+    data: {
+      object: {
+        id: `cs_e2e_${suffix}_${Date.now()}`,
+        object: "checkout.session",
+        client_reference_id: id,
+        payment_status: type === "checkout.session.completed" ? "paid" : "unpaid",
+        amount_total: amount,
+        currency: "eur",
+      },
+    },
+  });
+const send = async (payload) => {
+  const res = await webhook(payload, sign(payload));
+  return { status: res.status, body: await res.json() };
+};
+
+// Importe distinto: se registra para conciliar y el pedido no avanza.
+const short = await newOrder("Corto");
+const mismatch = await send(sessionEvent("checkout.session.completed", short.id, short.amount - 1, "short"));
+check(mismatch.status === 200 && mismatch.body.result === "amount-mismatch", "webhook con importe distinto no paga", JSON.stringify(mismatch.body));
+check((await queuedFor(short.id)) === "AWAITING_PAYMENT", "el pedido con importe distinto sigue esperando el pago");
+
+// Dos eventos distintos a la vez para el mismo pedido: un solo cobro (FOR UPDATE en la RPC).
+const race = await newOrder("Carrera");
+const [a, b] = await Promise.all([
+  send(sessionEvent("checkout.session.completed", race.id, race.amount, "race_a")),
+  send(sessionEvent("checkout.session.completed", race.id, race.amount, "race_b")),
+]);
+const results = [a.body.result, b.body.result].sort();
+check(JSON.stringify(results) === JSON.stringify(["duplicate", "mark-paid"]), "dos eventos simultáneos: uno paga y el otro es duplicado", JSON.stringify(results));
+const { data: racePayments } = await admin.from("payments").select("status").eq("order_id", race.id).eq("status", "succeeded");
+check(racePayments?.length === 1, "un solo cobro con eventos simultáneos", `${racePayments?.length}`);
+
+// Sesión caducada: cancela el pedido sin pagar.
+const late = await newOrder("Caduca");
+const expired = await send(sessionEvent("checkout.session.expired", late.id, late.amount, "exp"));
+check(expired.status === 200 && expired.body.result === "cancelled", "webhook expired cancela el pedido", JSON.stringify(expired.body));
+check((await queuedFor(late.id)) === "CANCELLED", "el pedido caducado queda CANCELLED");
 
 const unauthWorker = await fetch(`${API}/functions/v1/order-worker`, { method: "POST", body: "{}" });
 check(unauthWorker.status === 401, "worker rechaza llamadas sin clave", `status ${unauthWorker.status}`);

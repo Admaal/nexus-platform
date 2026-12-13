@@ -8,15 +8,18 @@ import type { Order } from "../../types";
 interface OrderCardProps {
   order: Order;
   onRetryProcess?: ((orderId: string) => unknown) | undefined;
+  onPay?: ((orderId: string) => unknown) | undefined;
   onOpenInvoice?: ((order: Order) => unknown) | undefined;
   steps?: readonly OrderStep[];
 }
 
-export function OrderCard({ order, onRetryProcess, onOpenInvoice, steps = [] }: OrderCardProps) {
+export function OrderCard({ order, onRetryProcess, onPay, onOpenInvoice, steps = [] }: OrderCardProps) {
   const isCompleted = order.status === "COMPLETED";
   const ref = orderRef(order.id);
   const [retrying, setRetrying] = useState(false);
   const [retryError, setRetryError] = useState<string | null>(null);
+  const [paying, setPaying] = useState(false);
+  const [payError, setPayError] = useState<string | null>(null);
   const firstItem = order.items[0];
 
   const handleRetry = async () => {
@@ -28,6 +31,18 @@ export function OrderCard({ order, onRetryProcess, onOpenInvoice, steps = [] }: 
       setRetryError(result?.error?.message ?? null);
     } finally {
       setRetrying(false);
+    }
+  };
+
+  const handlePay = async () => {
+    if (!onPay || paying) return;
+    setPaying(true);
+    setPayError(null);
+    try {
+      const result = (await onPay(order.id)) as { error?: { message: string } | null } | undefined;
+      setPayError(result?.error?.message ?? null);
+    } finally {
+      setPaying(false);
     }
   };
 
@@ -63,6 +78,12 @@ export function OrderCard({ order, onRetryProcess, onOpenInvoice, steps = [] }: 
             >
               <FileIcon className="icon--inline" /> Descargar Factura PDF
             </button>
+          ) : order.status === "AWAITING_PAYMENT" ? (
+            <button type="button" className="order-card__processing" onClick={handlePay} disabled={paying}>
+              {paying ? "Abriendo el pago..." : "Pagar ahora"}
+            </button>
+          ) : order.status === "CANCELLED" ? (
+            <span className="order-card__processing">Pago caducado: el pedido se ha cancelado.</span>
           ) : order.status === "FAILED" ? (
             <button
               type="button"
@@ -76,6 +97,9 @@ export function OrderCard({ order, onRetryProcess, onOpenInvoice, steps = [] }: 
             !isCompleted && (
               <span className="order-card__processing">Generando factura... (se actualiza solo)</span>
             )
+          )}
+          {payError && order.status === "AWAITING_PAYMENT" && (
+            <p className="form-error" role="status">{payError}</p>
           )}
           {retryError && order.status === "FAILED" && (
             <p className="form-error" role="status">{retryError}</p>

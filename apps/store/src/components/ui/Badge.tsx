@@ -1,10 +1,12 @@
 import type { OrderStatus } from "../../types";
 
 const STATUS_STYLES: Record<OrderStatus, string> = {
+  AWAITING_PAYMENT: "badge--pending",
   PENDING: "badge--pending",
   PROCESSING: "badge--processing",
   COMPLETED: "badge--completed",
   FAILED: "badge--failed",
+  CANCELLED: "badge--failed",
 };
 
 export function Badge({ status }: { status: OrderStatus }) {

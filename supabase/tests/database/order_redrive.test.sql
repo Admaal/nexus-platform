@@ -32,6 +32,9 @@ END $$;
 SELECT pg_temp.as_user('aaaaaaaa-0000-0000-0000-000000000001');
 INSERT INTO t_ctx SELECT public.place_order(
   '[{"product_id":"00000000-0000-0000-0000-0000000000a1","quantity":1}]'::jsonb, 'Ada', 'ada@test.local', 'Calle 1');
+RESET ROLE;
+SELECT public.confirm_order_payment('evt_redrive', (SELECT order_id FROM t_ctx), 'fake', 'cs_redrive', 1999, 'eur');
+SELECT pg_temp.as_user('aaaaaaaa-0000-0000-0000-000000000001');
 
 -- ===== con el evento aun en cola =====
 SELECT lives_ok($$SELECT public.request_order_processing((SELECT order_id FROM t_ctx))$$, '1a llamada con evento en cola');

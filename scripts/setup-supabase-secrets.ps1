@@ -5,6 +5,9 @@ param(
   [Parameter(Mandatory = $true)][string]$BrevoApiKey,
   [string]$FleetTrackingUrl = "",
   [string]$DemoTruckId = "",
+  [string]$StripeSecretKey = "",
+  [string]$StripeWebhookSecret = "",
+  [string]$StoreUrl = "",
   [Parameter(Mandatory = $true)][string]$ProjectRef
 )
 
@@ -15,10 +18,15 @@ $secrets = @(
 )
 if ($FleetTrackingUrl) { $secrets += "FLEET_TRACKING_URL=$FleetTrackingUrl" }
 if ($DemoTruckId) { $secrets += "DEMO_TRUCK_ID=$DemoTruckId" }
+if ($StripeSecretKey) { $secrets += "STRIPE_SECRET_KEY=$StripeSecretKey" }
+if ($StripeWebhookSecret) { $secrets += "STRIPE_WEBHOOK_SECRET=$StripeWebhookSecret" }
+if ($StoreUrl) { $secrets += "STORE_URL=$StoreUrl" }
 
 npx supabase secrets set --project-ref $ProjectRef @secrets
 npx supabase functions deploy order-worker --project-ref $ProjectRef --no-verify-jwt
 npx supabase functions deploy telemetry-ingest --project-ref $ProjectRef --no-verify-jwt
+npx supabase functions deploy create-checkout --project-ref $ProjectRef
+npx supabase functions deploy stripe-webhook --project-ref $ProjectRef --no-verify-jwt
 npx supabase db push --linked
 
 Write-Host "Ejecuta en SQL Editor de Supabase:"

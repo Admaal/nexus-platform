@@ -57,7 +57,7 @@ export function CheckoutPage({ cart, orders }: { cart: Cart; orders: Orders }) {
 
   const onSubmit = async (data: CheckoutFormData) => {
     setGlobalError(null);
-    const { error, warning } = await orders.createOrder(cart.items, data);
+    const { error, warning, redirecting } = await orders.createOrder(cart.items, data);
 
     if (error) {
       setGlobalError(error.message || "Error al procesar el pedido. Inténtalo de nuevo.");
@@ -65,6 +65,7 @@ export function CheckoutPage({ cart, orders }: { cart: Cart; orders: Orders }) {
     }
 
     cart.clearCart();
+    if (redirecting) return;
     navigate("/", { state: { ordersOpen: true, checkoutWarning: warning } });
   };
 

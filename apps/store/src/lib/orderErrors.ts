@@ -1,4 +1,4 @@
-// Códigos que devuelven place_order y request_order_processing, en texto para la persona.
+// Códigos que devuelven place_order, request_order_processing y create-checkout, en texto para la persona.
 const MESSAGES: Readonly<Record<string, string>> = {
   TOO_MANY_LINES: "Un pedido admite como máximo 20 productos distintos.",
   DUPLICATE_PRODUCT: "Hay un producto repetido en el carrito. Vacíalo y vuelve a añadirlo.",
@@ -10,6 +10,7 @@ const MESSAGES: Readonly<Record<string, string>> = {
   RATE_LIMITED: "Has llegado al límite de pedidos de la demo. Inténtalo más tarde.",
   RETRY_TOO_SOON: "Espera un minuto antes de volver a reintentar.",
   RETRY_LIMIT: "Este pedido ya no admite más reintentos.",
+  NOT_PAID: "Este pedido aún no está pagado.",
 };
 
 export function orderErrorMessage(code: string): string {

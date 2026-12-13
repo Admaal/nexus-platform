@@ -80,4 +80,21 @@ describe("OrderCard", () => {
     finish();
     expect(await screen.findByRole("button", { name: /No se pudo procesar/ })).toBeEnabled();
   });
+
+  it("un pedido sin pagar ofrece pagarlo", async () => {
+    const onPay = vi.fn();
+    render(<OrderCard order={{ ...baseOrder, status: "AWAITING_PAYMENT" }} onPay={onPay} />);
+
+    await userEvent.click(screen.getByRole("button", { name: "Pagar ahora" }));
+
+    expect(onPay).toHaveBeenCalledWith(baseOrder.id);
+    expect(screen.queryByText(/Generando factura/)).not.toBeInTheDocument();
+  });
+
+  it("un pedido con el pago caducado lo indica y no ofrece reintento", () => {
+    render(<OrderCard order={{ ...baseOrder, status: "CANCELLED" }} />);
+
+    expect(screen.getByText("Pago caducado: el pedido se ha cancelado.")).toBeInTheDocument();
+    expect(screen.queryByRole("button")).not.toBeInTheDocument();
+  });
 });
