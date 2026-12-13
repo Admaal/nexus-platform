@@ -45,6 +45,19 @@ Sin `STRIPE_SECRET_KEY` de test el cobro está desactivado: `create-checkout` re
 2. Guarda los secretos y despliega las funciones con el script de arriba, añadiendo `STRIPE_SECRET_KEY=sk_test_...`, `STRIPE_WEBHOOK_SECRET=whsec_...` y `STORE_URL=https://tu-tienda.vercel.app`.
 3. Haz una compra con la tarjeta `4242 4242 4242 4242`, cualquier fecha futura y cualquier CVC.
 
+**Pago en un clic para quien prueba la demo (opcional).** Crea en Stripe (modo test) un cliente con la tarjeta de prueba guardada y pasa su id como secreto `STRIPE_DEMO_CUSTOMER_ID`. Checkout la muestra ya elegida y basta con pulsar «Pagar». Sin el secreto, Checkout pide escribir la 4242 y lo explica encima del botón.
+
+```bash
+curl https://api.stripe.com/v1/customers -u "$STRIPE_SECRET_KEY:" -d name="Demo Nexus" -d email=demo@nexus.example
+curl https://api.stripe.com/v1/payment_methods/pm_card_visa/attach -u "$STRIPE_SECRET_KEY:" -d customer=cus_...
+# Checkout solo rellena una tarjeta con allow_redisplay=always y nombre, email y país de facturación:
+curl https://api.stripe.com/v1/payment_methods/pm_... -u "$STRIPE_SECRET_KEY:" -d allow_redisplay=always \
+  -d "billing_details[name]=Demo Nexus" -d "billing_details[email]=demo@nexus.example" -d "billing_details[address][country]=ES"
+supabase secrets set STRIPE_DEMO_CUSTOMER_ID=cus_... && supabase functions deploy create-checkout
+```
+
+Todos los visitantes comparten ese cliente. La sesión no deja guardar ni borrar tarjetas en él (`payment_method_save` y `payment_method_remove` en `disabled`), y Checkout no muestra pagos anteriores: el historial solo se ve en el panel de Stripe.
+
 Una clave `sk_live_` desactiva el cobro a propósito: la demo nunca cobra de verdad ([ADR 0011](adr/0011-cobro-checkout-webhook.md)).
 
 En local, con la CLI de Stripe:

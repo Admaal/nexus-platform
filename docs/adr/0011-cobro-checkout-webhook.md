@@ -21,6 +21,8 @@ Hasta ahora `place_order` encolaba `order.created` al instante: se facturaba, se
 
 ## Consecuencias
 
+- Para quien prueba la demo, `create-checkout` puede abrir la sesión con un cliente de Stripe (modo test) que tiene la tarjeta de prueba guardada (`STRIPE_DEMO_CUSTOMER_ID`): el pago es un clic. La sesión solo admite tarjeta, no deja guardar ni borrar tarjetas en ese cliente compartido y explica encima del botón que no se cobra nada. El email del pedido sigue siendo el del formulario.
+
 - La idempotencia vive en la base de datos y no en la memoria de la función: dos instancias del webhook o un reenvío manual no duplican ni el cobro ni el encolado (pgTAP en `payments.test.sql` e integración en `scripts/e2e-events.mjs`).
 - El webhook responde 2xx a lo que reintentar no arregla (firma válida pero sesión ajena, métodos diferidos) y 5xx solo si falla la base de datos, para que Stripe reintente.
 - Un pedido abandonado queda en `AWAITING_PAYMENT` hasta que caduca la sesión (24 h por defecto en Stripe) y cuenta para los límites del [ADR 0009](0009-limites-y-retencion.md).

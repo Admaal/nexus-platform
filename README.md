@@ -15,7 +15,7 @@ Una tienda online y un panel de seguimiento de flota enlazados por el id del ped
 - **Tienda:** https://nexus-store-nu.vercel.app
 - **Panel de seguimiento:** https://nexus-platform-fleet.vercel.app (se abre desde «Rastrear Envío» en un pedido)
 
-Haz un pedido con datos ficticios y mira cómo avanza la línea temporal. La demo no envía correos (`EMAIL_PROVIDER=log`): la factura y el seguimiento funcionan igual.
+Haz un pedido con datos ficticios, págalo en la página de Stripe (modo de prueba: la tarjeta de prueba ya está elegida, solo pulsa «Pagar», no se cobra nada) y mira cómo avanza la línea temporal. Desde «Mis pedidos» también puedes cancelarlo y ver el reembolso. La demo no envía correos (`EMAIL_PROVIDER=log`): la factura y el seguimiento funcionan igual.
 
 ![Demo: de la compra al seguimiento del envío](docs/img/demo.gif)
 
@@ -189,7 +189,7 @@ curl -X POST http://127.0.0.1:54321/functions/v1/order-worker -H "X-API-Key: loc
 
 | Comando | Qué comprueba |
 | --- | --- |
-| `npm test` | Dominio (103), tienda (89), fleet (55) y reembolso del worker con Stripe inyectado (11) con Vitest y Testing Library |
+| `npm test` | Dominio (103), tienda (89), fleet (55) y Edge Functions: reembolso con Stripe inyectado y parámetros de Checkout (22), con Vitest y Testing Library |
 | `npm run mutation` | Mutation testing del dominio con Stryker; rompe por debajo del 75 % (hoy 100 %) |
 | `npm run typecheck` | TypeScript estricto en apps, dominio, Edge Functions y E2E |
 | `npm run test:db` | pgTAP: RLS, permisos, Storage, cobro e idempotencia del webhook, cancelación y reembolso, cola, DLQ, redrive, límites, retención y privacidad de la telemetría (203) |
