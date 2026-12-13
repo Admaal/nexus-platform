@@ -1,0 +1,82 @@
+import { describe, expect, it, vi } from "vitest";
+import { StepError } from "./errors.ts";
+import { refundWithStripe, type StripeRefundClient } from "./stripeRefund.ts";
+
+const refund = { id: "rf_1", order_id: "o_1", amount_minor: 34999, reason: "USER_CANCELLED", provider_ref: "cs_test_1" };
+
+function fakeStripe(overrides: {
+  retrieve?: StripeRefundClient["checkout"]["sessions"]["retrieve"];
+  create?: StripeRefundClient["refunds"]["create"];
+} = {}) {
+  const retrieve = vi.fn(overrides.retrieve ?? (() => Promise.resolve({ payment_intent: "pi_1" })));
+  const create = vi.fn(overrides.create ?? (() => Promise.resolve({ id: "re_1", status: "succeeded" })));
+  return { client: { checkout: { sessions: { retrieve } }, refunds: { create } } satisfies StripeRefundClient, retrieve, create };
+}
+
+async function failure(promise: Promise<unknown>): Promise<StepError> {
+  const error = await promise.then(() => null, (e: unknown) => e);
+  expect(error).toBeInstanceOf(StepError);
+  return error as StepError;
+}
+
+describe("refundWithStripe", () => {
+  it("devuelve el importe guardado del cobro de esa sesión, con clave de idempotencia por reembolso", async () => {
+    const stripe = fakeStripe();
+
+    await expect(refundWithStripe(stripe.client, refund)).resolves.toBe("re_1");
+
+    expect(stripe.retrieve).toHaveBeenCalledWith("cs_test_1");
+    expect(stripe.create).toHaveBeenCalledWith(
+      { payment_intent: "pi_1", amount: 34999, metadata: { refund_id: "rf_1", order_id: "o_1", reason: "USER_CANCELLED" } },
+      { idempotencyKey: "refund:rf_1" },
+    );
+  });
+
+  it("dos ejecuciones del mismo reembolso usan la misma clave", async () => {
+    const stripe = fakeStripe();
+
+    await refundWithStripe(stripe.client, refund);
+    await refundWithStripe(stripe.client, refund);
+
+    const keys = stripe.create.mock.calls.map((call) => call[1].idempotencyKey);
+    expect(keys).toEqual(["refund:rf_1", "refund:rf_1"]);
+  });
+
+  it("acepta el payment_intent expandido", async () => {
+    const stripe = fakeStripe({ retrieve: () => Promise.resolve({ payment_intent: { id: "pi_2" } }) });
+
+    await refundWithStripe(stripe.client, refund);
+
+    expect(stripe.create.mock.calls[0]?.[0].payment_intent).toBe("pi_2");
+  });
+
+  it("una sesión sin cobro es un error permanente y no reembolsa", async () => {
+    const stripe = fakeStripe({ retrieve: () => Promise.resolve({ payment_intent: null }) });
+
+    expect((await failure(refundWithStripe(stripe.client, refund))).errorClass).toBe("permanent");
+    expect(stripe.create).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [429, "transient"],
+    [503, "transient"],
+    [400, "permanent"],
+    [404, "permanent"],
+  ])("un HTTP %i de Stripe es %s", async (statusCode, errorClass) => {
+    const stripe = fakeStripe({ create: () => Promise.reject(Object.assign(new Error("stripe"), { statusCode })) });
+
+    expect((await failure(refundWithStripe(stripe.client, refund))).errorClass).toBe(errorClass);
+  });
+
+  it("un fallo de red sin código se reintenta", async () => {
+    const stripe = fakeStripe({ retrieve: () => Promise.reject(new Error("ECONNRESET")) });
+
+    expect((await failure(refundWithStripe(stripe.client, refund))).errorClass).toBe("transient");
+  });
+
+  it.each(["failed", "canceled"])("un reembolso %s en Stripe va a la DLQ", async (status) => {
+    const stripe = fakeStripe({ create: () => Promise.resolve({ id: "re_x", status }) });
+
+    expect((await failure(refundWithStripe(stripe.client, refund))).errorClass).toBe("permanent");
+  });
+});

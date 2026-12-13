@@ -7,6 +7,8 @@ const STATUS_STYLES: Record<OrderStatus, string> = {
   COMPLETED: "badge--completed",
   FAILED: "badge--failed",
   CANCELLED: "badge--failed",
+  REFUNDING: "badge--processing",
+  REFUNDED: "badge--failed",
 };
 
 export function Badge({ status }: { status: OrderStatus }) {

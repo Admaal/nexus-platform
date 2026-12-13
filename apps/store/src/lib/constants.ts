@@ -45,6 +45,8 @@ export const ORDER_STATUS = {
   COMPLETED: "COMPLETED",
   FAILED: "FAILED",
   CANCELLED: "CANCELLED",
+  REFUNDING: "REFUNDING",
+  REFUNDED: "REFUNDED",
 };
 
 export const getProductImageAsset = (name = "") => {

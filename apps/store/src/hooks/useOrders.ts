@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { supabase } from "../lib/supabase";
-import { orderErrorMessage } from "../lib/orderErrors";
+import { cancelRefusalMessage, orderErrorMessage } from "../lib/orderErrors";
 import { useAuth } from "../contexts/AuthContext";
 import type { OrderStep } from "@nexus/domain";
 import type { CartItem, CustomerInfo, Order } from "../types";
@@ -56,7 +56,7 @@ export function useOrders() {
 
     const { data, error } = await supabase
       .from("orders")
-      .select("*")
+      .select("*, shipments(status)")
       .order("created_at", { ascending: false });
 
     // Cliente sin tipos generados: el esquema de `orders` está descrito en ../types.
@@ -182,6 +182,17 @@ export function useOrders() {
     return { error: null };
   }, [fetchOrders]);
 
+  /** Cancela el pedido (solo el propietario); si ya estaba pagado, el servidor encola el reembolso. */
+  const cancelOrder = useCallback(async (orderId: string) => {
+    const { data, error } = await supabase.rpc("request_order_cancellation", { p_order_id: orderId });
+    if (error) return { error: { message: orderErrorMessage(error.message) } };
+    const decision = String(data);
+    const refusal = cancelRefusalMessage(decision);
+    if (refusal) return { error: { message: refusal } };
+    await fetchOrders();
+    return { error: null, result: decision };
+  }, [fetchOrders]);
+
   /** Abre la factura con una URL firmada de corta duración. */
   const openInvoice = useCallback(async (order: Order) => {
     if (!order.invoice_path) return;
@@ -195,5 +206,5 @@ export function useOrders() {
     window.open(data.signedUrl, "_blank", "noopener,noreferrer");
   }, []);
 
-  return { orders, steps, loading, fetchOrders, createOrder, retryProcessOrder, payOrder, openInvoice };
+  return { orders, steps, loading, fetchOrders, createOrder, retryProcessOrder, payOrder, cancelOrder, openInvoice };
 }

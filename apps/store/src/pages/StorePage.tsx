@@ -74,6 +74,7 @@ export function StorePage({ cart, orders }: { cart: Cart; orders: Orders }) {
         orders={orders.orders}
         onRetryProcess={orders.retryProcessOrder}
         onPay={orders.payOrder}
+        onCancel={orders.cancelOrder}
         onOpenInvoice={orders.openInvoice}
         stepsByOrder={orders.steps}
         checkoutWarning={state?.checkoutWarning}

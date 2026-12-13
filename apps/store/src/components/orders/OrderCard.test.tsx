@@ -97,4 +97,70 @@ describe("OrderCard", () => {
     expect(screen.getByText("Pago caducado: el pedido se ha cancelado.")).toBeInTheDocument();
     expect(screen.queryByRole("button")).not.toBeInTheDocument();
   });
+
+  it("un pedido pagado y sin entregar ofrece cancelarlo, pidiendo confirmación", async () => {
+    const onCancel = vi.fn().mockResolvedValue({ error: null });
+    render(<OrderCard order={{ ...baseOrder, shipments: { status: "IN_TRANSIT" } }} onCancel={onCancel} />);
+
+    await userEvent.click(screen.getByRole("button", { name: "Cancelar pedido" }));
+    expect(onCancel).not.toHaveBeenCalled();
+
+    const confirm = screen.getByRole("group", { name: "¿Cancelar el pedido?" });
+    expect(confirm).toHaveTextContent("Se te devolverán 284.50€");
+    expect(screen.getByRole("button", { name: "Sí, cancelar" })).toHaveFocus();
+
+    await userEvent.click(screen.getByRole("button", { name: "Sí, cancelar" }));
+    expect(onCancel).toHaveBeenCalledWith(baseOrder.id);
+  });
+
+  it("se puede volver atrás sin cancelar", async () => {
+    const onCancel = vi.fn();
+    render(<OrderCard order={baseOrder} onCancel={onCancel} />);
+
+    await userEvent.click(screen.getByRole("button", { name: "Cancelar pedido" }));
+    await userEvent.click(screen.getByRole("button", { name: "No, mantener" }));
+
+    expect(onCancel).not.toHaveBeenCalled();
+    expect(screen.queryByRole("group", { name: "¿Cancelar el pedido?" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Cancelar pedido" })).toHaveFocus();
+  });
+
+  it("un pedido sin pagar se cancela sin hablar de reembolso", async () => {
+    render(<OrderCard order={{ ...baseOrder, status: "AWAITING_PAYMENT" }} onPay={vi.fn()} onCancel={vi.fn()} />);
+
+    await userEvent.click(screen.getByRole("button", { name: "Cancelar pedido" }));
+
+    expect(screen.getByRole("group", { name: "¿Cancelar el pedido?" })).not.toHaveTextContent("devolverán");
+  });
+
+  it("tras la entrega ya no ofrece cancelar", () => {
+    render(<OrderCard order={{ ...baseOrder, status: "COMPLETED", shipments: { status: "DELIVERED" } }} onCancel={vi.fn()} />);
+
+    expect(screen.queryByRole("button", { name: "Cancelar pedido" })).not.toBeInTheDocument();
+  });
+
+  it("si el servidor no deja cancelar muestra el motivo", async () => {
+    const onCancel = vi.fn().mockResolvedValue({ error: { message: "El pedido ya se entregó: no se puede cancelar." } });
+    render(<OrderCard order={baseOrder} onCancel={onCancel} />);
+
+    await userEvent.click(screen.getByRole("button", { name: "Cancelar pedido" }));
+    await userEvent.click(screen.getByRole("button", { name: "Sí, cancelar" }));
+
+    expect(await screen.findByText("El pedido ya se entregó: no se puede cancelar.")).toBeInTheDocument();
+  });
+
+  it("muestra el reembolso en curso y el pedido reembolsado", () => {
+    const { rerender } = render(<OrderCard order={{ ...baseOrder, status: "REFUNDING" }} onCancel={vi.fn()} />);
+    expect(screen.getByText("Reembolso en curso... (se actualiza solo)")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Cancelar pedido" })).not.toBeInTheDocument();
+
+    rerender(<OrderCard order={{ ...baseOrder, status: "REFUNDED" }} onCancel={vi.fn()} />);
+    expect(screen.getByText("Pedido cancelado y reembolsado.")).toBeInTheDocument();
+  });
+
+  it("distingue un pedido cancelado por el cliente de un pago caducado", () => {
+    render(<OrderCard order={{ ...baseOrder, status: "CANCELLED", failure_reason: "USER_CANCELLED" }} />);
+
+    expect(screen.getByText("Pedido cancelado.")).toBeInTheDocument();
+  });
 });

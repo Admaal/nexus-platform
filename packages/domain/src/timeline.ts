@@ -3,7 +3,7 @@ import { ORDER_STEPS, type OrderStep } from './events'
 export type StepState = 'done' | 'current' | 'pending' | 'failed'
 
 export interface TimelineStep {
-  readonly key: 'payment' | 'received' | OrderStep
+  readonly key: 'payment' | 'received' | 'refund' | OrderStep
   /** Nombre del evento técnico asociado, para mostrar cómo funciona el sistema. */
   readonly event: string
   readonly state: StepState
@@ -23,6 +23,20 @@ export function buildTimeline(order: { readonly status: string }, doneSteps: rea
       { key: 'payment', event: 'payment.succeeded', state: order.status === 'CANCELLED' ? 'failed' : 'current' },
       { key: 'received', event: 'order.created', state: 'pending' },
       ...ORDER_STEPS.map((step): TimelineStep => ({ key: step, event: STEP_EVENTS[step], state: 'pending' })),
+    ]
+  }
+
+  // Cancelado tras pagar: lo hecho sigue hecho, lo que faltaba ya no ocurrirá y el reembolso cierra.
+  if (order.status === 'REFUNDING' || order.status === 'REFUNDED') {
+    return [
+      { key: 'payment', event: 'payment.succeeded', state: 'done' },
+      { key: 'received', event: 'order.created', state: 'done' },
+      ...ORDER_STEPS.map((step): TimelineStep => ({
+        key: step,
+        event: STEP_EVENTS[step],
+        state: doneSteps.includes(step) ? 'done' : 'pending',
+      })),
+      { key: 'refund', event: 'refund.succeeded', state: order.status === 'REFUNDED' ? 'done' : 'current' },
     ]
   }
 

@@ -133,3 +133,42 @@ test('compra → factura firmada → seguimiento en el panel de flota', async ({
   })
   expect(((await steps.json()) as { step: string }[]).map((s) => s.step).sort()).toEqual(['email', 'invoice', 'shipment'])
 })
+
+test('cancelar un pedido pagado lo reembolsa y detiene el envío', async ({ page }) => {
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Añadir' }).first().click()
+  await page.getByRole('button', { name: 'Carrito' }).click()
+  await page.getByRole('button', { name: /Proceder al pago/ }).click()
+  await page.getByLabel('Nombre completo').fill('Grace Hopper')
+  await page.getByLabel('Correo electrónico').fill(`grace-${Date.now()}@example.com`)
+  await page.getByLabel('Dirección de envío').fill('Calle Mayor 2, 28001 Madrid')
+  await page.getByRole('button', { name: /Confirmar Pedido/ }).click()
+
+  await expect(page.getByRole('heading', { name: 'Mis Pedidos' })).toBeVisible()
+  const orderCard = page.locator('.order-card').first()
+  await expect(orderCard.getByRole('list', { name: 'Progreso del pedido' })).toContainText('Pago confirmado — completado')
+
+  // Confirmación en la propia tarjeta: el foco va a «Sí, cancelar» y avisa de la devolución.
+  await orderCard.getByRole('button', { name: 'Cancelar pedido' }).click()
+  const confirm = orderCard.getByRole('group', { name: '¿Cancelar el pedido?' })
+  await expect(confirm).toContainText('Se te devolverán')
+  await expect(confirm.getByRole('button', { name: 'Sí, cancelar' })).toBeFocused()
+
+  const axe = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze()
+  expect(axe.violations.map((v) => v.id + ': ' + v.nodes.map((n) => n.target.join(' ')).join(' | '))).toEqual([])
+
+  await confirm.getByRole('button', { name: 'Sí, cancelar' }).click()
+
+  // El worker ejecuta el reembolso (proveedor fake en local y CI) y la tarjeta se actualiza en vivo.
+  await expect
+    .poll(
+      async () => {
+        await kickWorker()
+        return orderCard.textContent()
+      },
+      { timeout: 30_000 },
+    )
+    .toContain('Pedido cancelado y reembolsado.')
+  await expect(orderCard.getByRole('list', { name: 'Progreso del pedido' })).toContainText('Reembolso — completado')
+  await expect(orderCard.getByRole('button', { name: 'Cancelar pedido' })).toHaveCount(0)
+})

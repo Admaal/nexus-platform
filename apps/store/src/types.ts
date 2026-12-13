@@ -1,4 +1,12 @@
-export type OrderStatus = "AWAITING_PAYMENT" | "PENDING" | "PROCESSING" | "COMPLETED" | "FAILED" | "CANCELLED";
+export type OrderStatus =
+  | "AWAITING_PAYMENT"
+  | "PENDING"
+  | "PROCESSING"
+  | "COMPLETED"
+  | "FAILED"
+  | "CANCELLED"
+  | "REFUNDING"
+  | "REFUNDED";
 
 export interface Product {
   id: string;
@@ -30,6 +38,8 @@ export interface Order {
   items: OrderItem[];
   total: number;
   user_id: string | null;
+  /** Envío del pedido (embebido en la consulta); decide si aún se puede cancelar. */
+  shipments?: { status: string } | null;
 }
 
 export interface CustomerInfo {

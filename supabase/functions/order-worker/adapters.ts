@@ -1,21 +1,10 @@
 import { PDFDocument, rgb, StandardFonts } from "npm:pdf-lib@1.17.1";
-import { classifyHttpStatus, emailProvider, type ErrorClass } from "../../../packages/domain/src/events.ts";
+import { emailProvider } from "../../../packages/domain/src/events.ts";
 import { toPrintable, wrapText } from "../../../packages/domain/src/invoiceText.ts";
+import { errorFromStatus, StepError } from "./errors.ts";
 
-/** Error de un paso con su clasificación (transitorio = reintentar, permanente = DLQ). */
-export class StepError extends Error {
-  readonly errorClass: ErrorClass;
-
-  constructor(message: string, errorClass: ErrorClass) {
-    super(message);
-    this.name = "StepError";
-    this.errorClass = errorClass;
-  }
-}
-
-export function errorFromStatus(context: string, status: number, detail = ""): StepError {
-  return new StepError(`${context}: HTTP ${status} ${detail}`.trim(), classifyHttpStatus(status));
-}
+export { errorFromStatus, StepError } from "./errors.ts";
+export { refundWithStripe, stripeError, type RefundToExecute, type StripeRefundClient } from "./stripeRefund.ts";
 
 export interface OrderItem {
   name: string;

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { shipmentLabel } from "./shipmentStatus";
+import { shipmentLabel, trackingProgress } from "./shipmentStatus";
 
 describe("shipmentLabel", () => {
   it.each([
@@ -7,6 +7,7 @@ describe("shipmentLabel", () => {
     ["IN_TRANSIT", "En camino"],
     ["DELIVERED", "Entregado"],
     ["FAILED", "Incidencia con el envío"],
+    ["CANCELLED", "Envío cancelado"],
   ])("%s → %s", (status, label) => {
     expect(shipmentLabel(status)).toBe(label);
   });
@@ -17,5 +18,14 @@ describe("shipmentLabel", () => {
 
   it("no inventa texto para estados desconocidos", () => {
     expect(shipmentLabel("OTRO")).toBe("Estado desconocido");
+  });
+});
+
+describe("trackingProgress con el pedido cancelado", () => {
+  it("un envío cancelado lo dice y no aparenta movimiento", () => {
+    expect(trackingProgress("CANCELLED", { isSimulating: true, isFinished: false })).toEqual({
+      label: "Pedido cancelado: el envío se ha detenido.",
+      tone: "waiting",
+    });
   });
 });

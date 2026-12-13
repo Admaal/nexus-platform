@@ -52,12 +52,14 @@ jobs:
         run: |
           DB_URL=$(supabase status -o env | grep '^DB_URL=' | cut -d'"' -f2)
           run_sql() { psql "$DB_URL" -v ON_ERROR_STOP=1 -q -f "$1"; }
-          # En orden inverso: el cobro redefine place_order y request_order_processing.
+          # En orden inverso: el cobro y los reembolsos redefinen place_order y request_order_processing.
+          run_sql supabase/rollbacks/20261213210000_refunds.down.sql
           run_sql supabase/rollbacks/20261213180000_stripe_payments.down.sql
           run_sql supabase/rollbacks/20261130220000_order_limits_and_retention.down.sql
           run_sql supabase/rollbacks/20261130220000_order_limits_and_retention.verify.sql
           run_sql supabase/migrations/20261130220000_order_limits_and_retention.sql
           run_sql supabase/migrations/20261213180000_stripe_payments.sql
+          run_sql supabase/migrations/20261213210000_refunds.sql
           supabase test db
       - name: Vuelta atrás y reaplicación (telemetría privada)
         env:
@@ -78,9 +80,20 @@ jobs:
         env:
           DB_URL: postgresql://postgres:postgres@127.0.0.1:54322/postgres
         run: |
+          # Los reembolsos dependen del cobro: se revierten antes y se reaplican después.
+          psql "$DB_URL" -v ON_ERROR_STOP=1 -q -f supabase/rollbacks/20261213210000_refunds.down.sql
           psql "$DB_URL" -v ON_ERROR_STOP=1 -q -f supabase/rollbacks/20261213180000_stripe_payments.down.sql
           psql "$DB_URL" -v ON_ERROR_STOP=1 -q -f supabase/rollbacks/20261213180000_stripe_payments.verify.sql
           psql "$DB_URL" -v ON_ERROR_STOP=1 -q -f supabase/migrations/20261213180000_stripe_payments.sql
+          psql "$DB_URL" -v ON_ERROR_STOP=1 -q -f supabase/migrations/20261213210000_refunds.sql
+          supabase test db
+      - name: Vuelta atrás y reaplicación (cancelación y reembolso)
+        env:
+          DB_URL: postgresql://postgres:postgres@127.0.0.1:54322/postgres
+        run: |
+          psql "$DB_URL" -v ON_ERROR_STOP=1 -q -f supabase/rollbacks/20261213210000_refunds.down.sql
+          psql "$DB_URL" -v ON_ERROR_STOP=1 -q -f supabase/rollbacks/20261213210000_refunds.verify.sql
+          psql "$DB_URL" -v ON_ERROR_STOP=1 -q -f supabase/migrations/20261213210000_refunds.sql
           supabase test db
 
   e2e:

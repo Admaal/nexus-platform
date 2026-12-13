@@ -33,6 +33,7 @@ function makeOrders(createOrder: Orders["createOrder"]): Orders {
     createOrder,
     retryProcessOrder: vi.fn(() => Promise.resolve({ data: { requested: true }, error: null })),
     payOrder: vi.fn(() => Promise.resolve({ error: null })),
+    cancelOrder: vi.fn(() => Promise.resolve({ error: null, result: "cancel-unpaid" })),
     openInvoice: vi.fn(() => Promise.resolve()),
   };
 }
@@ -153,5 +154,34 @@ describe("CheckoutPage", () => {
     expect(await screen.findByText("UNKNOWN_PRODUCT")).toBeInTheDocument();
     expect(cart.clearCart).not.toHaveBeenCalled();
     expect(screen.queryByText("Página de la tienda")).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ["con el carrito vacío", [] as CartItem[]],
+    ["con productos en el carrito", [{ id: "k", name: "Teclado", price: 189.5, description: null, quantity: 1 }]],
+  ])("el panel de pedidos permite pagar y cancelar también desde el checkout (%s)", async (_, items) => {
+    const orders = makeOrders(vi.fn());
+    orders.orders = [{
+      id: "fb1651f8-0000-0000-0000-000000000000",
+      customer_email: "ada@mail.com",
+      customer_name: "Ada",
+      shipping_address: "Calle Mayor 1",
+      invoice_path: null,
+      failure_reason: null,
+      status: "AWAITING_PAYMENT",
+      created_at: "2026-01-01T00:00:00Z",
+      total: 649,
+      items: [{ product_id: "d", name: "Escritorio", price: 649, quantity: 1 }],
+      user_id: "u1",
+    }];
+    renderCheckout(makeCart(items), orders);
+
+    await userEvent.click(screen.getByRole("button", { name: /Pedidos/ }));
+    await userEvent.click(screen.getByRole("button", { name: "Pagar ahora" }));
+    expect(orders.payOrder).toHaveBeenCalledWith("fb1651f8-0000-0000-0000-000000000000");
+
+    await userEvent.click(screen.getByRole("button", { name: "Cancelar pedido" }));
+    await userEvent.click(screen.getByRole("button", { name: "Sí, cancelar" }));
+    expect(orders.cancelOrder).toHaveBeenCalledWith("fb1651f8-0000-0000-0000-000000000000");
   });
 });
