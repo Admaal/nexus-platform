@@ -35,7 +35,7 @@ Por defecto la demo no envía correos: el worker completa el pedido y solo deja 
 
 La migración `20261130220000` programa `data-retention`, que cada día borra lo que supere los plazos del [ADR 0009](adr/0009-limites-y-retencion.md). **La primera ejecución borra todo lo que ya los supere**; si quieres conservar algo, expórtalo antes de aplicarla. Despliega `order-worker` junto con la migración: es quien elimina las facturas.
 
-Para revertir el esquema: `supabase/rollbacks/20261130220000_order_limits_and_retention.down.sql` en el SQL Editor. No recupera datos borrados.
+Para revertir el esquema: `supabase/rollbacks/20261130220000_order_limits_and_retention.down.sql` en el SQL Editor. No recupera datos borrados. Si ya está aplicada la migración del cobro (`20261213180000`), revierte antes esa: también redefine `place_order` y `request_order_processing`.
 
 ### Cobro con Stripe (modo test)
 
