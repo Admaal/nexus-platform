@@ -6,14 +6,16 @@ import { createClient } from "npm:@supabase/supabase-js@2";
 import Stripe from "npm:stripe@23.3.0";
 import { z } from "npm:zod@4";
 import { PAYMENT_CURRENCY, paymentProvider, toMinorUnits } from "../../../packages/domain/src/payments.ts";
-import { orderRef } from "../../../packages/domain/src/orderRef.ts";
 import { corsHeaders, json, log } from "../_shared/http.ts";
+import { checkoutIdempotencyKey, checkoutSessionParams } from "./sessionParams.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL") ?? "";
 const ANON_KEY = Deno.env.get("SUPABASE_ANON_KEY") ?? "";
 const secretKey = Deno.env.get("STRIPE_SECRET_KEY");
 const provider = paymentProvider({ secretKey, fakeEnabled: Deno.env.get("PAYMENTS_FAKE") });
 const storeUrl = (Deno.env.get("STORE_URL") ?? "http://localhost:5173").replace(/\/$/, "");
+// Cliente de Stripe (test) con la tarjeta de prueba guardada; sin él, Checkout pide escribirla.
+const demoCustomerId = Deno.env.get("STRIPE_DEMO_CUSTOMER_ID");
 
 const admin = createClient(SUPABASE_URL, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "");
 const stripe = provider === "stripe" && secretKey
@@ -68,22 +70,8 @@ Deno.serve(async (req: Request) => {
 
   // Misma clave de idempotencia y mismos parámetros: un doble clic devuelve la misma sesión.
   const session = await stripe.checkout.sessions.create(
-    {
-      mode: "payment",
-      client_reference_id: orderId,
-      metadata: { order_id: orderId },
-      line_items: [{
-        quantity: 1,
-        price_data: {
-          currency: PAYMENT_CURRENCY,
-          unit_amount: amountMinor,
-          product_data: { name: `Pedido Nexus ${orderRef(orderId)}` },
-        },
-      }],
-      success_url: `${storeUrl}/?paid=${orderId}`,
-      cancel_url: `${storeUrl}/?cancelled=${orderId}`,
-    },
-    { idempotencyKey: `checkout:${orderId}` },
+    checkoutSessionParams({ orderId, amountMinor, storeUrl, demoCustomerId }),
+    { idempotencyKey: checkoutIdempotencyKey(orderId) },
   );
   log("info", "checkout.created", { order_id: orderId, session_id: session.id });
   return json({ mode: "stripe", url: session.url });
