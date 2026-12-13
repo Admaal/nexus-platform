@@ -870,6 +870,7 @@ button.order-card__processing:disabled { color: var(--color-muted); cursor: not-
 }
 
 /* ── Cancelación del pedido ── */
+.order-card__action { display: flex; flex-direction: column; align-items: flex-start; gap: var(--space-xs); }
 .order-card__cancel {
   min-height: 44px;
   padding: 0;
