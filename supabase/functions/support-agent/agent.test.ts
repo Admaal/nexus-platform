@@ -1,8 +1,10 @@
 import { APICallError, RetryError } from "ai";
+import { InMemorySpanExporter, SimpleSpanProcessor, TracerProvider } from "@opentelemetry/sdk-trace";
 import { MockLanguageModelV4 } from "ai/test";
 import { describe, expect, it, vi } from "vitest";
 import { AGENT_TURN_TIMEOUT_MS, AgentBusyError, type AgentData, isModelBusy, runAgentTurn, runWithFallback } from "./agent.ts";
 import { fakeAgentModel } from "./fakeModel.ts";
+import { agentTelemetry } from "./telemetry.ts";
 
 const usage = {
   inputTokens: { total: 10, noCache: 10, cacheRead: undefined, cacheWrite: undefined },
@@ -267,3 +269,59 @@ describe("runWithFallback", () => {
     )).rejects.toBeInstanceOf(AgentBusyError);
   });
 });
+
+describe("trazas del turno", () => {
+  function traced() {
+    const exporter = new InMemorySpanExporter();
+    const provider = new TracerProvider({ spanProcessors: [new SimpleSpanProcessor({ exporter })] });
+    return { exporter, integration: agentTelemetry(provider.getTracer("support-agent")) };
+  }
+
+  it("un turno deja el span del agente con su sesión y un span por herramienta", async () => {
+    const { exporter, integration } = traced();
+    const model = new MockLanguageModelV4({ doGenerate: [toolCall("listar_pedidos", {}), text("Tienes un pedido.")] });
+
+    await runAgentTurn({
+      model, data: fakeData().data, messages: [{ role: "user", content: "¿mis pedidos?" }],
+      telemetry: { integration, context: { sessionId: "sesion-hash" } },
+    });
+
+    const spans = exporter.getFinishedSpans();
+    const agent = spans.find((s) => s.name.includes("support-agent"));
+    expect(agent?.attributes["session.id"]).toBe("sesion-hash");
+    expect(spans.some((s) => s.name.includes("listar_pedidos"))).toBe(true);
+  });
+
+  it("privacidad: ningún span lleva el mensaje, la respuesta ni lo que devuelve una herramienta", async () => {
+    const { exporter, integration } = traced();
+    const model = new MockLanguageModelV4({ doGenerate: [toolCall("listar_pedidos", {}), text("RESPUESTA-PRIVADA")] });
+    const data: AgentData = {
+      ...fakeData().data,
+      listOrders: async () => [{ ref: OWN, status: "ESTADO-PRIVADO", total: 1, createdAt: "2026-12-14T09:00:00Z", shipmentStatus: null }],
+    };
+
+    await runAgentTurn({
+      model, data, messages: [{ role: "user", content: "MENSAJE-PRIVADO de la persona" }],
+      telemetry: { integration, context: { sessionId: "s" } },
+    });
+
+    const dump = JSON.stringify(exporter.getFinishedSpans().map((s) => ({ a: s.attributes, e: s.events })));
+    expect(dump).not.toContain("MENSAJE-PRIVADO");
+    expect(dump).not.toContain("RESPUESTA-PRIVADA");
+    expect(dump).not.toContain("ESTADO-PRIVADO");
+  });
+
+  it("si respondió el modelo de respaldo, la traza dice de cuál venía", async () => {
+    const { exporter, integration } = traced();
+    const model = new MockLanguageModelV4({ doGenerate: [text("Hola")] });
+
+    await runAgentTurn({
+      model, data: fakeData().data, messages: [{ role: "user", content: "hola" }],
+      telemetry: { integration, context: { sessionId: "s", fallbackFrom: "gemini-lite" } },
+    });
+
+    const agent = exporter.getFinishedSpans().find((s) => s.name.includes("support-agent"));
+    expect(agent?.attributes["nexus.agent.fallback_from"]).toBe("gemini-lite");
+  });
+});
+

@@ -2,6 +2,7 @@
 // Modelo: Gemini con GOOGLE_GENERATIVE_AI_API_KEY, o el modelo fake con AGENT_FAKE=true (solo local y CI).
 // Sin ninguno de los dos responde 503. Un chat nuevo exige Cloudflare Turnstile (TURNSTILE_SECRET_KEY) y los
 // límites por IP usan sha256(ip + AGENT_IP_SALT); sin esos dos secretos también responde 503 (ADR 0014).
+// Trazas OTel a Langfuse con LANGFUSE_PUBLIC_KEY y LANGFUSE_SECRET_KEY; sin ellas no hay trazas (ADR 0015).
 
 import { createGoogleGenerativeAI } from "@ai-sdk/google";
 import { createClient } from "npm:@supabase/supabase-js@2";
@@ -10,6 +11,7 @@ import { corsHeaders, json, log } from "../_shared/http.ts";
 import { type AgentData, type OrderSummary, type ProposalResult, runAgentTurn, runWithFallback } from "./agent.ts";
 import { fakeAgentModel } from "./fakeModel.ts";
 import { clientIp, handleAgentRequest } from "./handler.ts";
+import { otlpConfig, sessionHash, startTelemetry } from "./telemetry.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL") ?? "";
 const ANON_KEY = Deno.env.get("SUPABASE_ANON_KEY") ?? "";
@@ -20,6 +22,11 @@ const modelId = Deno.env.get("AGENT_MODEL") ?? "gemini-3.5-flash-lite";
 const fallbackModelId = Deno.env.get("AGENT_FALLBACK_MODEL") ?? "gemini-3.5-flash";
 const turnstileSecret = Deno.env.get("TURNSTILE_SECRET_KEY") ?? "";
 const ipSalt = Deno.env.get("AGENT_IP_SALT") ?? "";
+
+const otlp = otlpConfig((key) => Deno.env.get(key));
+const otel = otlp ? startTelemetry(otlp, (msg, fields) => log("warn", msg, fields)) : null;
+/** Supabase Edge Runtime: deja trabajo en marcha tras responder sin retrasar la respuesta. */
+const edgeRuntime = (globalThis as { EdgeRuntime?: { waitUntil(promise: Promise<unknown>): void } }).EdgeRuntime;
 
 async function verifyTurnstile(token: string, ip: string | null): Promise<boolean> {
   try {
@@ -118,14 +125,33 @@ Deno.serve(async (req: Request) => {
       if (error) throw new Error(`start_agent_turn: ${error.message}`);
       return { decision: data.decision, turnId: data.turn_id };
     },
-    runTurn: async (messages) => {
+    runTurn: async (messages, chatId) => {
+      const sessionId = otel ? await sessionHash(chatId, ipSalt) : "";
+      let fallbackFrom: string | undefined;
       const { result, modelId: used } = await runWithFallback(
         models,
-        (m) => runAgentTurn({ model: m, data: dataFor(asUser), messages }),
-        (from, to) => log("warn", "agent.fallback", { from, to, reason: "model-busy" }),
+        (m) =>
+          runAgentTurn({
+            model: m,
+            data: dataFor(asUser),
+            messages,
+            telemetry: otel
+              ? { integration: otel.integration, context: { sessionId, ...(fallbackFrom ? { fallbackFrom } : {}) } }
+              : undefined,
+          }),
+        (from, to) => {
+          fallbackFrom = from;
+          log("warn", "agent.fallback", { from, to, reason: "model-busy" });
+        },
       );
       return { ...result, model: used };
     },
+    afterResponse: otel
+      ? () => {
+        const flush = otel.flush();
+        if (edgeRuntime) edgeRuntime.waitUntil(flush);
+      }
+      : undefined,
     async audit(row) {
       const { error } = await admin.from("agent_turns").update({
         outcome: row.outcome,

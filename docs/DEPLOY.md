@@ -108,6 +108,20 @@ Sin la clave del modelo, sin `TURNSTILE_SECRET_KEY` o sin `AGENT_IP_SALT`, `supp
 
 Además, `AGENT_FAKE=true` es solo para local y CI. La vuelta atrás, en `supabase/rollbacks/20261214100000_support_agent.down.sql`, borra las propuestas abiertas y la auditoría ([ADR 0013](adr/0013-el-modelo-nunca-toca-el-dinero.md)).
 
+#### Trazas en Langfuse (opcional)
+
+1. Crea una cuenta y un proyecto en Langfuse, en la región UE. En el proyecto, crea un par de claves de API. Lo haces tú.
+2. Guárdalas como secretos de la función y redespliega:
+
+```bash
+supabase secrets set LANGFUSE_PUBLIC_KEY=<pk-lf-...> LANGFUSE_SECRET_KEY=<sk-lf-...>
+# Otra región o instancia propia (por defecto https://cloud.langfuse.com, UE):
+# supabase secrets set LANGFUSE_BASE_URL=https://us.cloud.langfuse.com
+supabase functions deploy support-agent
+```
+
+Sin esas dos claves no hay trazas y el asistente funciona igual. Para apagarlas, borra los secretos con `supabase secrets unset`. Las trazas no llevan el texto de las conversaciones ([ADR 0015](adr/0015-trazas-del-asistente-sin-contenido.md)).
+
 ### Comprobaciones tras desplegar
 
 - `supabase test db` contra una copia local de las mismas migraciones.
