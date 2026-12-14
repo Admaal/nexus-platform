@@ -231,4 +231,30 @@ describe("clientIp", () => {
     expect(clientIp(new Headers())).toBeNull();
     expect(clientIp(new Headers({ "cf-connecting-ip": "  ", "x-forwarded-for": " , " }))).toBeNull();
   });
+
+  it("pasa el chat al turno, para agrupar la traza", async () => {
+    const runTurn = vi.fn(async () => ({ reply: "ok", proposals: [], toolCalls: [], usage: { inputTokens: 1, outputTokens: 1 } }));
+    const { deps: d } = deps({ runTurn });
+
+    await handleAgentRequest(body(ask), d);
+
+    expect(runTurn).toHaveBeenCalledWith(ask, CHAT);
+  });
+
+  it("tras cada turno, bien o mal, deja el envío de trazas para después de responder", async () => {
+    const afterResponse = vi.fn();
+    const ok = deps({ afterResponse });
+    expect((await handleAgentRequest(body(ask), ok.deps)).status).toBe(200);
+    const busy = deps({ afterResponse, runTurn: async () => { throw new AgentBusyError(); } });
+    expect((await handleAgentRequest(body(ask), busy.deps)).status).toBe(503);
+    const failed = deps({ afterResponse, runTurn: async () => { throw new Error("boom"); } });
+    expect((await handleAgentRequest(body(ask), failed.deps)).status).toBe(502);
+    expect(afterResponse).toHaveBeenCalledTimes(3);
+  });
+
+  it("un fallo de las trazas nunca rompe la respuesta", async () => {
+    const { deps: d } = deps({ afterResponse: () => { throw new Error("otlp caído"); } });
+
+    expect((await handleAgentRequest(body(ask), d)).status).toBe(200);
+  });
 });

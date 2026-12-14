@@ -3,6 +3,10 @@
     "ai": "npm:ai@7.1.5",
     "ai/test": "npm:ai@7.1.5/test",
     "@ai-sdk/google": "npm:@ai-sdk/google@4.0.139",
+    "@ai-sdk/otel": "npm:@ai-sdk/otel@1.0.196",
+    "@opentelemetry/api": "npm:@opentelemetry/api@1.9.1",
+    "@opentelemetry/sdk-trace": "npm:@opentelemetry/sdk-trace@2.12.1",
+    "@opentelemetry/exporter-trace-otlp-proto": "npm:@opentelemetry/exporter-trace-otlp-proto@0.223.2",
     "zod": "npm:zod@4.6.7"
   }
 }

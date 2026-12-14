@@ -27,7 +27,10 @@ export interface HandlerDeps {
   verifyCaptcha(token: string, ip: string | null): Promise<boolean>;
   startChat(ipHash: string): Promise<{ decision: string; chatId?: string }>;
   startTurn(chatId: string, ipHash: string): Promise<{ decision: string; turnId?: string }>;
-  runTurn(messages: AgentMessage[]): Promise<AgentTurn>;
+  /** El chatId solo sirve para agrupar la traza (con hash); el modelo no lo ve. */
+  runTurn(messages: AgentMessage[], chatId: string): Promise<AgentTurn>;
+  /** Envío de trazas tras responder (EdgeRuntime.waitUntil). Un fallo aquí nunca rompe la respuesta. */
+  afterResponse?(): void;
   audit(row: AuditRow): Promise<void>;
   log(level: "info" | "warn" | "error", msg: string, fields?: Record<string, unknown>): void;
   model: string;
@@ -113,7 +116,27 @@ export async function handleAgentRequest(rawBody: unknown, deps: HandlerDeps): P
   const started = deps.now();
   const userMessage = messages[messages.length - 1]?.content ?? "";
   try {
-    const turn = await deps.runTurn(messages);
+    return await runAndAudit(deps, messages, chatId, quota.turnId, userMessage, started);
+  } finally {
+    try {
+      deps.afterResponse?.();
+    } catch {
+      // Las trazas son opcionales: nunca deciden la respuesta.
+    }
+  }
+}
+
+async function runAndAudit(
+  deps: HandlerDeps,
+  messages: AgentMessage[],
+  chatId: string,
+  turnId: string,
+  userMessage: string,
+  started: number,
+): Promise<HandlerResult> {
+  const quota = { turnId };
+  try {
+    const turn = await deps.runTurn(messages, chatId);
     await deps.audit({
       turnId: quota.turnId,
       outcome: "ok",

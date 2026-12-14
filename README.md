@@ -153,6 +153,8 @@ sequenceDiagram
   Note over DB: Dueño, abierta y sin caducar →<br/>request_order_cancellation (cola y reembolso del ADR 0012)
 ```
 
+Cada turno deja una traza OpenTelemetry en Langfuse: el turno, cada llamada al modelo y cada herramienta, con latencia, tokens y modelo. No lleva el texto de la conversación, y el chat va como hash ([ADR 0015](docs/adr/0015-trazas-del-asistente-sin-contenido.md)).
+
 ## Decisiones y trade-offs
 
 | Decisión | Por qué | Coste |
@@ -217,7 +219,7 @@ curl -X POST http://127.0.0.1:54321/functions/v1/order-worker -H "X-API-Key: loc
 
 | Comando | Qué comprueba |
 | --- | --- |
-| `npm test` | Dominio (124), tienda (149), fleet (55) y Edge Functions (66): reembolso con Stripe inyectado, parámetros de Checkout y el agente con un modelo simulado (incluida la inyección), con Vitest y Testing Library |
+| `npm test` | Dominio (124), tienda (149), fleet (55) y Edge Functions (76): reembolso con Stripe inyectado, parámetros de Checkout y el agente con un modelo simulado (incluida la inyección), con Vitest y Testing Library |
 | `npm run mutation` | Mutation testing del dominio con Stryker; rompe por debajo del 75 % (hoy 100 %) |
 | `npm run typecheck` | TypeScript estricto en apps, dominio, Edge Functions y E2E |
 | `npm run test:db` | pgTAP: RLS, permisos, Storage, cobro e idempotencia del webhook, cancelación y reembolso, propuestas, chats, cuotas por IP y retención del asistente, cola, DLQ, redrive, límites, retención y privacidad de la telemetría (267) |
