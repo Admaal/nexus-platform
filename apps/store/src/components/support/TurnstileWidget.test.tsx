@@ -3,16 +3,23 @@ import { render } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { TurnstileWidget, type TurnstileHandle } from "./TurnstileWidget";
 
-type Options = { sitekey: string; callback: (token: string) => void; execution?: string; appearance?: string };
+type Options = {
+  sitekey: string;
+  callback: (token: string) => void;
+  "error-callback": (code?: string) => unknown;
+  "timeout-callback"?: () => void;
+  execution?: string;
+  appearance?: string;
+};
 
-function fakeTurnstile() {
+function fakeTurnstile(onExecute?: (o: Options) => void) {
   let options: Options | undefined;
   const api = {
     render: vi.fn((_el: HTMLElement, o: Options) => {
       options = o;
       return "w1";
     }),
-    execute: vi.fn(() => options?.callback("tok-123")),
+    execute: vi.fn(() => (onExecute ? onExecute(options!) : options?.callback("tok-123"))),
     reset: vi.fn(),
     remove: vi.fn(),
   };
@@ -41,5 +48,50 @@ describe("TurnstileWidget", () => {
 
     await expect(ref.current!.getToken()).resolves.toBeNull();
     expect(document.querySelector('script[src*="challenges.cloudflare.com"]')).toBeNull();
+  });
+
+  it("un error pasajero no corta el reto: Turnstile reintenta y el token que llega después se entrega", async () => {
+    let handled: unknown;
+    const { api } = fakeTurnstile((o) => {
+      handled = o["error-callback"]("300030");
+      o.callback("tok-tras-reintento");
+    });
+    (window as { turnstile?: unknown }).turnstile = api;
+    const ref = createRef<TurnstileHandle>();
+    render(<TurnstileWidget ref={ref} siteKey="0x4AAA" />);
+
+    await expect(ref.current!.getToken()).resolves.toBe("tok-tras-reintento");
+    expect(handled).toBe(true);
+  });
+
+  it("si el reto interactivo caduca sin resolverse, da null en vez de quedarse esperando", async () => {
+    const { api } = fakeTurnstile((o) => o["timeout-callback"]?.());
+    (window as { turnstile?: unknown }).turnstile = api;
+    const ref = createRef<TurnstileHandle>();
+    render(<TurnstileWidget ref={ref} siteKey="0x4AAA" />);
+
+    await expect(ref.current!.getToken()).resolves.toBeNull();
+  });
+
+  it("un error que no se arregla reintentando (dominio no autorizado) da null", async () => {
+    const { api } = fakeTurnstile((o) => void o["error-callback"]("110200"));
+    (window as { turnstile?: unknown }).turnstile = api;
+    const ref = createRef<TurnstileHandle>();
+    render(<TurnstileWidget ref={ref} siteKey="0x4AAA" />);
+
+    await expect(ref.current!.getToken()).resolves.toBeNull();
+  });
+
+  it("tras tres errores seguidos se rinde y da null", async () => {
+    const { api } = fakeTurnstile((o) => {
+      o["error-callback"]("300030");
+      o["error-callback"]("300030");
+      o["error-callback"]("300030");
+    });
+    (window as { turnstile?: unknown }).turnstile = api;
+    const ref = createRef<TurnstileHandle>();
+    render(<TurnstileWidget ref={ref} siteKey="0x4AAA" />);
+
+    await expect(ref.current!.getToken()).resolves.toBeNull();
   });
 });
