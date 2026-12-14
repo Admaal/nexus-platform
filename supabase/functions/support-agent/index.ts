@@ -7,7 +7,7 @@ import { createGoogleGenerativeAI } from "@ai-sdk/google";
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { orderRef } from "../../../packages/domain/src/orderRef.ts";
 import { corsHeaders, json, log } from "../_shared/http.ts";
-import { type AgentData, type OrderSummary, type ProposalResult, runAgentTurn } from "./agent.ts";
+import { type AgentData, type OrderSummary, type ProposalResult, runAgentTurn, runWithFallback } from "./agent.ts";
 import { fakeAgentModel } from "./fakeModel.ts";
 import { clientIp, handleAgentRequest } from "./handler.ts";
 
@@ -16,6 +16,8 @@ const ANON_KEY = Deno.env.get("SUPABASE_ANON_KEY") ?? "";
 const apiKey = Deno.env.get("GOOGLE_GENERATIVE_AI_API_KEY");
 const fake = Deno.env.get("AGENT_FAKE") === "true";
 const modelId = Deno.env.get("AGENT_MODEL") ?? "gemini-3.5-flash-lite";
+// Respaldo si el principal está saturado (503 «high demand»); igual al principal = sin respaldo.
+const fallbackModelId = Deno.env.get("AGENT_FALLBACK_MODEL") ?? "gemini-3.5-flash";
 const turnstileSecret = Deno.env.get("TURNSTILE_SECRET_KEY") ?? "";
 const ipSalt = Deno.env.get("AGENT_IP_SALT") ?? "";
 
@@ -86,7 +88,12 @@ Deno.serve(async (req: Request) => {
 
   // Cliente con el JWT de la persona: la RLS y auth.uid() deciden qué pedidos ve y puede proponer.
   const asUser = createClient(SUPABASE_URL, ANON_KEY, { global: { headers: { Authorization: authorization } } });
-  const model = fake ? fakeAgentModel() : google ? google(modelId) : null;
+  const models = fake
+    ? [{ id: "fake-agent", model: fakeAgentModel() }]
+    : google
+      ? [modelId, fallbackModelId].filter((id, i, all) => id && all.indexOf(id) === i).map((id) => ({ id, model: google(id) }))
+      : [];
+  const model = models[0]?.model ?? null;
 
   // deno-lint-ignore no-explicit-any
   const { data: who } = await (asUser.auth as any).getUser();
@@ -111,7 +118,14 @@ Deno.serve(async (req: Request) => {
       if (error) throw new Error(`start_agent_turn: ${error.message}`);
       return { decision: data.decision, turnId: data.turn_id };
     },
-    runTurn: (messages) => runAgentTurn({ model: model!, data: dataFor(asUser), messages }),
+    runTurn: async (messages) => {
+      const { result, modelId: used } = await runWithFallback(
+        models,
+        (m) => runAgentTurn({ model: m, data: dataFor(asUser), messages }),
+        (from, to) => log("warn", "agent.fallback", { from, to, reason: "model-busy" }),
+      );
+      return { ...result, model: used };
+    },
     async audit(row) {
       const { error } = await admin.from("agent_turns").update({
         outcome: row.outcome,

@@ -71,6 +71,7 @@ describe("useSupportChat", () => {
     [403, { error: "CAPTCHA_FAILED" }, "No hemos podido comprobar que no eres un bot. Inténtalo de nuevo."],
     [400, { error: "CAPTCHA_REQUIRED" }, "No hemos podido comprobar que no eres un bot. Inténtalo de nuevo."],
     [502, { error: "AGENT_FAILED" }, "El asistente no ha podido responder. Inténtalo de nuevo."],
+    [503, { error: "AGENT_BUSY" }, "El asistente está muy solicitado ahora mismo. Inténtalo en un momento."],
   ])("traduce un %i %j", async (status, body, message) => {
     invoke.mockResolvedValue(httpError(status, body));
     const { result } = renderHook(() => useSupportChat());

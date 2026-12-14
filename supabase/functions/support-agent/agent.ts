@@ -2,7 +2,7 @@
 // proponer: ninguna confirma, cancela ni reembolsa. Los datos llegan por AgentData, que en producción
 // usa el JWT de la persona (RLS), así que el modelo no puede ver ni proponer sobre pedidos ajenos.
 
-import { generateText, isStepCount, type LanguageModel, tool } from "ai";
+import { APICallError, generateText, isStepCount, type LanguageModel, RetryError, tool } from "ai";
 import { z } from "zod";
 import { AGENT_LIMITS, type AgentMessage } from "../../../packages/domain/src/agent.ts";
 
@@ -54,6 +54,48 @@ export interface AgentTurn {
   readonly proposals: Proposal[];
   readonly toolCalls: ToolTrace[];
   readonly usage: { inputTokens: number; outputTokens: number };
+  /** Modelo que respondió (el de respaldo si el principal estaba saturado). */
+  readonly model?: string;
+}
+
+/** Todos los modelos estaban saturados: la tienda pide reintentar en un momento (503 AGENT_BUSY). */
+export class AgentBusyError extends Error {
+  constructor() {
+    super("all agent models are busy");
+    this.name = "AgentBusyError";
+  }
+}
+
+const BUSY_STATUS = new Set([429, 500, 502, 503, 504]);
+
+/** Saturación del proveedor (429 o 5xx), también tras agotar los reintentos del SDK. */
+export function isModelBusy(error: unknown): boolean {
+  const last = RetryError.isInstance(error) ? error.lastError : error;
+  return APICallError.isInstance(last) && last.statusCode !== undefined && BUSY_STATUS.has(last.statusCode);
+}
+
+/** Errores de turnos que llegaron a ejecutar herramientas: repetirlos con otro modelo duplicaría efectos. */
+const toolsRan = new WeakSet<object>();
+
+/**
+ * Prueba los modelos en orden. Pasa al siguiente solo si el anterior está saturado y no ejecutó ninguna
+ * herramienta (una propuesta ya creada no se vuelve a crear). Si todos están saturados, AgentBusyError.
+ */
+export async function runWithFallback<T>(
+  models: readonly { id: string; model: LanguageModel }[],
+  run: (model: LanguageModel) => Promise<T>,
+  onFallback?: (from: string, to: string) => void,
+): Promise<{ result: T; modelId: string }> {
+  for (const [i, candidate] of models.entries()) {
+    try {
+      return { result: await run(candidate.model), modelId: candidate.id };
+    } catch (error) {
+      if (!isModelBusy(error) || (typeof error === "object" && error !== null && toolsRan.has(error))) throw error;
+      const next = models[i + 1];
+      if (next) onFallback?.(candidate.id, next.id);
+    }
+  }
+  throw new AgentBusyError();
 }
 
 const REF = /^[0-9A-Fa-f]{8}$/;
@@ -132,6 +174,10 @@ export async function runAgentTurn({ model, data, messages, timeoutMs = AGENT_TU
           }),
       }),
     },
+  }).catch((error: unknown) => {
+    // Si ya se ejecutaron herramientas, otro modelo repetiría sus efectos: runWithFallback no reintenta.
+    if (toolCalls.length > 0 && typeof error === "object" && error !== null) toolsRan.add(error);
+    throw error;
   });
 
   return {

@@ -83,6 +83,8 @@ El reembolso lo ejecuta `order-worker` con la misma `STRIPE_SECRET_KEY`: tras ap
 supabase secrets set GOOGLE_GENERATIVE_AI_API_KEY=<tu clave>
 # Opcional: otro modelo de Gemini (por defecto gemini-3.5-flash-lite, el disponible para cuentas nuevas)
 # supabase secrets set AGENT_MODEL=gemini-3.5-flash
+# Respaldo si el principal está saturado (por defecto gemini-3.5-flash; igual al principal = sin respaldo)
+# supabase secrets set AGENT_FALLBACK_MODEL=gemini-3.5-flash
 supabase db push --linked            # 20261214100000_support_agent
 supabase functions deploy support-agent
 ```

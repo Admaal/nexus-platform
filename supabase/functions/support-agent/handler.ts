@@ -3,7 +3,7 @@
 
 import { z } from "zod";
 import { type AgentMessage, checkAgentInput } from "../../../packages/domain/src/agent.ts";
-import type { AgentTurn, ToolTrace } from "./agent.ts";
+import { AgentBusyError, type AgentTurn, type ToolTrace } from "./agent.ts";
 
 export interface AuditRow {
   turnId: string;
@@ -120,7 +120,7 @@ export async function handleAgentRequest(rawBody: unknown, deps: HandlerDeps): P
       userMessage,
       reply: turn.reply,
       toolCalls: turn.toolCalls,
-      model: deps.model,
+      model: turn.model ?? deps.model,
       inputTokens: turn.usage.inputTokens,
       outputTokens: turn.usage.outputTokens,
       durationMs: deps.now() - started,
@@ -141,6 +141,8 @@ export async function handleAgentRequest(rawBody: unknown, deps: HandlerDeps): P
       outputTokens: null,
       durationMs: deps.now() - started,
     }).catch(() => undefined);
-    return { status: 502, body: { error: "AGENT_FAILED" } };
+    return error instanceof AgentBusyError
+      ? { status: 503, body: { error: "AGENT_BUSY" } }
+      : { status: 502, body: { error: "AGENT_FAILED" } };
   }
 }

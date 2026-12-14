@@ -38,6 +38,7 @@ const AGENT_ERRORS: Readonly<Record<string, string>> = {
   "rate-limited": "Has usado todos los mensajes del asistente por hoy. Vuelve mañana.",
   "daily-cap": "El asistente de la demo ha llegado a su límite diario. Vuelve mañana.",
   AGENT_DISABLED: "El asistente no está disponible ahora mismo.",
+  AGENT_BUSY: "El asistente está muy solicitado ahora mismo. Inténtalo en un momento.",
   INVALID_MESSAGES: "El mensaje es demasiado largo o la conversación es demasiado larga. Empieza de nuevo.",
   "chat-full": "Este chat ha llegado a su límite. Empieza uno nuevo.",
   "chat-not-found": "Este chat ha caducado. Empieza uno nuevo.",
