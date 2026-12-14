@@ -14,6 +14,9 @@ function isFatal(code: string | undefined): boolean {
 
 const MAX_ERRORS = 3;
 
+/** Si Cloudflare no da token ni se rinde en este tiempo (rechazo visible que reintenta sin fin), se abandona. */
+export const TURNSTILE_TIMEOUT_MS = 45_000;
+
 interface TurnstileOptions {
   sitekey: string;
   execution: "execute";
@@ -105,10 +108,16 @@ export const TurnstileWidget = forwardRef<TurnstileHandle, { siteKey: string }>(
       await ready.current;
       const current = widget.current;
       if (!current) return null;
+      let timer: ReturnType<typeof setTimeout> | undefined;
       const token = await new Promise<string | null>((resolve) => {
         waiting.current = resolve;
+        timer = setTimeout(() => {
+          if (waiting.current === resolve) waiting.current = null;
+          resolve(null);
+        }, TURNSTILE_TIMEOUT_MS);
         current.api.execute(current.id);
       });
+      clearTimeout(timer);
       // Un token vale una vez: se prepara el siguiente.
       current.api.reset(current.id);
       return token;
