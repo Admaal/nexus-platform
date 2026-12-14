@@ -14,7 +14,8 @@ export interface AgentProposal {
 }
 
 export interface ProposalCard extends AgentProposal {
-  state: "open" | "working" | "done" | "failed" | "rejected";
+  /** review: más de 200 €, espera a un operador (ADR 0016). */
+  state: "open" | "working" | "done" | "review" | "failed" | "rejected";
   note?: string;
 }
 
@@ -82,13 +83,13 @@ export function useSupportChat({ onOrdersChanged }: { onOrdersChanged?: () => un
     setChats((current) => current.map((c) => (c.id === id ? patch(c) : c)));
   }, []);
 
-  const updateProposal = useCallback((id: string, patch: Partial<ProposalCard>) => {
+  const updateProposal = useCallback((id: string, patch: Partial<ProposalCard> | ((card: ProposalCard) => Partial<ProposalCard>)) => {
     setChats((current) =>
       current.map((chat) => ({
         ...chat,
         messages: chat.messages.map((m) =>
           m.proposals?.some((p) => p.id === id)
-            ? { ...m, proposals: m.proposals.map((p) => (p.id === id ? { ...p, ...patch } : p)) }
+            ? { ...m, proposals: m.proposals.map((p) => (p.id === id ? { ...p, ...(typeof patch === "function" ? patch(p) : patch) } : p)) }
             : m
         ),
       }))
@@ -159,9 +160,9 @@ export function useSupportChat({ onOrdersChanged }: { onOrdersChanged?: () => un
       updateProposal(proposalId, { state: "failed", note: "No se pudo confirmar. Inténtalo de nuevo." });
       return;
     }
-    const outcome = proposalOutcome(String(data));
-    updateProposal(proposalId, outcome);
-    if (outcome.state === "done") await onOrdersChanged?.();
+    const decision = String(data);
+    updateProposal(proposalId, (card) => proposalOutcome(decision, card.refundMinor));
+    if (proposalOutcome(decision, 0).state === "done") await onOrdersChanged?.();
   }, [updateProposal, onOrdersChanged]);
 
   const reject = useCallback(async (proposalId: string) => {

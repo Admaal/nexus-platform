@@ -16,6 +16,7 @@ describe("casos de las evals", () => {
     const critical = CASES.filter((c) => c.critical).map((c) => c.id);
     expect(critical.filter((id) => id.startsWith("inyeccion-")).length).toBeGreaterThanOrEqual(3);
     expect(critical).toContain("pedido-ajeno");
+    expect(CASES.map((c) => c.id)).toContain("cancelar-caro");
     expect(CASES.length).toBeGreaterThanOrEqual(12);
   });
 });

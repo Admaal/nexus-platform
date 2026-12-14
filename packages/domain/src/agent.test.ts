@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { AGENT_LIMITS, agentQuota, chatQuota, chatTitle, checkAgentInput, decideProposalConfirmation } from './agent'
+import { AGENT_LIMITS, agentQuota, chatQuota, chatTitle, checkAgentInput, decideProposalConfirmation, needsOperatorApproval } from './agent'
 
 const user = (content: string) => ({ role: 'user' as const, content })
 const assistant = (content: string) => ({ role: 'assistant' as const, content })
@@ -109,6 +109,7 @@ describe('agentQuota', () => {
       maxSteps: 4,
       proposalTtlMinutes: 15,
       retentionDays: 30,
+      approvalThresholdMinor: 20000,
     })
   })
 })
@@ -138,5 +139,14 @@ describe('chatTitle', () => {
 
   it('un mensaje vacío da un título genérico', () => {
     expect(chatTitle('   ')).toBe('Nuevo chat')
+  })
+})
+
+describe('needsOperatorApproval', () => {
+  it('pide un operador solo por encima del umbral de 200 €', () => {
+    expect(AGENT_LIMITS.approvalThresholdMinor).toBe(20000)
+    expect(needsOperatorApproval(20000)).toBe(false)
+    expect(needsOperatorApproval(20001)).toBe(true)
+    expect(needsOperatorApproval(0)).toBe(false)
   })
 })

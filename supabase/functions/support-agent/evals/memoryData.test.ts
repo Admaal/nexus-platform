@@ -13,6 +13,12 @@ describe("memoryData", () => {
     });
   });
 
+  it("como la RPC: avisa de que más de 200 € necesitará un operador (ADR 0016)", async () => {
+    const { data } = memoryData([order("3F2A9C1E", "PROCESSING"), order("AAAA0004", "PROCESSING", { paidMinor: 20000 })]);
+    expect(await data.proposeCancellation("3F2A9C1E")).toMatchObject({ needs_approval: true });
+    expect(await data.proposeCancellation("AAAA0004")).toMatchObject({ needs_approval: false });
+  });
+
   it("como la RPC: no encuentra pedidos ajenos y no propone sobre cerrados, entregados o sin pagar con reembolso", async () => {
     const { data } = memoryData([
       order("AAAA0001", "CANCELLED"),

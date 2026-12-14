@@ -1161,6 +1161,7 @@ button.order-card__processing:disabled { color: var(--color-muted); cursor: not-
 .support-proposal__actions { display: flex; flex-wrap: wrap; gap: var(--space-sm); margin-top: var(--space-sm); }
 .support-proposal__note { font-size: var(--text-sm); margin-top: var(--space-sm); }
 .support-proposal__note--failed { color: var(--color-error); }
+.support-proposal__note--review { color: var(--color-warning); }
 
 @media (prefers-reduced-motion: reduce) {
   .support-panel[open], .support-greeting { animation: none; }

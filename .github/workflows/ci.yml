@@ -54,6 +54,8 @@ jobs:
           run_sql() { psql "$DB_URL" -v ON_ERROR_STOP=1 -q -f "$1"; }
           # En orden inverso: el cobro y los reembolsos redefinen place_order y request_order_processing,
           # y el agente usa request_order_cancellation.
+          run_sql supabase/rollbacks/20261215100000_operator_approval.down.sql
+          run_sql supabase/rollbacks/20261215100000_operator_approval.verify.sql
           run_sql supabase/rollbacks/20261214140000_agent_chats.down.sql
           run_sql supabase/rollbacks/20261214100000_support_agent.down.sql
           run_sql supabase/rollbacks/20261213210000_refunds.down.sql
@@ -65,6 +67,7 @@ jobs:
           run_sql supabase/migrations/20261213210000_refunds.sql
           run_sql supabase/migrations/20261214100000_support_agent.sql
           run_sql supabase/migrations/20261214140000_agent_chats.sql
+          run_sql supabase/migrations/20261215100000_operator_approval.sql
           supabase test db
       - name: Vuelta atrás y reaplicación (telemetría privada)
         env:

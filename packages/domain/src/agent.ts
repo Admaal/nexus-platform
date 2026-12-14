@@ -25,7 +25,14 @@ export const AGENT_LIMITS = {
   proposalTtlMinutes: 15,
   /** Días que el servidor guarda chats, turnos auditados y propuestas. */
   retentionDays: 30,
+  /** Céntimos por encima de los cuales un reembolso del asistente espera a un operador (ADR 0016). */
+  approvalThresholdMinor: 20000,
 } as const
+
+/** Un reembolso pedido por el asistente por encima del umbral no sale sin la aprobación de un operador. */
+export function needsOperatorApproval(refundMinor: number): boolean {
+  return refundMinor > AGENT_LIMITS.approvalThresholdMinor
+}
 
 export interface AgentMessage {
   readonly role: 'user' | 'assistant'

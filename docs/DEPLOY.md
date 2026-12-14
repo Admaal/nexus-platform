@@ -108,6 +108,19 @@ Sin la clave del modelo, sin `TURNSTILE_SECRET_KEY` o sin `AGENT_IP_SALT`, `supp
 
 Además, `AGENT_FAKE=true` es solo para local y CI. La vuelta atrás, en `supabase/rollbacks/20261214100000_support_agent.down.sql`, borra las propuestas abiertas y la auditoría ([ADR 0013](adr/0013-el-modelo-nunca-toca-el-dinero.md)).
 
+#### Operador para los reembolsos de más de 200 €
+
+Los reembolsos del asistente de más de 200 € esperan a que un operador los apruebe en `https://<panel-de-flota>/aprobaciones` ([ADR 0016](adr/0016-operador-aprueba-reembolsos-grandes.md)).
+
+1. En el panel de Supabase, entra en **Authentication → Users**, pulsa **Add user** y crea la cuenta con correo y contraseña, con **Auto Confirm User**. Lo haces tú.
+2. Dale el rol en el **SQL Editor** (solo `service_role` o el panel pueden escribir `app_metadata`):
+
+```sql
+UPDATE auth.users SET raw_app_meta_data = raw_app_meta_data || '{"role":"operator"}' WHERE email = '<correo-del-operador>';
+```
+
+Para retirar el rol, quita la clave `role` con `raw_app_meta_data - 'role'`. Las RPC lo leen de la cuenta en cada llamada.
+
 #### Trazas en Langfuse (opcional)
 
 1. Crea una cuenta y un proyecto en Langfuse, en la región UE. En el proyecto, crea un par de claves de API. Lo haces tú.
