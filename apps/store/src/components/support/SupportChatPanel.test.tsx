@@ -49,6 +49,20 @@ describe("SupportChatPanel", () => {
     expect(screen.getByText(/no cancela nada sin que lo confirmes/i)).toBeInTheDocument();
   });
 
+  it("el saludo es el primer mensaje del asistente, solo visible: no entra en el historial que se envía", async () => {
+    const c = chat({ messages: [{ role: "user", content: "hola" }] });
+    render(<SupportChatPanel isOpen onClose={vi.fn()} chat={c} />);
+
+    const log = screen.getByRole("log");
+    const first = log.firstElementChild;
+    expect(first).toHaveTextContent("¡Hola! Soy el asistente de Nexus. Puedo decirte dónde está tu pedido o ayudarte a cancelarlo.");
+    expect(first).toHaveClass("support__msg--assistant");
+    await userEvent.type(screen.getByLabelText("Tu mensaje"), "¿y mi pedido?");
+    await userEvent.click(screen.getByRole("button", { name: "Enviar" }));
+    expect(c.send).toHaveBeenCalledWith("¿y mi pedido?", undefined);
+    expect(c.messages).toEqual([{ role: "user", content: "hola" }]);
+  });
+
   it("envía lo escrito y vacía el campo", async () => {
     const c = chat();
     render(<SupportChatPanel isOpen onClose={vi.fn()} chat={c} />);

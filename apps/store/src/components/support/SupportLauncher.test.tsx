@@ -22,4 +22,20 @@ describe("SupportLauncher", () => {
     const button = screen.getByRole("button", { name: "Cerrar el asistente" });
     expect(button).toHaveAttribute("aria-expanded", "true");
   });
+
+  it("con un mensaje sin leer muestra un 1 y lo anuncia, sin cambiar el nombre del botón", () => {
+    render(<SupportLauncher isOpen={false} unread onToggle={vi.fn()} controls="support-panel" />);
+
+    const button = screen.getByRole("button", { name: "Abrir el asistente" });
+    expect(button).toHaveAccessibleDescription("1 mensaje nuevo");
+    expect(button).toHaveClass("support-launcher--unread");
+  });
+
+  it("sin mensajes sin leer no hay 1", () => {
+    render(<SupportLauncher isOpen={false} onToggle={vi.fn()} controls="support-panel" />);
+
+    const button = screen.getByRole("button", { name: "Abrir el asistente" });
+    expect(button).not.toHaveClass("support-launcher--unread");
+    expect(button).not.toHaveAccessibleDescription("1 mensaje nuevo");
+  });
 });
