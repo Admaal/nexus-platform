@@ -9,7 +9,7 @@ import { orderRef } from "../../../packages/domain/src/orderRef.ts";
 import { corsHeaders, json, log } from "../_shared/http.ts";
 import { type AgentData, type OrderSummary, type ProposalResult, runAgentTurn } from "./agent.ts";
 import { fakeAgentModel } from "./fakeModel.ts";
-import { handleAgentRequest } from "./handler.ts";
+import { clientIp, handleAgentRequest } from "./handler.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL") ?? "";
 const ANON_KEY = Deno.env.get("SUPABASE_ANON_KEY") ?? "";
@@ -36,10 +36,6 @@ async function verifyTurnstile(token: string, ip: string | null): Promise<boolea
   }
 }
 
-/** Primera IP de x-forwarded-for: la que pone el proxy de Supabase delante de la función. */
-function clientIp(req: Request): string | null {
-  return req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || null;
-}
 
 const admin = createClient(SUPABASE_URL, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "");
 const google = apiKey ? createGoogleGenerativeAI({ apiKey }) : null;
@@ -99,7 +95,7 @@ Deno.serve(async (req: Request) => {
 
   const result = await handleAgentRequest(await req.json().catch(() => null), {
     enabled: model !== null && turnstileSecret !== "" && ipSalt !== "",
-    ip: clientIp(req),
+    ip: clientIp(req.headers),
     ipSalt,
     verifyCaptcha: verifyTurnstile,
     async startChat(ipHash) {

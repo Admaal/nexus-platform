@@ -45,6 +45,7 @@ const AGENT_ERRORS: Readonly<Record<string, string>> = {
   "ip-limited": "Se han gastado los mensajes del asistente desde tu conexión por hoy. Vuelve mañana.",
   CAPTCHA_FAILED: "No hemos podido comprobar que no eres un bot. Inténtalo de nuevo.",
   CAPTCHA_REQUIRED: "No hemos podido comprobar que no eres un bot. Inténtalo de nuevo.",
+  CLIENT_UNKNOWN: "No hemos podido identificar tu conexión. Inténtalo de nuevo.",
 };
 
 export function agentErrorMessage(code: string): string {

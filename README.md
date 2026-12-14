@@ -217,10 +217,10 @@ curl -X POST http://127.0.0.1:54321/functions/v1/order-worker -H "X-API-Key: loc
 
 | Comando | Qué comprueba |
 | --- | --- |
-| `npm test` | Dominio (124), tienda (134), fleet (55) y Edge Functions (44): reembolso con Stripe inyectado, parámetros de Checkout y el agente con un modelo simulado (incluida la inyección), con Vitest y Testing Library |
+| `npm test` | Dominio (124), tienda (134), fleet (55) y Edge Functions (48): reembolso con Stripe inyectado, parámetros de Checkout y el agente con un modelo simulado (incluida la inyección), con Vitest y Testing Library |
 | `npm run mutation` | Mutation testing del dominio con Stryker; rompe por debajo del 75 % (hoy 100 %) |
 | `npm run typecheck` | TypeScript estricto en apps, dominio, Edge Functions y E2E |
-| `npm run test:db` | pgTAP: RLS, permisos, Storage, cobro e idempotencia del webhook, cancelación y reembolso, propuestas, chats, cuotas por IP y retención del asistente, cola, DLQ, redrive, límites, retención y privacidad de la telemetría (264) |
+| `npm run test:db` | pgTAP: RLS, permisos, Storage, cobro e idempotencia del webhook, cancelación y reembolso, propuestas, chats, cuotas por IP y retención del asistente, cola, DLQ, redrive, límites, retención y privacidad de la telemetría (267) |
 | `node scripts/e2e-events.mjs` | Integración del cobro (firma del webhook, reenvíos, pedido ajeno), de la cancelación (doble pulsación, pedido ajeno, reembolso y cobro huérfano) y del worker: cola, pasos, idempotencia, factura firmada, telemetría y su canal en vivo, límite de pedidos y purga |
 | `npm run test:e2e` | Playwright: compra → factura → seguimiento, compra → cancelar → reembolsado, asistente → propuesta → nuevo chat → volver → confirmar → reembolsado, y auditoría axe WCAG 2.1 AA |
 

@@ -1,5 +1,5 @@
 BEGIN;
-SELECT plan(24);
+SELECT plan(27);
 
 DELETE FROM public.agent_turns;
 DELETE FROM public.agent_chats;
@@ -50,6 +50,14 @@ SELECT is(pg_temp.chat(:C, :IP1)->>'decision', 'too-many-chats', 'el chat 11 de 
 UPDATE public.agent_chats SET created_at = now() - interval '25 hours' WHERE user_id = :A::uuid AND id <> (SELECT (c->>'chat_id')::uuid FROM t_chat);
 SELECT is(pg_temp.chat(:A, :IP2)->>'decision', 'ok', 'los chats de hace más de 24 h no cuentan');
 
+-- ===== un chat no se abre si no podría responder =====
+INSERT INTO public.agent_turns (user_id, ip_hash, created_at)
+SELECT :B::uuid, '4444444444444444444444444444444444444444444444444444444444444444', now() - interval '1 hour' FROM generate_series(1, 40);
+SELECT is(pg_temp.chat(:C, '4444444444444444444444444444444444444444444444444444444444444444')->>'decision', 'ip-limited',
+  'con los turnos de la IP agotados no se abre (ni se gasta) un chat');
+SELECT is((SELECT count(*)::int FROM public.agent_chats WHERE ip_hash = '4444444444444444444444444444444444444444444444444444444444444444'), 0, 'y no queda ningún chat abierto');
+DELETE FROM public.agent_turns WHERE ip_hash = '4444444444444444444444444444444444444444444444444444444444444444';
+
 -- ===== turnos =====
 SELECT is(pg_temp.turn(:A, (SELECT c FROM t_chat), :IP2), 'ok', 'un turno en un chat propio pasa');
 SELECT is((SELECT ip_hash FROM public.agent_turns ORDER BY created_at DESC LIMIT 1), :IP2, 'el turno guarda el hash de la IP, no la IP');
@@ -73,6 +81,7 @@ SELECT is(pg_temp.turn(:C, (SELECT c FROM t_chat_c), :IP2), 'chat-not-found', 'u
 CREATE TEMP TABLE t_chat_b AS SELECT pg_temp.chat(:A, :IP2) AS c;
 INSERT INTO public.agent_turns (user_id, created_at) SELECT :C::uuid, date_trunc('day', now()) FROM generate_series(1, 300);
 SELECT is(pg_temp.turn(:A, (SELECT c FROM t_chat_b), :IP2), 'daily-cap', 'el tope diario global corta a todo el mundo');
+SELECT is(pg_temp.chat(:C, :IP2)->>'decision', 'daily-cap', 'con el tope global agotado tampoco se abren chats');
 
 -- ===== retención =====
 DELETE FROM public.agent_turns;

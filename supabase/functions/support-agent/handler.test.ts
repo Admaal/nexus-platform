@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { type HandlerDeps, handleAgentRequest, hashIp } from "./handler.ts";
+import { clientIp, type HandlerDeps, handleAgentRequest, hashIp } from "./handler.ts";
 
 const GEMINI_KEY = "AIzaSyFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE12";
 
@@ -176,5 +176,31 @@ describe("handleAgentRequest", () => {
     expect(await hashIp("203.0.113.7", "otra-pimienta")).not.toBe(ipHash);
     const everything = JSON.stringify(startChat.mock.calls) + JSON.stringify(startTurn.mock.calls) + logs.join("\n") + JSON.stringify(audits);
     expect(everything).not.toContain("203.0.113.7");
+  });
+
+  it("sin IP del cliente no abre chats ni gasta turnos: no comparte un cupo común «desconocido»", async () => {
+    const startChat = vi.fn();
+    const startTurn = vi.fn();
+    const { deps: d } = deps({ ip: null, startChat, startTurn });
+
+    expect(await handleAgentRequest({ captchaToken: "bueno", messages: ask }, d)).toEqual({ status: 400, body: { error: "CLIENT_UNKNOWN" } });
+    expect(startChat).not.toHaveBeenCalled();
+    expect(startTurn).not.toHaveBeenCalled();
+  });
+});
+
+describe("clientIp", () => {
+  it("usa cf-connecting-ip, la que pone Cloudflare delante de Supabase, aunque el cliente mande su propio x-forwarded-for", () => {
+    const headers = new Headers({ "cf-connecting-ip": "198.51.100.4", "x-forwarded-for": "1.2.3.4, 198.51.100.4" });
+    expect(clientIp(headers)).toBe("198.51.100.4");
+  });
+
+  it("sin cf-connecting-ip toma la última entrada de x-forwarded-for, la que añade el proxy, no la primera que puede inventar el cliente", () => {
+    expect(clientIp(new Headers({ "x-forwarded-for": "6.6.6.6, 203.0.113.9" }))).toBe("203.0.113.9");
+  });
+
+  it("sin cabeceras o con valores vacíos no hay IP", () => {
+    expect(clientIp(new Headers())).toBeNull();
+    expect(clientIp(new Headers({ "cf-connecting-ip": "  ", "x-forwarded-for": " , " }))).toBeNull();
   });
 });

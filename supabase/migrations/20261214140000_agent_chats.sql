@@ -37,6 +37,13 @@ BEGIN
   END IF;
   PERFORM pg_advisory_xact_lock(hashtext('agent_turns_quota'));
 
+  -- Un chat que no podría responder ni se abre ni gasta cupo de chats.
+  IF (SELECT count(*) FROM public.agent_turns WHERE created_at >= date_trunc('day', now())) >= 300 THEN
+    RETURN jsonb_build_object('decision', 'daily-cap');
+  END IF;
+  IF (SELECT count(*) FROM public.agent_turns WHERE ip_hash = p_ip_hash AND created_at > now() - interval '24 hours') >= 40 THEN
+    RETURN jsonb_build_object('decision', 'ip-limited');
+  END IF;
   IF (SELECT count(*) FROM public.agent_chats WHERE user_id = p_user AND created_at > now() - interval '24 hours') >= 5
      OR (SELECT count(*) FROM public.agent_chats WHERE ip_hash = p_ip_hash AND created_at > now() - interval '24 hours') >= 10 THEN
     RETURN jsonb_build_object('decision', 'too-many-chats');

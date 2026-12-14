@@ -26,6 +26,11 @@ La auditoría (`agent_turns`) guarda lo que escribe cada persona y no caducaba.
   - Por chat: 15 turnos.
   - Se mantienen los 20 turnos por persona en 24 h y los 300 al día en total.
   - El orden es tope global, IP, persona y chat (`agentQuota` en el dominio).
+- **IP de confianza.**
+  - Se usa `cf-connecting-ip`, que fija la plataforma (Cloudflare delante de Supabase) y sustituye a lo que mande el cliente.
+  - Si falta, se usa la última entrada de `x-forwarded-for`, la que añade el proxy. Nunca la primera, que puede escribir cualquiera.
+  - Sin IP, la petición se rechaza (`CLIENT_UNKNOWN`) en lugar de compartir un cupo común.
+- **Un chat que no podría responder no se abre.** Con el tope global o el de la IP agotados, `start_agent_chat` lo rechaza sin gastar cupo de chats.
 - **La IP no se guarda.** Se guarda `sha256(pimienta:ip)`, con la pimienta en el secreto `AGENT_IP_SALT`. Basta para contar, pero no permite leer la IP.
 - **Retención de 30 días.** `purge_agent_data()` borra turnos, propuestas y chats de más de 30 días. Corre cada día a las 03:13 en el cron `agent-retention`.
 - **Sin configuración, cerrado.** Sin `TURNSTILE_SECRET_KEY` o `AGENT_IP_SALT`, la función responde 503. En local y CI se usan las claves de prueba públicas de Turnstile, que siempre pasan.
