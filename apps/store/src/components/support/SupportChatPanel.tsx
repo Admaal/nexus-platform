@@ -4,6 +4,7 @@ import { useEscapeToClose } from "../../hooks/useDrawer";
 import type { ProposalCard, SupportChat } from "../../hooks/useSupportChat";
 import { Button } from "../ui/Button";
 import { AssistantAvatar } from "./AssistantAvatar";
+import { GREETING } from "./GreetingBubble";
 import { TurnstileWidget, type TurnstileHandle } from "./TurnstileWidget";
 
 interface SupportChatPanelProps {
@@ -86,15 +87,41 @@ export function SupportChatPanel({ id, isOpen, onClose, chat }: SupportChatPanel
             <h2 className="support-panel__title">Asistente Nexus</h2>
             <p className="support-panel__subtitle">Responde una IA</p>
           </div>
-          <button type="button" className="drawer__close" onClick={onClose} aria-label="Cerrar">×</button>
-        </div>
-        <div className="support-panel__toolbar">
-          <Button size="sm" variant="ghost" aria-pressed={showChats} onClick={() => setShowChats((v) => !v)}>Tus chats</Button>
-          <Button size="sm" variant="ghost" onClick={() => { chat.newChat(); setShowChats(false); input.current?.focus(); }}>Nuevo chat</Button>
+          <div className="support-panel__actions">
+            <button
+              type="button"
+              className="support-icon-btn"
+              aria-label="Nuevo chat"
+              title="Nuevo chat"
+              onClick={() => { chat.newChat(); setShowChats(false); input.current?.focus(); }}
+            >
+              <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                <path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" />
+              </svg>
+            </button>
+            <button
+              type="button"
+              className="support-icon-btn"
+              aria-label="Tus chats"
+              title="Tus chats"
+              aria-pressed={showChats}
+              onClick={() => setShowChats((v) => !v)}
+            >
+              <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                <path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" />
+              </svg>
+              {chat.chats.length > 1 && <span className="support-icon-btn__count" aria-hidden="true">{chat.chats.length}</span>}
+            </button>
+            <button type="button" className="support-icon-btn" onClick={onClose} aria-label="Cerrar" title="Cerrar">
+              <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                <path d="M6 6l12 12M18 6 6 18" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" />
+              </svg>
+            </button>
+          </div>
         </div>
 
         {showChats && (
-          <div className="support-panel__body">
+          <div className="support-panel__body support-panel__body--list">
             {chat.chats.length === 0 ? (
               <p className="support__intro">Aún no has empezado ningún chat.</p>
             ) : (
@@ -118,11 +145,13 @@ export function SupportChatPanel({ id, isOpen, onClose, chat }: SupportChatPanel
         )}
 
         <div className="support-panel__body support" hidden={showChats}>
-          <p className="support__intro">
-            Pregunta por tus pedidos o pide cancelar uno. El asistente es una IA: puede proponerte cancelar,
-            pero no cancela nada sin que lo confirmes.
-          </p>
           <div className="support__log" role="log" aria-live="polite">
+            <div className="support__msg support__msg--assistant support__msg--greeting">
+              <p>{GREETING}</p>
+            </div>
+            <p className="support__intro">
+              El asistente es una IA: puede proponerte cancelar, pero no cancela nada sin que lo confirmes.
+            </p>
             {chat.messages.map((message, i) => (
               <div key={i} className={`support__msg support__msg--${message.role}`}>
                 <p>{message.content}</p>
@@ -131,9 +160,17 @@ export function SupportChatPanel({ id, isOpen, onClose, chat }: SupportChatPanel
                 ))}
               </div>
             ))}
-            {chat.pending && <p className="support__msg support__msg--assistant support__pending">Pensando…</p>}
+            {chat.pending && (
+              <p className="support__msg support__msg--assistant support__pending">
+                <span className="support__dots" aria-hidden="true"><span /><span /><span /></span>Pensando…
+              </p>
+            )}
           </div>
-          {verifying && <p className="support__verifying" role="status">Comprobando que no eres un bot…</p>}
+          {verifying && (
+            <p className="support__verifying" role="status">
+              <span className="support__dots" aria-hidden="true"><span /><span /><span /></span>Comprobando que no eres un bot…
+            </p>
+          )}
           {chat.error && <p className="form-error form-error--global" role="alert">{chat.error}</p>}
         </div>
 
@@ -143,14 +180,14 @@ export function SupportChatPanel({ id, isOpen, onClose, chat }: SupportChatPanel
           <input
             id="support-input"
             ref={input}
-            className="form-input"
+            className="support__input"
             value={draft}
             maxLength={AGENT_LIMITS.maxChars}
             placeholder="¿Dónde está mi pedido?"
             autoComplete="off"
             onChange={(e) => setDraft(e.target.value)}
           />
-          <Button type="submit" disabled={chat.pending || verifying || !draft.trim()}>Enviar</Button>
+          <button type="submit" className="support__send" disabled={chat.pending || verifying || !draft.trim()}>Enviar</button>
         </form>
     </dialog>
   );
