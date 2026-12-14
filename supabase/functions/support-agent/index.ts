@@ -14,7 +14,7 @@ const SUPABASE_URL = Deno.env.get("SUPABASE_URL") ?? "";
 const ANON_KEY = Deno.env.get("SUPABASE_ANON_KEY") ?? "";
 const apiKey = Deno.env.get("GOOGLE_GENERATIVE_AI_API_KEY");
 const fake = Deno.env.get("AGENT_FAKE") === "true";
-const modelId = Deno.env.get("AGENT_MODEL") ?? "gemini-3.5-flash";
+const modelId = Deno.env.get("AGENT_MODEL") ?? "gemini-3.5-flash-lite";
 
 const admin = createClient(SUPABASE_URL, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "");
 const google = apiKey ? createGoogleGenerativeAI({ apiKey }) : null;

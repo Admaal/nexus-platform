@@ -32,6 +32,7 @@ La demo es pública y usa el nivel gratuito de Gemini, así que también hay que
   - Debajo sigue la idempotencia del reembolso.
 - **Coste acotado en la BD, antes de llamar al modelo.** `start_agent_turn` permite 20 turnos por persona en 24 h y 300 al día en total. Por turno:
   - 4 pasos de herramientas como máximo;
+  - 25 s y un solo reintento: un modelo saturado da un 502 auditado en lugar de dejar la petición colgada;
   - 400 tokens de salida;
   - un historial de 10 mensajes de 500 caracteres (`AGENT_LIMITS` en el dominio).
 - **Auditoría.** Cada turno guarda en `agent_turns` (solo `service_role`) el mensaje, la respuesta, las herramientas con su entrada y resultado, el modelo, los tokens y la duración. Es la base de las evals de la fase siguiente.

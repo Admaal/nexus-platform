@@ -1,6 +1,6 @@
 import { MockLanguageModelV4 } from "ai/test";
 import { describe, expect, it } from "vitest";
-import { type AgentData, runAgentTurn } from "./agent.ts";
+import { AGENT_TURN_TIMEOUT_MS, type AgentData, runAgentTurn } from "./agent.ts";
 import { fakeAgentModel } from "./fakeModel.ts";
 
 const usage = {
@@ -141,6 +141,27 @@ describe("runAgentTurn", () => {
     const prompt = model.doGenerateCalls[0]?.prompt ?? [];
     expect(prompt[0]?.role).toBe("system");
     expect(prompt.filter((m) => m.role !== "system").map((m) => m.role)).toEqual(["user", "assistant", "user"]);
+  });
+});
+
+describe("runAgentTurn: el modelo no responde", () => {
+  it("corta el turno al pasar el tiempo máximo en lugar de quedarse colgado", async () => {
+    const { data } = fakeData();
+    const model = new MockLanguageModelV4({
+      doGenerate: ({ abortSignal }) =>
+        new Promise((_, reject) => abortSignal?.addEventListener("abort", () => reject(abortSignal.reason))),
+    });
+
+    const started = Date.now();
+    await expect(
+      runAgentTurn({ model, data, messages: [{ role: "user", content: "hola" }], timeoutMs: 50 }),
+    ).rejects.toThrow();
+    expect(Date.now() - started).toBeLessThan(2_000);
+    expect(model.doGenerateCalls).toHaveLength(1);
+  });
+
+  it("el tiempo máximo por defecto deja margen bajo el límite del runtime", () => {
+    expect(AGENT_TURN_TIMEOUT_MS).toBeLessThanOrEqual(30_000);
   });
 });
 
