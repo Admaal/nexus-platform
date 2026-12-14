@@ -172,3 +172,53 @@ test('cancelar un pedido pagado lo reembolsa y detiene el envío', async ({ page
   await expect(orderCard.getByRole('list', { name: 'Progreso del pedido' })).toContainText('Reembolso — completado')
   await expect(orderCard.getByRole('button', { name: 'Cancelar pedido' })).toHaveCount(0)
 })
+
+test('el asistente propone cancelar y solo se cancela al confirmar', async ({ page }) => {
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Añadir' }).first().click()
+  await page.getByRole('button', { name: 'Carrito' }).click()
+  await page.getByRole('button', { name: /Proceder al pago/ }).click()
+  await page.getByLabel('Nombre completo').fill('Katherine Johnson')
+  await page.getByLabel('Correo electrónico').fill(`katherine-${Date.now()}@example.com`)
+  await page.getByLabel('Dirección de envío').fill('Calle Mayor 3, 28001 Madrid')
+  await page.getByRole('button', { name: /Confirmar Pedido/ }).click()
+
+  const orders = page.getByRole('dialog', { name: 'Mis pedidos' })
+  const orderCard = orders.locator('.order-card').first()
+  await expect(orderCard.getByRole('list', { name: 'Progreso del pedido' })).toContainText('Pago confirmado — completado')
+  await orders.getByRole('button', { name: 'Cerrar' }).click()
+
+  // El modelo es el fake de AGENT_FAKE=true: mismas herramientas y mismas RPC que Gemini.
+  await page.getByRole('button', { name: 'Ayuda' }).click()
+  const help = page.getByRole('dialog', { name: 'Ayuda' })
+  await help.getByLabel('Tu mensaje').fill('Cancela mi pedido, por favor')
+  await help.getByRole('button', { name: 'Enviar' }).click()
+
+  const proposal = help.getByRole('group', { name: /^Cancelar el pedido [0-9A-F]{8}$/ })
+  await expect(proposal).toContainText('Se te devolverán')
+
+  const axe = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze()
+  expect(axe.violations.map((v) => v.id + ': ' + v.nodes.map((n) => n.target.join(' ')).join(' | '))).toEqual([])
+
+  // Proponer no cambia nada: el pedido sigue en marcha hasta que la persona confirma.
+  await help.getByRole('button', { name: 'Cerrar' }).click()
+  await page.getByRole('button', { name: 'Pedidos' }).click()
+  await expect(orderCard.getByRole('button', { name: 'Cancelar pedido' })).toBeVisible()
+  await orders.getByRole('button', { name: 'Cerrar' }).click()
+
+  await page.getByRole('button', { name: 'Ayuda' }).click()
+  await proposal.getByRole('button', { name: 'Confirmar cancelación' }).click()
+  await expect(proposal).toContainText('Pedido cancelado. El reembolso ya está en marcha.')
+  await help.getByRole('button', { name: 'Cerrar' }).click()
+
+  await page.getByRole('button', { name: 'Pedidos' }).click()
+  await expect
+    .poll(
+      async () => {
+        await kickWorker()
+        return orderCard.textContent()
+      },
+      { timeout: 30_000 },
+    )
+    .toContain('Pedido cancelado y reembolsado.')
+})

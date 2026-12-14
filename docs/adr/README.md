@@ -14,3 +14,4 @@
 | [0010](0010-entrega-y-reapertura.md) | La entrega la decide el servidor y reabrir el seguimiento continúa el viaje |
 | [0011](0011-cobro-checkout-webhook.md) | Cobro con Stripe Checkout: el webhook confirma y solo un pedido pagado entra en la cola |
 | [0012](0012-cancelacion-y-reembolso.md) | Cancelación y reembolso por la cola: ningún cobro se queda sin pedido |
+| [0013](0013-el-modelo-nunca-toca-el-dinero.md) | Agente de postventa: el modelo propone, la persona confirma |

@@ -32,3 +32,29 @@ export function cancelRefusalMessage(decision: string): string | null {
 export function orderErrorMessage(code: string): string {
   return (Object.hasOwn(MESSAGES, code) ? MESSAGES[code] : undefined) ?? code;
 }
+
+// Errores de la función support-agent (ADR 0013).
+const AGENT_ERRORS: Readonly<Record<string, string>> = {
+  "rate-limited": "Has usado todos los mensajes del asistente por hoy. Vuelve mañana.",
+  "daily-cap": "El asistente de la demo ha llegado a su límite diario. Vuelve mañana.",
+  AGENT_DISABLED: "El asistente no está disponible ahora mismo.",
+  INVALID_MESSAGES: "El mensaje es demasiado largo o la conversación es demasiado larga. Empieza de nuevo.",
+};
+
+export function agentErrorMessage(code: string): string {
+  return (Object.hasOwn(AGENT_ERRORS, code) ? AGENT_ERRORS[code] : undefined) ?? "El asistente no ha podido responder. Inténtalo de nuevo.";
+}
+
+const PROPOSAL_REFUSALS: Readonly<Record<string, string>> = {
+  expired: "La propuesta ha caducado. Pídelo de nuevo.",
+  "already-decided": "Esta propuesta ya se decidió.",
+  "not-found": "No se encontró la propuesta.",
+};
+
+/** Resultado de confirm_agent_proposal para la tarjeta de la propuesta. */
+export function proposalOutcome(decision: string): { state: "done" | "failed"; note: string } {
+  if (decision === "cancel-and-refund") return { state: "done", note: "Pedido cancelado. El reembolso ya está en marcha." };
+  if (decision === "cancel-unpaid") return { state: "done", note: "Pedido cancelado." };
+  const refusal = Object.hasOwn(PROPOSAL_REFUSALS, decision) ? PROPOSAL_REFUSALS[decision] : undefined;
+  return { state: "failed", note: refusal ?? cancelRefusalMessage(decision) ?? "No se pudo cancelar." };
+}
