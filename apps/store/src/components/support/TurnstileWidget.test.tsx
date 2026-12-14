@@ -1,7 +1,7 @@
 import { createRef } from "react";
 import { render } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { TurnstileWidget, type TurnstileHandle } from "./TurnstileWidget";
+import { TURNSTILE_TIMEOUT_MS, TurnstileWidget, type TurnstileHandle } from "./TurnstileWidget";
 
 type Options = {
   sitekey: string;
@@ -93,5 +93,23 @@ describe("TurnstileWidget", () => {
     render(<TurnstileWidget ref={ref} siteKey="0x4AAA" />);
 
     await expect(ref.current!.getToken()).resolves.toBeNull();
+  });
+
+  it("si Cloudflare no da token ni error a tiempo, se rinde con null y prepara un reto nuevo", async () => {
+    vi.useFakeTimers();
+    try {
+      const { api } = fakeTurnstile(() => undefined);
+      (window as { turnstile?: unknown }).turnstile = api;
+      const ref = createRef<TurnstileHandle>();
+      render(<TurnstileWidget ref={ref} siteKey="0x4AAA" />);
+
+      const token = ref.current!.getToken();
+      await vi.advanceTimersByTimeAsync(TURNSTILE_TIMEOUT_MS);
+
+      await expect(token).resolves.toBeNull();
+      expect(api.reset).toHaveBeenCalledWith("w1");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
