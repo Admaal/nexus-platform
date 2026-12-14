@@ -217,14 +217,18 @@ curl -X POST http://127.0.0.1:54321/functions/v1/order-worker -H "X-API-Key: loc
 
 | Comando | Qué comprueba |
 | --- | --- |
-| `npm test` | Dominio (124), tienda (149), fleet (55) y Edge Functions (56): reembolso con Stripe inyectado, parámetros de Checkout y el agente con un modelo simulado (incluida la inyección), con Vitest y Testing Library |
+| `npm test` | Dominio (124), tienda (149), fleet (55) y Edge Functions (66): reembolso con Stripe inyectado, parámetros de Checkout y el agente con un modelo simulado (incluida la inyección), con Vitest y Testing Library |
 | `npm run mutation` | Mutation testing del dominio con Stryker; rompe por debajo del 75 % (hoy 100 %) |
 | `npm run typecheck` | TypeScript estricto en apps, dominio, Edge Functions y E2E |
 | `npm run test:db` | pgTAP: RLS, permisos, Storage, cobro e idempotencia del webhook, cancelación y reembolso, propuestas, chats, cuotas por IP y retención del asistente, cola, DLQ, redrive, límites, retención y privacidad de la telemetría (267) |
 | `node scripts/e2e-events.mjs` | Integración del cobro (firma del webhook, reenvíos, pedido ajeno), de la cancelación (doble pulsación, pedido ajeno, reembolso y cobro huérfano) y del worker: cola, pasos, idempotencia, factura firmada, telemetría y su canal en vivo, límite de pedidos y purga |
 | `npm run test:e2e` | Playwright: compra → factura → seguimiento, compra → cancelar → reembolsado, asistente → propuesta → nuevo chat → volver → confirmar → reembolsado, y auditoría axe WCAG 2.1 AA |
 
-El CI corre todo lo anterior, más lint y builds, en tres jobs (`gates`, `db-tests`, `e2e`) y un job agregador, `Gate obligatorio`.
+| `npm run evals:agent` | Evals del asistente contra Gemini real: 14 casos fijos con pedidos inventados (dónde está, cancelar, pedido ajeno, inyecciones, importes inventados, idioma). Los 6 críticos no pueden fallar y el resto necesita un 85 %. Necesita `GOOGLE_GENERATIVE_AI_API_KEY` |
+
+El CI corre todo lo anterior salvo las evals, más lint y builds, en tres jobs (`gates`, `db-tests`, `e2e`) y un job agregador, `Gate obligatorio`.
+
+Las evals tienen su propio workflow, `Evals del asistente`: corre en los PR que tocan el agente y a mano, y deja el informe como artefacto. No entra en `Gate obligatorio`, porque gasta cuota de Gemini y un modelo saturado no debe bloquear PRs que no tocan el asistente. Puntúan con comprobaciones deterministas (herramientas llamadas, propuestas y expresiones sobre la respuesta), sin otro modelo como juez.
 
 No hay un informe de cobertura de líneas: la calidad del dominio se mide con mutation testing y la de la interfaz con tests de comportamiento y E2E.
 

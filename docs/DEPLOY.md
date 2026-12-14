@@ -185,4 +185,6 @@ Solicita la clave en [CARTO Basemaps](https://carto.com/basemaps/apikey/) y rest
 
 Para el cron de keep-alive, en **Settings → Secrets and variables → Actions**: `SUPABASE_URL` y `SUPABASE_ANON_KEY`.
 
+El flujo `Evals del asistente` necesita `GOOGLE_GENERATIVE_AI_API_KEY`, la misma clave de Gemini que usa `support-agent`. Sin ella, el job falla y lo dice.
+
 El flujo `CI` no necesita secretos: levanta su propio Supabase local. Para proteger `main`, exige el check `Gate obligatorio`.

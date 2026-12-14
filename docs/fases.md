@@ -14,3 +14,4 @@ Historial de fases del proyecto.
 | 7 · Cancelación y reembolso | El cliente cancela hasta la entrega, el reembolso va por la cola con idempotencia y DLQ, y todo cobro que no paga un pedido se devuelve solo ([ADR 0012](adr/0012-cancelacion-y-reembolso.md)) |
 | 8 · Agente de postventa | Asistente con el Vercel AI SDK y Gemini que consulta y propone; solo el clic de la persona ejecuta, por la misma RPC. Turnos auditados y coste acotado en la BD ([ADR 0013](adr/0013-el-modelo-nunca-toca-el-dinero.md)) |
 | 8b · Chats y freno a bots | Un chat por asunto, Cloudflare Turnstile al abrirlo, límites por IP con su hash y borrado de lo del asistente a los 30 días ([ADR 0014](adr/0014-freno-a-bots-y-retencion-del-asistente.md)) |
+| 9 · Evals del asistente | 14 casos fijos contra Gemini real con nota determinista: los críticos (pedido ajeno, inyecciones, importes inventados) no pueden fallar y el resto necesita un 85 %. Workflow propio en los PR que tocan el agente |
