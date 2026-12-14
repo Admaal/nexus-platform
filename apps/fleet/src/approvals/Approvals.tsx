@@ -142,24 +142,26 @@ function PendingList() {
                 <td>{ORDER_STATUS[row.order_status] ?? row.order_status}</td>
                 <td>{since.format(new Date(row.awaiting_since))}</td>
                 <td className="approvals__actions">
-                  <button
-                    type="button"
-                    className="btn-primary btn-start"
-                    disabled={busyId !== null}
-                    aria-label={`Aprobar el reembolso del pedido ${row.order_ref}`}
-                    onClick={() => void decide(row, true)}
-                  >
-                    Aprobar
-                  </button>
-                  <button
-                    type="button"
-                    className="btn-secondary enabled"
-                    disabled={busyId !== null}
-                    aria-label={`Rechazar el reembolso del pedido ${row.order_ref}`}
-                    onClick={() => void decide(row, false)}
-                  >
-                    Rechazar
-                  </button>
+                  <div className="approvals__buttons">
+                    <button
+                      type="button"
+                      className="btn-primary btn-start"
+                      disabled={busyId !== null}
+                      aria-label={`Aprobar el reembolso del pedido ${row.order_ref}`}
+                      onClick={() => void decide(row, true)}
+                    >
+                      Aprobar
+                    </button>
+                    <button
+                      type="button"
+                      className="btn-secondary enabled"
+                      disabled={busyId !== null}
+                      aria-label={`Rechazar el reembolso del pedido ${row.order_ref}`}
+                      onClick={() => void decide(row, false)}
+                    >
+                      Rechazar
+                    </button>
+                  </div>
                 </td>
               </tr>
             ))}

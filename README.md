@@ -30,9 +30,13 @@ Haz un pedido con datos ficticios, págalo en la página de Stripe (modo de prue
 - **Backend event-driven sobre Postgres:** el pedido y el evento `order.created` se guardan en la misma transacción; un worker los consume con reintentos y DLQ ([ADR 0001](docs/adr/0001-cola-pgmq.md), [0003](docs/adr/0003-evento-transaccional-idempotencia.md), [0004](docs/adr/0004-reintentos-y-dlq.md)).
 - **Cobro idempotente con Stripe:** Checkout en modo test; el webhook firmado confirma el pago en una transacción que deduplica por `event_id`, comprueba el importe y solo entonces encola el pedido ([ADR 0011](docs/adr/0011-cobro-checkout-webhook.md)).
 - **Cancelación y reembolso:** el cliente cancela hasta la entrega; el reembolso se encola en la misma transacción y el worker lo ejecuta en Stripe con clave de idempotencia. Todo cobro que no paga un pedido se devuelve solo ([ADR 0012](docs/adr/0012-cancelacion-y-reembolso.md)).
-- **IA que no toca el dinero:** un asistente (Vercel AI SDK + Gemini) consulta pedidos y propone cancelaciones, pero solo un clic de la persona las ejecuta, por la misma RPC y con su JWT. Una inyección en el mensaje no alcanza pedidos ajenos ni inventa importes; los turnos se auditan y el coste se acota en la BD ([ADR 0013](docs/adr/0013-el-modelo-nunca-toca-el-dinero.md)).
+- **El agente nunca mueve dinero: propone, la persona confirma y, por encima de 200 €, aprueba un operador.** Un asistente (Vercel AI SDK + Gemini) consulta pedidos y propone cancelaciones. Solo un clic de la persona las ejecuta, por la misma RPC y con su JWT. Si el reembolso pasa de 200 €, además espera a un operador con un rol que solo da el servidor. Una inyección en el mensaje no alcanza pedidos ajenos ni inventa importes. Los turnos se auditan, se trazan en Langfuse sin el texto de la conversación y tienen evals con Gemini real en CI ([ADR 0013](docs/adr/0013-el-modelo-nunca-toca-el-dinero.md), [0015](docs/adr/0015-trazas-del-asistente-sin-contenido.md), [0016](docs/adr/0016-operador-aprueba-reembolsos-grandes.md)).
 - **Seguridad en el servidor:** el cliente no decide el precio, no hay secretos en el navegador, las facturas son privadas ([0002](docs/adr/0002-precio-en-servidor.md), [0006](docs/adr/0006-facturas-privadas.md)).
 - **Calidad medible:** dominio puro con mutation testing, tests de RLS con pgTAP, E2E con Playwright y auditoría de accesibilidad con axe, todo en CI ([0005](docs/adr/0005-dominio-puro.md), [0008](docs/adr/0008-tokens-y-accesibilidad.md)).
+
+![El asistente propone cancelar un pedido de 349,99 €, la persona confirma, un operador lo aprueba en el panel y el pedido acaba reembolsado](docs/img/agent-approval.gif)
+
+*Del chat al reembolso: el asistente propone, la persona confirma y, como pasa de 200 €, un operador lo aprueba en `/aprobaciones`.*
 
 ## Flujo de un pedido
 
