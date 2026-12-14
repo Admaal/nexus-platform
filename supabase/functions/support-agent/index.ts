@@ -1,6 +1,7 @@
 // Agente de postventa (ADR 0013). Lee y propone con el JWT de la persona; nunca ejecuta acciones.
 // Modelo: Gemini con GOOGLE_GENERATIVE_AI_API_KEY, o el modelo fake con AGENT_FAKE=true (solo local y CI).
-// Sin ninguno de los dos responde 503.
+// Sin ninguno de los dos responde 503. Un chat nuevo exige Cloudflare Turnstile (TURNSTILE_SECRET_KEY) y los
+// límites por IP usan sha256(ip + AGENT_IP_SALT); sin esos dos secretos también responde 503 (ADR 0014).
 
 import { createGoogleGenerativeAI } from "@ai-sdk/google";
 import { createClient } from "npm:@supabase/supabase-js@2";
@@ -8,13 +9,33 @@ import { orderRef } from "../../../packages/domain/src/orderRef.ts";
 import { corsHeaders, json, log } from "../_shared/http.ts";
 import { type AgentData, type OrderSummary, type ProposalResult, runAgentTurn } from "./agent.ts";
 import { fakeAgentModel } from "./fakeModel.ts";
-import { handleAgentRequest } from "./handler.ts";
+import { clientIp, handleAgentRequest } from "./handler.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL") ?? "";
 const ANON_KEY = Deno.env.get("SUPABASE_ANON_KEY") ?? "";
 const apiKey = Deno.env.get("GOOGLE_GENERATIVE_AI_API_KEY");
 const fake = Deno.env.get("AGENT_FAKE") === "true";
 const modelId = Deno.env.get("AGENT_MODEL") ?? "gemini-3.5-flash-lite";
+const turnstileSecret = Deno.env.get("TURNSTILE_SECRET_KEY") ?? "";
+const ipSalt = Deno.env.get("AGENT_IP_SALT") ?? "";
+
+async function verifyTurnstile(token: string, ip: string | null): Promise<boolean> {
+  try {
+    const res = await fetch("https://challenges.cloudflare.com/turnstile/v0/siteverify", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ secret: turnstileSecret, response: token, ...(ip ? { remoteip: ip } : {}) }),
+      signal: AbortSignal.timeout(5_000),
+    });
+    const result = (await res.json()) as { success?: boolean; "error-codes"?: string[] };
+    if (!result.success) log("warn", "agent.turnstile", { codes: result["error-codes"] ?? [] });
+    return result.success === true;
+  } catch (error) {
+    log("error", "agent.turnstile_unreachable", { error: error instanceof Error ? error.name : "unknown" });
+    return false;
+  }
+}
+
 
 const admin = createClient(SUPABASE_URL, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "");
 const google = apiKey ? createGoogleGenerativeAI({ apiKey }) : null;
@@ -67,13 +88,26 @@ Deno.serve(async (req: Request) => {
   const asUser = createClient(SUPABASE_URL, ANON_KEY, { global: { headers: { Authorization: authorization } } });
   const model = fake ? fakeAgentModel() : google ? google(modelId) : null;
 
+  // deno-lint-ignore no-explicit-any
+  const { data: who } = await (asUser.auth as any).getUser();
+  const userId: string | undefined = who?.user?.id;
+  if (!userId) return json({ error: "AUTH_REQUIRED" }, 401);
+
   const result = await handleAgentRequest(await req.json().catch(() => null), {
-    enabled: model !== null,
+    enabled: model !== null && turnstileSecret !== "" && ipSalt !== "",
+    ip: clientIp(req.headers),
+    ipSalt,
+    verifyCaptcha: verifyTurnstile,
+    async startChat(ipHash) {
+      const { data, error } = await admin.rpc("start_agent_chat", { p_user: userId, p_ip_hash: ipHash });
+      if (error) throw new Error(`start_agent_chat: ${error.message}`);
+      return { decision: data.decision, chatId: data.chat_id };
+    },
     model: fake ? "fake-agent" : modelId,
     now: () => Date.now(),
     log,
-    async startTurn() {
-      const { data, error } = await asUser.rpc("start_agent_turn");
+    async startTurn(chatId, ipHash) {
+      const { data, error } = await admin.rpc("start_agent_turn", { p_user: userId, p_chat: chatId, p_ip_hash: ipHash });
       if (error) throw new Error(`start_agent_turn: ${error.message}`);
       return { decision: data.decision, turnId: data.turn_id };
     },

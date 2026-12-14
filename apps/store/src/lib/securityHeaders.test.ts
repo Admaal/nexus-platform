@@ -33,11 +33,13 @@ describe("cabeceras de seguridad de la tienda", () => {
     expect(headers.get("X-Frame-Options")).toBe("DENY");
   });
 
-  it("solo ejecuta y carga recursos propios", () => {
+  it("solo ejecuta y carga recursos propios, más Cloudflare Turnstile para el asistente", () => {
     const csp = parseCsp(readHeaders().get("Content-Security-Policy") ?? "");
 
     expect(csp.get("default-src")).toEqual(["'self'"]);
-    expect(csp.get("script-src")).toEqual(["'self'"]);
+    expect(csp.get("script-src")).toEqual(["'self'", "https://challenges.cloudflare.com"]);
+    // El reto de Turnstile vive en un iframe de Cloudflare; ningún otro origen puede incrustarse.
+    expect(csp.get("frame-src")).toEqual(["https://challenges.cloudflare.com"]);
     expect(csp.get("style-src")).toEqual(["'self'"]);
     expect(csp.get("font-src")).toEqual(["'self'"]);
     expect(csp.get("img-src")).toEqual(["'self'", "data:"]);
@@ -46,13 +48,14 @@ describe("cabeceras de seguridad de la tienda", () => {
     expect(csp.get("form-action")).toEqual(["'self'"]);
   });
 
-  it("solo conecta consigo misma y con Supabase por HTTPS y WSS", () => {
+  it("solo conecta consigo misma, con Supabase por HTTPS y WSS y con Turnstile", () => {
     const csp = parseCsp(readHeaders().get("Content-Security-Policy") ?? "");
 
     expect(csp.get("connect-src")).toEqual([
       "'self'",
       "https://*.supabase.co",
       "wss://*.supabase.co",
+      "https://challenges.cloudflare.com",
     ]);
   });
 

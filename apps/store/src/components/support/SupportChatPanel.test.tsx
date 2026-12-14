@@ -4,9 +4,25 @@ import { describe, expect, it, vi } from "vitest";
 import { SupportChatPanel } from "./SupportChatPanel";
 import type { SupportChat } from "../../hooks/useSupportChat";
 
+const getToken = vi.hoisted(() => vi.fn(async () => "tok-turnstile"));
+vi.mock("./TurnstileWidget", async () => {
+  const { forwardRef, useImperativeHandle } = await import("react");
+  return {
+    TurnstileWidget: forwardRef(function TurnstileWidget(_props, ref) {
+      useImperativeHandle(ref, () => ({ getToken }));
+      return <div data-testid="turnstile" />;
+    }),
+  };
+});
+
 function chat(overrides: Partial<SupportChat> = {}): SupportChat {
   return {
     messages: [],
+    chats: [],
+    activeChatId: null,
+    needsCaptcha: false,
+    newChat: vi.fn(),
+    selectChat: vi.fn(),
     pending: false,
     error: null,
     send: vi.fn(async () => undefined),
@@ -40,7 +56,7 @@ describe("SupportChatPanel", () => {
     await userEvent.type(screen.getByLabelText("Tu mensaje"), "¿dónde está mi pedido?");
     await userEvent.click(screen.getByRole("button", { name: "Enviar" }));
 
-    expect(c.send).toHaveBeenCalledWith("¿dónde está mi pedido?");
+    expect(c.send).toHaveBeenCalledWith("¿dónde está mi pedido?", undefined);
     expect(screen.getByLabelText("Tu mensaje")).toHaveValue("");
   });
 
@@ -128,5 +144,44 @@ describe("SupportChatPanel", () => {
     render(<SupportChatPanel isOpen={false} onClose={vi.fn()} chat={chat()} />);
 
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  it("el primer mensaje de un chat nuevo pide el token de Turnstile y lo envía", async () => {
+    const c = chat({ needsCaptcha: true });
+    render(<SupportChatPanel isOpen onClose={vi.fn()} chat={c} />);
+
+    await userEvent.type(screen.getByLabelText("Tu mensaje"), "hola");
+    await userEvent.click(screen.getByRole("button", { name: "Enviar" }));
+
+    expect(getToken).toHaveBeenCalled();
+    expect(c.send).toHaveBeenCalledWith("hola", "tok-turnstile");
+  });
+
+  it("«Nuevo chat» empieza otra conversación", async () => {
+    const c = chat();
+    render(<SupportChatPanel isOpen onClose={vi.fn()} chat={c} />);
+
+    await userEvent.click(screen.getByRole("button", { name: "Nuevo chat" }));
+    expect(c.newChat).toHaveBeenCalled();
+  });
+
+  it("«Tus chats» lista los chats con el activo marcado y permite volver a uno", async () => {
+    const c = chat({
+      activeChatId: "b",
+      chats: [
+        { id: "b", title: "cancela el otro", createdAt: "2026-12-14T11:00:00Z" },
+        { id: "a", title: "¿dónde está mi pedido?", createdAt: "2026-12-14T10:00:00Z" },
+      ],
+    });
+    render(<SupportChatPanel isOpen onClose={vi.fn()} chat={c} />);
+
+    await userEvent.click(screen.getByRole("button", { name: "Tus chats" }));
+    const list = screen.getByRole("list", { name: "Tus chats" });
+    expect(screen.getByRole("button", { name: /cancela el otro/ })).toHaveAttribute("aria-current", "true");
+    expect(list).toHaveTextContent("¿dónde está mi pedido?");
+
+    await userEvent.click(screen.getByRole("button", { name: /dónde está mi pedido/ }));
+    expect(c.selectChat).toHaveBeenCalledWith("a");
+    expect(screen.queryByRole("list", { name: "Tus chats" })).not.toBeInTheDocument();
   });
 });

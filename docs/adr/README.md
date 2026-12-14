@@ -15,3 +15,4 @@
 | [0011](0011-cobro-checkout-webhook.md) | Cobro con Stripe Checkout: el webhook confirma y solo un pedido pagado entra en la cola |
 | [0012](0012-cancelacion-y-reembolso.md) | Cancelación y reembolso por la cola: ningún cobro se queda sin pedido |
 | [0013](0013-el-modelo-nunca-toca-el-dinero.md) | Agente de postventa: el modelo propone, la persona confirma |
+| [0014](0014-freno-a-bots-y-retencion-del-asistente.md) | Asistente: chats separados, Turnstile, límites por IP y borrado a los 30 días |

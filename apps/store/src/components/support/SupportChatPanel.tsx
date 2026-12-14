@@ -4,6 +4,7 @@ import { useEscapeToClose } from "../../hooks/useDrawer";
 import type { ProposalCard, SupportChat } from "../../hooks/useSupportChat";
 import { Button } from "../ui/Button";
 import { AssistantAvatar } from "./AssistantAvatar";
+import { TurnstileWidget, type TurnstileHandle } from "./TurnstileWidget";
 
 interface SupportChatPanelProps {
   id?: string;
@@ -13,6 +14,7 @@ interface SupportChatPanelProps {
 }
 
 const euros = new Intl.NumberFormat("es-ES", { style: "currency", currency: "EUR" });
+const hour = new Intl.DateTimeFormat("es-ES", { hour: "2-digit", minute: "2-digit" });
 
 function Proposal({ proposal, onConfirm, onReject }: {
   proposal: ProposalCard;
@@ -44,18 +46,27 @@ function Proposal({ proposal, onConfirm, onReject }: {
 /** Ventana de chat flotante y no modal: la tienda sigue usable mientras está abierta. */
 export function SupportChatPanel({ id, isOpen, onClose, chat }: SupportChatPanelProps) {
   const [draft, setDraft] = useState("");
+  const [showChats, setShowChats] = useState(false);
   const input = useRef<HTMLInputElement>(null);
+  const turnstile = useRef<TurnstileHandle>(null);
   useEscapeToClose(isOpen, onClose);
   useEffect(() => {
     if (isOpen) input.current?.focus();
   }, [isOpen]);
 
-  const submit = (event: FormEvent) => {
+  const submit = async (event: FormEvent) => {
     event.preventDefault();
     if (!draft.trim() || chat.pending) return;
     const text = draft;
     setDraft("");
-    void chat.send(text);
+    const token = chat.needsCaptcha ? (await turnstile.current?.getToken()) ?? undefined : undefined;
+    void chat.send(text, token);
+  };
+
+  const pick = (id: string) => {
+    chat.selectChat(id);
+    setShowChats(false);
+    input.current?.focus();
   };
 
   return (
@@ -68,8 +79,36 @@ export function SupportChatPanel({ id, isOpen, onClose, chat }: SupportChatPanel
           </div>
           <button type="button" className="drawer__close" onClick={onClose} aria-label="Cerrar">×</button>
         </div>
+        <div className="support-panel__toolbar">
+          <Button size="sm" variant="ghost" aria-pressed={showChats} onClick={() => setShowChats((v) => !v)}>Tus chats</Button>
+          <Button size="sm" variant="ghost" onClick={() => { chat.newChat(); setShowChats(false); input.current?.focus(); }}>Nuevo chat</Button>
+        </div>
 
-        <div className="support-panel__body support">
+        {showChats && (
+          <div className="support-panel__body">
+            {chat.chats.length === 0 ? (
+              <p className="support__intro">Aún no has empezado ningún chat.</p>
+            ) : (
+              <ul className="support-chats" aria-label="Tus chats">
+                {chat.chats.map((c) => (
+                  <li key={c.id}>
+                    <button
+                      type="button"
+                      className="support-chats__item"
+                      aria-current={c.id === chat.activeChatId ? "true" : undefined}
+                      onClick={() => pick(c.id)}
+                    >
+                      <span className="support-chats__title">{c.title}</span>
+                      <span className="support-chats__time">{hour.format(new Date(c.createdAt))}</span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        )}
+
+        <div className="support-panel__body support" hidden={showChats}>
           <p className="support__intro">
             Pregunta por tus pedidos o pide cancelar uno. El asistente es una IA: puede proponerte cancelar,
             pero no cancela nada sin que lo confirmes.
@@ -88,7 +127,8 @@ export function SupportChatPanel({ id, isOpen, onClose, chat }: SupportChatPanel
           {chat.error && <p className="form-error form-error--global" role="alert">{chat.error}</p>}
         </div>
 
-        <form className="support-panel__footer support__form" onSubmit={submit}>
+        <TurnstileWidget ref={turnstile} siteKey={import.meta.env.VITE_TURNSTILE_SITE_KEY ?? ""} />
+        <form className="support-panel__footer support__form" onSubmit={(e) => void submit(e)} hidden={showChats}>
           <label htmlFor="support-input" className="visually-hidden">Tu mensaje</label>
           <input
             id="support-input"

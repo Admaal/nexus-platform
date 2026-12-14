@@ -33,12 +33,19 @@ export function orderErrorMessage(code: string): string {
   return (Object.hasOwn(MESSAGES, code) ? MESSAGES[code] : undefined) ?? code;
 }
 
-// Errores de la función support-agent (ADR 0013).
+// Errores de la función support-agent (ADR 0013 y 0014).
 const AGENT_ERRORS: Readonly<Record<string, string>> = {
   "rate-limited": "Has usado todos los mensajes del asistente por hoy. Vuelve mañana.",
   "daily-cap": "El asistente de la demo ha llegado a su límite diario. Vuelve mañana.",
   AGENT_DISABLED: "El asistente no está disponible ahora mismo.",
   INVALID_MESSAGES: "El mensaje es demasiado largo o la conversación es demasiado larga. Empieza de nuevo.",
+  "chat-full": "Este chat ha llegado a su límite. Empieza uno nuevo.",
+  "chat-not-found": "Este chat ha caducado. Empieza uno nuevo.",
+  "too-many-chats": "Has abierto demasiados chats hoy. Vuelve mañana.",
+  "ip-limited": "Se han gastado los mensajes del asistente desde tu conexión por hoy. Vuelve mañana.",
+  CAPTCHA_FAILED: "No hemos podido comprobar que no eres un bot. Inténtalo de nuevo.",
+  CAPTCHA_REQUIRED: "No hemos podido comprobar que no eres un bot. Inténtalo de nuevo.",
+  CLIENT_UNKNOWN: "No hemos podido identificar tu conexión. Inténtalo de nuevo.",
 };
 
 export function agentErrorMessage(code: string): string {

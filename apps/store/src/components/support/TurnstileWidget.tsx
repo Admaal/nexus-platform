@@ -1,0 +1,100 @@
+import { forwardRef, useEffect, useImperativeHandle, useRef } from "react";
+
+// Cloudflare Turnstile en modo explícito (ADR 0014): el script solo se carga con el panel abierto,
+// el reto se ejecuta al enviar el primer mensaje de un chat y solo se ve si hace falta interacción.
+
+interface TurnstileOptions {
+  sitekey: string;
+  execution: "execute";
+  appearance: "interaction-only";
+  callback: (token: string) => void;
+  "error-callback": () => void;
+}
+
+interface TurnstileApi {
+  render(container: HTMLElement, options: TurnstileOptions): string;
+  execute(widgetId: string): void;
+  reset(widgetId: string): void;
+  remove(widgetId: string): void;
+}
+
+declare global {
+  interface Window {
+    turnstile?: TurnstileApi;
+  }
+}
+
+const SCRIPT_SRC = "https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit";
+
+function loadTurnstile(): Promise<TurnstileApi> {
+  if (window.turnstile) return Promise.resolve(window.turnstile);
+  return new Promise((resolve, reject) => {
+    let script = document.querySelector<HTMLScriptElement>(`script[src="${SCRIPT_SRC}"]`);
+    if (!script) {
+      script = document.createElement("script");
+      script.src = SCRIPT_SRC;
+      script.async = true;
+      document.head.appendChild(script);
+    }
+    script.addEventListener("load", () => (window.turnstile ? resolve(window.turnstile) : reject(new Error("turnstile"))));
+    script.addEventListener("error", () => reject(new Error("turnstile")));
+  });
+}
+
+export interface TurnstileHandle {
+  /** Token de un solo uso, o null si no hay sitekey o el reto falla. */
+  getToken(): Promise<string | null>;
+}
+
+export const TurnstileWidget = forwardRef<TurnstileHandle, { siteKey: string }>(function TurnstileWidget({ siteKey }, ref) {
+  const container = useRef<HTMLDivElement>(null);
+  const widget = useRef<{ api: TurnstileApi; id: string } | null>(null);
+  const waiting = useRef<((token: string | null) => void) | null>(null);
+  const ready = useRef<Promise<void> | null>(null);
+
+  useEffect(() => {
+    if (!siteKey || !container.current) return undefined;
+    const el = container.current;
+    let cancelled = false;
+    const settle = (token: string | null) => {
+      waiting.current?.(token);
+      waiting.current = null;
+    };
+    ready.current = loadTurnstile()
+      .then((api) => {
+        if (cancelled) return;
+        const id = api.render(el, {
+          sitekey: siteKey,
+          execution: "execute",
+          appearance: "interaction-only",
+          callback: (token) => settle(token),
+          "error-callback": () => settle(null),
+        });
+        widget.current = { api, id };
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+      if (widget.current) widget.current.api.remove(widget.current.id);
+      widget.current = null;
+    };
+  }, [siteKey]);
+
+  useImperativeHandle(ref, () => ({
+    async getToken() {
+      if (!siteKey) return null;
+      await ready.current;
+      const current = widget.current;
+      if (!current) return null;
+      const token = await new Promise<string | null>((resolve) => {
+        waiting.current = resolve;
+        current.api.execute(current.id);
+      });
+      // Un token vale una vez: se prepara el siguiente.
+      current.api.reset(current.id);
+      return token;
+    },
+  }), [siteKey]);
+
+  return <div ref={container} className="support-turnstile" />;
+});
