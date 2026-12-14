@@ -1,5 +1,5 @@
 BEGIN;
-SELECT plan(42);
+SELECT plan(44);
 
 DELETE FROM public.agent_turns;
 DELETE FROM public.orders;
@@ -174,6 +174,18 @@ SELECT is(pg_temp.start_turn(:B)->>'decision', 'ok', 'los turnos de hace más de
 INSERT INTO public.agent_turns (user_id, created_at)
 SELECT :B::uuid, date_trunc('day', now()) FROM generate_series(1, 300);
 SELECT is(pg_temp.start_turn(:A)->>'decision', 'daily-cap', 'el tope diario global corta a todo el mundo');
+
+-- ===== lectura propia =====
+CREATE FUNCTION pg_temp.visible_proposals(uid text) RETURNS int LANGUAGE plpgsql AS $$
+DECLARE n int;
+BEGIN
+  PERFORM pg_temp.as_user(uid);
+  SELECT count(*)::int INTO n FROM public.agent_proposals WHERE order_id = pg_temp.oid('paid');
+  RESET ROLE;
+  RETURN n;
+END $$;
+SELECT is(pg_temp.visible_proposals(:B), 0, 'B no ve las propuestas de A');
+SELECT ok(has_table_privilege('service_role', 'public.agent_turns', 'UPDATE'), 'service_role escribe la auditoría');
 
 -- ===== permisos =====
 SELECT ok(NOT has_function_privilege('anon', 'public.propose_order_cancellation(text)', 'EXECUTE'), 'anon no propone');
