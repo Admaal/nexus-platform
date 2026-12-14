@@ -8,7 +8,7 @@ import { ReviewsSection } from "../components/sections/ReviewsSection";
 import { ProductGrid } from "../components/products/ProductGrid";
 import { CartDrawer } from "../components/cart/CartDrawer";
 import { OrdersDrawer } from "../components/orders/OrdersDrawer";
-import { SupportDrawer } from "../components/support/SupportDrawer";
+import { SupportWidget } from "../components/support/SupportWidget";
 import { useSupportChat } from "../hooks/useSupportChat";
 import { useProducts } from "../hooks/useProducts";
 import type { Cart } from "../hooks/useCart";
@@ -27,7 +27,6 @@ export function StorePage({ cart, orders }: { cart: Cart; orders: Orders }) {
   // Stripe vuelve con ?paid=<id> o ?cancelled=<id>: se abren los pedidos para ver su estado.
   const returnedFromCheckout = /[?&](paid|cancelled)=/.test(location.search);
   const [ordersOpen, setOrdersOpen] = useState(() => !!state?.ordersOpen || returnedFromCheckout);
-  const [helpOpen, setHelpOpen] = useState(false);
   // Al confirmar una propuesta del asistente se refrescan los pedidos.
   const chat = useSupportChat({ onOrdersChanged: orders.fetchOrders });
 
@@ -41,7 +40,6 @@ export function StorePage({ cart, orders }: { cart: Cart; orders: Orders }) {
         itemCount={cart.itemCount}
         onCartOpen={() => setCartOpen(true)}
         onOrdersOpen={() => setOrdersOpen(true)}
-        onHelpOpen={() => setHelpOpen(true)}
       />
 
       <main>
@@ -85,7 +83,7 @@ export function StorePage({ cart, orders }: { cart: Cart; orders: Orders }) {
         stepsByOrder={orders.steps}
         checkoutWarning={state?.checkoutWarning}
       />
-      <SupportDrawer isOpen={helpOpen} onClose={() => setHelpOpen(false)} chat={chat} />
+      <SupportWidget chat={chat} />
     </div>
   );
 }

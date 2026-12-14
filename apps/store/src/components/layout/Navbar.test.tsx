@@ -1,7 +1,6 @@
 import { render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
-import userEvent from "@testing-library/user-event";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import { Navbar } from "./Navbar";
 
 function renderNavbar() {
@@ -26,22 +25,9 @@ describe("Navbar", () => {
     expect(button.querySelector("svg")).toHaveAttribute("aria-hidden", "true");
   });
 
-  it("el botón de ayuda abre el asistente y se lee como texto", async () => {
-    const onHelpOpen = vi.fn();
-    render(
-      <MemoryRouter>
-        <Navbar itemCount={0} onCartOpen={() => undefined} onOrdersOpen={() => undefined} onHelpOpen={onHelpOpen} />
-      </MemoryRouter>,
-    );
-
-    const button = screen.getByRole("button", { name: "Ayuda" });
-    expect(button).toHaveTextContent("Ayuda");
-    await userEvent.click(button);
-    expect(onHelpOpen).toHaveBeenCalled();
-  });
-
-  it("sin onHelpOpen no muestra el botón de ayuda", () => {
+  it("el asistente ya no vive en la barra: se abre desde el botón flotante", () => {
     renderNavbar();
     expect(screen.queryByRole("button", { name: "Ayuda" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /asistente/i })).not.toBeInTheDocument();
   });
 });

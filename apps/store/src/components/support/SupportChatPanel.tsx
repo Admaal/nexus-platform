@@ -1,10 +1,12 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { AGENT_LIMITS } from "@nexus/domain";
 import { useEscapeToClose } from "../../hooks/useDrawer";
 import type { ProposalCard, SupportChat } from "../../hooks/useSupportChat";
 import { Button } from "../ui/Button";
+import { AssistantAvatar } from "./AssistantAvatar";
 
-interface SupportDrawerProps {
+interface SupportChatPanelProps {
+  id?: string;
   isOpen: boolean;
   onClose: () => void;
   chat: SupportChat;
@@ -39,9 +41,14 @@ function Proposal({ proposal, onConfirm, onReject }: {
   );
 }
 
-export function SupportDrawer({ isOpen, onClose, chat }: SupportDrawerProps) {
+/** Ventana de chat flotante y no modal: la tienda sigue usable mientras está abierta. */
+export function SupportChatPanel({ id, isOpen, onClose, chat }: SupportChatPanelProps) {
   const [draft, setDraft] = useState("");
+  const input = useRef<HTMLInputElement>(null);
   useEscapeToClose(isOpen, onClose);
+  useEffect(() => {
+    if (isOpen) input.current?.focus();
+  }, [isOpen]);
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
@@ -52,21 +59,17 @@ export function SupportDrawer({ isOpen, onClose, chat }: SupportDrawerProps) {
   };
 
   return (
-    <>
-      {isOpen && <div className="overlay" onClick={onClose} />}
-      <aside
-        className={`drawer drawer--right ${isOpen ? "drawer--open" : ""}`}
-        role="dialog"
-        aria-modal="true"
-        aria-label="Ayuda"
-        inert={!isOpen}
-      >
-        <div className="drawer__header">
-          <h2 className="drawer__title">Ayuda</h2>
-          <button className="drawer__close" onClick={onClose} aria-label="Cerrar">×</button>
+    <dialog id={id} open={isOpen} className="support-panel" aria-label="Asistente">
+        <div className="support-panel__header">
+          <AssistantAvatar size={36} />
+          <div className="support-panel__titles">
+            <h2 className="support-panel__title">Asistente Nexus</h2>
+            <p className="support-panel__subtitle">Responde una IA</p>
+          </div>
+          <button type="button" className="drawer__close" onClick={onClose} aria-label="Cerrar">×</button>
         </div>
 
-        <div className="drawer__body support">
+        <div className="support-panel__body support">
           <p className="support__intro">
             Pregunta por tus pedidos o pide cancelar uno. El asistente es una IA: puede proponerte cancelar,
             pero no cancela nada sin que lo confirmes.
@@ -85,10 +88,11 @@ export function SupportDrawer({ isOpen, onClose, chat }: SupportDrawerProps) {
           {chat.error && <p className="form-error form-error--global" role="alert">{chat.error}</p>}
         </div>
 
-        <form className="drawer__footer support__form" onSubmit={submit}>
+        <form className="support-panel__footer support__form" onSubmit={submit}>
           <label htmlFor="support-input" className="visually-hidden">Tu mensaje</label>
           <input
             id="support-input"
+            ref={input}
             className="form-input"
             value={draft}
             maxLength={AGENT_LIMITS.maxChars}
@@ -98,7 +102,6 @@ export function SupportDrawer({ isOpen, onClose, chat }: SupportDrawerProps) {
           />
           <Button type="submit" disabled={chat.pending || !draft.trim()}>Enviar</Button>
         </form>
-      </aside>
-    </>
+    </dialog>
   );
 }
