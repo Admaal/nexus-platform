@@ -20,6 +20,7 @@
     "typecheck": "npm run typecheck --workspaces --if-present && npm run typecheck:functions",
     "test": "npm run test --workspaces --if-present && npm run test:functions",
     "test:functions": "vitest run --root supabase/functions",
+    "evals:agent": "vitest run --root supabase/functions --config vitest.evals.config.mts",
     "mutation": "npm run mutation -w @nexus/domain",
     "typecheck:functions": "tsc -p supabase/functions/order-worker && tsc -p supabase/functions/telemetry-ingest && tsc -p supabase/functions/create-checkout && tsc -p supabase/functions/stripe-webhook && tsc -p supabase/functions/support-agent && tsc -p e2e",
     "test:db": "supabase test db",

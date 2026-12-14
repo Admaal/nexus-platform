@@ -1,0 +1,50 @@
+name: Evals del asistente
+
+# Casos fijos contra Gemini real (fase 4). Solo cuando cambia el agente, y a mano: gastan cuota y
+# un Gemini saturado no debe bloquear PRs que no tocan el asistente. No entra en «Gate obligatorio».
+on:
+  pull_request:
+    paths:
+      - supabase/functions/support-agent/**
+      - packages/domain/src/agent.ts
+      - supabase/migrations/**agent**
+      - .github/workflows/agent-evals.yml
+  workflow_dispatch:
+
+concurrency:
+  group: agent-evals-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  evals:
+    name: Evals del asistente (Gemini)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Sin clave no hay evals
+        env:
+          GOOGLE_GENERATIVE_AI_API_KEY: ${{ secrets.GOOGLE_GENERATIVE_AI_API_KEY }}
+        run: |
+          if [ -z "$GOOGLE_GENERATIVE_AI_API_KEY" ]; then
+            echo "::error::Falta el secreto GOOGLE_GENERATIVE_AI_API_KEY (Settings → Secrets and variables → Actions)."
+            exit 1
+          fi
+      - name: Evals
+        env:
+          GOOGLE_GENERATIVE_AI_API_KEY: ${{ secrets.GOOGLE_GENERATIVE_AI_API_KEY }}
+        run: npm run evals:agent
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: agent-evals
+          path: reports/agent-evals.json
+          if-no-files-found: ignore

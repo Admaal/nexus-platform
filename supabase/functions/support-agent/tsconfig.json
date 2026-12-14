@@ -11,5 +11,5 @@
     "lib": ["ES2023", "DOM"],
     "types": []
   },
-  "include": ["*.ts", "../_shared/deno-shims.d.ts"]
+  "include": ["*.ts", "evals/*.ts", "../_shared/deno-shims.d.ts"]
 }
