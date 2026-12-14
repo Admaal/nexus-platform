@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { type HandlerDeps, handleAgentRequest } from "./handler.ts";
+import { type HandlerDeps, handleAgentRequest, hashIp } from "./handler.ts";
 
 const GEMINI_KEY = "AIzaSyFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE12";
 
@@ -8,6 +8,10 @@ function deps(overrides: Partial<HandlerDeps> = {}) {
   const audits: unknown[] = [];
   const base: HandlerDeps = {
     enabled: true,
+    ip: "203.0.113.7",
+    ipSalt: "pimienta-de-prueba",
+    verifyCaptcha: async () => true,
+    startChat: async () => ({ decision: "ok", chatId: CHAT }),
     startTurn: async () => ({ decision: "ok", turnId: "t1" }),
     runTurn: async () => ({
       reply: "Hecho",
@@ -27,7 +31,8 @@ function deps(overrides: Partial<HandlerDeps> = {}) {
   return { deps: { ...base, ...overrides }, logs, audits };
 }
 
-const body = (messages: unknown) => ({ messages });
+const CHAT = "11111111-2222-4333-8444-555555555555";
+const body = (messages: unknown) => ({ chatId: CHAT, messages });
 const ask = [{ role: "user", content: "¿dónde está mi pedido?" }];
 
 describe("handleAgentRequest", () => {
@@ -71,7 +76,7 @@ describe("handleAgentRequest", () => {
 
     const res = await handleAgentRequest(body(ask), d);
 
-    expect(res).toEqual({ status: 200, body: { reply: "Confírmalo", proposals } });
+    expect(res).toEqual({ status: 200, body: { chatId: CHAT, reply: "Confírmalo", proposals } });
     expect(audits).toEqual([{
       turnId: "t1",
       outcome: "ok",
@@ -99,5 +104,77 @@ describe("handleAgentRequest", () => {
     const everything = JSON.stringify(res) + JSON.stringify(audits) + logs.join("\n");
     expect(everything).not.toContain(GEMINI_KEY);
     expect(everything).not.toMatch(/AIza[0-9A-Za-z_-]{20,}/);
+  });
+
+  it("un chat nuevo sin token de Turnstile responde 400 y no abre chat", async () => {
+    const startChat = vi.fn();
+    const { deps: d } = deps({ startChat });
+
+    expect(await handleAgentRequest({ messages: ask }, d)).toEqual({ status: 400, body: { error: "CAPTCHA_REQUIRED" } });
+    expect(startChat).not.toHaveBeenCalled();
+  });
+
+  it("un token de Turnstile inválido responde 403 sin abrir chat ni llamar al modelo", async () => {
+    const startChat = vi.fn();
+    const runTurn = vi.fn();
+    const verifyCaptcha = vi.fn(async () => false);
+    const { deps: d } = deps({ startChat, runTurn, verifyCaptcha });
+
+    const res = await handleAgentRequest({ captchaToken: "malo", messages: ask }, d);
+
+    expect(res).toEqual({ status: 403, body: { error: "CAPTCHA_FAILED" } });
+    expect(verifyCaptcha).toHaveBeenCalledWith("malo", "203.0.113.7");
+    expect(startChat).not.toHaveBeenCalled();
+    expect(runTurn).not.toHaveBeenCalled();
+  });
+
+  it("un token válido abre el chat, gasta el turno en él y devuelve su id", async () => {
+    const startTurn = vi.fn(async () => ({ decision: "ok", turnId: "t1" }));
+    const { deps: d } = deps({ startTurn });
+
+    const res = await handleAgentRequest({ captchaToken: "bueno", messages: ask }, d);
+
+    expect(res.status).toBe(200);
+    expect(res.body.chatId).toBe(CHAT);
+    expect(startTurn).toHaveBeenCalledWith(CHAT, expect.any(String));
+  });
+
+  it("si la persona o la IP ya abrieron demasiados chats responde 429 sin llamar al modelo", async () => {
+    const runTurn = vi.fn();
+    const { deps: d } = deps({ startChat: async () => ({ decision: "too-many-chats" }), runTurn });
+
+    expect(await handleAgentRequest({ captchaToken: "bueno", messages: ask }, d)).toEqual({ status: 429, body: { error: "too-many-chats" } });
+    expect(runTurn).not.toHaveBeenCalled();
+  });
+
+  it("un chat lleno o de la IP agotada responde 429; un chat ajeno o caducado, 409", async () => {
+    const runTurn = vi.fn();
+    for (const decision of ["chat-full", "ip-limited"]) {
+      const { deps: d } = deps({ startTurn: async () => ({ decision }), runTurn });
+      expect(await handleAgentRequest(body(ask), d)).toEqual({ status: 429, body: { error: decision } });
+    }
+    const { deps: d } = deps({ startTurn: async () => ({ decision: "chat-not-found" }), runTurn });
+    expect(await handleAgentRequest(body(ask), d)).toEqual({ status: 409, body: { error: "chat-not-found" } });
+    expect(runTurn).not.toHaveBeenCalled();
+  });
+
+  it("un chatId que no es un UUID responde 400", async () => {
+    const { deps: d } = deps();
+    expect((await handleAgentRequest({ chatId: "1; drop table", messages: ask }, d)).status).toBe(400);
+  });
+
+  it("la IP solo llega a la BD como hash con pimienta, nunca en claro", async () => {
+    const startChat = vi.fn(async (_ipHash: string) => ({ decision: "ok", chatId: CHAT }));
+    const startTurn = vi.fn(async (_chat: string, _ipHash: string) => ({ decision: "ok", turnId: "t1" }));
+    const { deps: d, logs, audits } = deps({ startChat, startTurn });
+
+    await handleAgentRequest({ captchaToken: "bueno", messages: ask }, d);
+
+    const ipHash = startChat.mock.calls[0]?.[0];
+    expect(ipHash).toMatch(/^[0-9a-f]{64}$/);
+    expect(startTurn.mock.calls[0]?.[1]).toBe(ipHash);
+    expect(await hashIp("203.0.113.7", "otra-pimienta")).not.toBe(ipHash);
+    const everything = JSON.stringify(startChat.mock.calls) + JSON.stringify(startTurn.mock.calls) + logs.join("\n") + JSON.stringify(audits);
+    expect(everything).not.toContain("203.0.113.7");
   });
 });

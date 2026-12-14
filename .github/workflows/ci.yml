@@ -54,6 +54,7 @@ jobs:
           run_sql() { psql "$DB_URL" -v ON_ERROR_STOP=1 -q -f "$1"; }
           # En orden inverso: el cobro y los reembolsos redefinen place_order y request_order_processing,
           # y el agente usa request_order_cancellation.
+          run_sql supabase/rollbacks/20261214140000_agent_chats.down.sql
           run_sql supabase/rollbacks/20261214100000_support_agent.down.sql
           run_sql supabase/rollbacks/20261213210000_refunds.down.sql
           run_sql supabase/rollbacks/20261213180000_stripe_payments.down.sql
@@ -63,6 +64,7 @@ jobs:
           run_sql supabase/migrations/20261213180000_stripe_payments.sql
           run_sql supabase/migrations/20261213210000_refunds.sql
           run_sql supabase/migrations/20261214100000_support_agent.sql
+          run_sql supabase/migrations/20261214140000_agent_chats.sql
           supabase test db
       - name: Vuelta atrás y reaplicación (telemetría privada)
         env:
@@ -84,6 +86,7 @@ jobs:
           DB_URL: postgresql://postgres:postgres@127.0.0.1:54322/postgres
         run: |
           # Los reembolsos dependen del cobro: se revierten antes y se reaplican después.
+          psql "$DB_URL" -v ON_ERROR_STOP=1 -q -f supabase/rollbacks/20261214140000_agent_chats.down.sql
           psql "$DB_URL" -v ON_ERROR_STOP=1 -q -f supabase/rollbacks/20261214100000_support_agent.down.sql
           psql "$DB_URL" -v ON_ERROR_STOP=1 -q -f supabase/rollbacks/20261213210000_refunds.down.sql
           psql "$DB_URL" -v ON_ERROR_STOP=1 -q -f supabase/rollbacks/20261213180000_stripe_payments.down.sql
@@ -91,24 +94,37 @@ jobs:
           psql "$DB_URL" -v ON_ERROR_STOP=1 -q -f supabase/migrations/20261213180000_stripe_payments.sql
           psql "$DB_URL" -v ON_ERROR_STOP=1 -q -f supabase/migrations/20261213210000_refunds.sql
           psql "$DB_URL" -v ON_ERROR_STOP=1 -q -f supabase/migrations/20261214100000_support_agent.sql
+          psql "$DB_URL" -v ON_ERROR_STOP=1 -q -f supabase/migrations/20261214140000_agent_chats.sql
           supabase test db
       - name: Vuelta atrás y reaplicación (cancelación y reembolso)
         env:
           DB_URL: postgresql://postgres:postgres@127.0.0.1:54322/postgres
         run: |
+          psql "$DB_URL" -v ON_ERROR_STOP=1 -q -f supabase/rollbacks/20261214140000_agent_chats.down.sql
           psql "$DB_URL" -v ON_ERROR_STOP=1 -q -f supabase/rollbacks/20261214100000_support_agent.down.sql
           psql "$DB_URL" -v ON_ERROR_STOP=1 -q -f supabase/rollbacks/20261213210000_refunds.down.sql
           psql "$DB_URL" -v ON_ERROR_STOP=1 -q -f supabase/rollbacks/20261213210000_refunds.verify.sql
           psql "$DB_URL" -v ON_ERROR_STOP=1 -q -f supabase/migrations/20261213210000_refunds.sql
           psql "$DB_URL" -v ON_ERROR_STOP=1 -q -f supabase/migrations/20261214100000_support_agent.sql
+          psql "$DB_URL" -v ON_ERROR_STOP=1 -q -f supabase/migrations/20261214140000_agent_chats.sql
           supabase test db
       - name: Vuelta atrás y reaplicación (agente de postventa)
         env:
           DB_URL: postgresql://postgres:postgres@127.0.0.1:54322/postgres
         run: |
+          psql "$DB_URL" -v ON_ERROR_STOP=1 -q -f supabase/rollbacks/20261214140000_agent_chats.down.sql
           psql "$DB_URL" -v ON_ERROR_STOP=1 -q -f supabase/rollbacks/20261214100000_support_agent.down.sql
           psql "$DB_URL" -v ON_ERROR_STOP=1 -q -f supabase/rollbacks/20261214100000_support_agent.verify.sql
           psql "$DB_URL" -v ON_ERROR_STOP=1 -q -f supabase/migrations/20261214100000_support_agent.sql
+          psql "$DB_URL" -v ON_ERROR_STOP=1 -q -f supabase/migrations/20261214140000_agent_chats.sql
+          supabase test db
+      - name: Vuelta atrás y reaplicación (chats del agente)
+        env:
+          DB_URL: postgresql://postgres:postgres@127.0.0.1:54322/postgres
+        run: |
+          psql "$DB_URL" -v ON_ERROR_STOP=1 -q -f supabase/rollbacks/20261214140000_agent_chats.down.sql
+          psql "$DB_URL" -v ON_ERROR_STOP=1 -q -f supabase/rollbacks/20261214140000_agent_chats.verify.sql
+          psql "$DB_URL" -v ON_ERROR_STOP=1 -q -f supabase/migrations/20261214140000_agent_chats.sql
           supabase test db
 
   e2e:
@@ -134,7 +150,7 @@ jobs:
           supabase status -o env | sed 's/^API_URL=/SUPABASE_URL=/' | tr -d '"' >> "$GITHUB_ENV"
       - name: Servir Edge Functions
         run: |
-          printf 'ORDER_WORKER_SECRET=local-worker-secret\nEMAIL_PROVIDER=log\nDEMO_TRUCK_ID=demo-truck-1\nFLEET_TRACKING_URL=http://localhost:5174\nPAYMENTS_FAKE=true\nSTRIPE_WEBHOOK_SECRET=whsec_local_test\nSTORE_URL=http://localhost:5173\nAGENT_FAKE=true\n' > "$RUNNER_TEMP/fn.env"
+          printf 'ORDER_WORKER_SECRET=local-worker-secret\nEMAIL_PROVIDER=log\nDEMO_TRUCK_ID=demo-truck-1\nFLEET_TRACKING_URL=http://localhost:5174\nPAYMENTS_FAKE=true\nSTRIPE_WEBHOOK_SECRET=whsec_local_test\nSTORE_URL=http://localhost:5173\nAGENT_FAKE=true\nTURNSTILE_SECRET_KEY=1x0000000000000000000000000000000AA\nAGENT_IP_SALT=ci-salt\n' > "$RUNNER_TEMP/fn.env"
           nohup supabase functions serve --env-file "$RUNNER_TEMP/fn.env" --no-verify-jwt > "$RUNNER_TEMP/serve.log" 2>&1 &
           for i in $(seq 1 60); do
             code=$(curl -s -o /dev/null -w '%{http_code}' -X POST "$SUPABASE_URL/functions/v1/order-worker" || true)

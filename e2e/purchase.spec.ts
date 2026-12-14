@@ -208,6 +208,20 @@ test('el asistente propone cancelar y solo se cancela al confirmar', async ({ pa
   await orders.getByRole('button', { name: 'Cerrar' }).click()
 
   await page.getByRole('button', { name: 'Abrir el asistente' }).click()
+  await expect(proposal).toBeVisible()
+
+  // Un chat nuevo empieza vacío (y pasa otra vez por Turnstile); el anterior sigue en «Tus chats».
+  await help.getByRole('button', { name: 'Nuevo chat' }).click()
+  await expect(proposal).toBeHidden()
+  await help.getByLabel('Tu mensaje').fill('¿Dónde está mi pedido?')
+  await help.getByRole('button', { name: 'Enviar' }).click()
+  await expect(help.locator('.support__msg--assistant')).toHaveCount(1)
+  await expect(proposal).toBeHidden()
+  await help.getByRole('button', { name: 'Tus chats' }).click()
+  const chats = help.getByRole('list', { name: 'Tus chats' })
+  await expect(chats.getByRole('listitem')).toHaveCount(2)
+  await chats.getByRole('button', { name: /Cancela mi pedido/ }).click()
+
   await proposal.getByRole('button', { name: 'Confirmar cancelación' }).click()
   await expect(proposal).toContainText('Pedido cancelado. El reembolso ya está en marcha.')
   await page.getByRole('button', { name: 'Cerrar el asistente' }).click()

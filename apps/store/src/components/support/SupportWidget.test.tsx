@@ -6,6 +6,11 @@ import type { SupportChat } from "../../hooks/useSupportChat";
 
 const chat: SupportChat = {
   messages: [],
+  chats: [],
+  activeChatId: null,
+  needsCaptcha: true,
+  newChat: vi.fn(),
+  selectChat: vi.fn(),
   pending: false,
   error: null,
   send: vi.fn(async () => undefined),

@@ -1,5 +1,5 @@
 BEGIN;
-SELECT plan(44);
+SELECT plan(37);
 
 DELETE FROM public.agent_turns;
 DELETE FROM public.orders;
@@ -60,14 +60,6 @@ DECLARE r text;
 BEGIN
   PERFORM pg_temp.as_user(uid);
   r := public.reject_agent_proposal(p);
-  RESET ROLE;
-  RETURN r;
-END $$;
-CREATE FUNCTION pg_temp.start_turn(uid text) RETURNS jsonb LANGUAGE plpgsql AS $$
-DECLARE r jsonb;
-BEGIN
-  PERFORM pg_temp.as_user(uid);
-  r := public.start_agent_turn();
   RESET ROLE;
   RETURN r;
 END $$;
@@ -161,20 +153,6 @@ SELECT is((SELECT status FROM public.orders WHERE id = pg_temp.oid('exp')), 'PEN
 SELECT isnt(pg_temp.propose(pg_temp.ref('exp'), :C)->>'proposal_id', (SELECT id::text FROM t_exp),
   'tras caducar, proponer crea una propuesta nueva');
 
--- ===== cuota =====
-SELECT is(pg_temp.start_turn(:A)->>'decision', 'ok', 'el primer turno pasa');
-SELECT ok((pg_temp.start_turn(:A)->>'turn_id') IS NOT NULL, 'y devuelve el turno para auditarlo');
-INSERT INTO public.agent_turns (user_id, created_at)
-SELECT :A::uuid, now() - interval '1 hour' FROM generate_series(1, 18);
-SELECT is(pg_temp.start_turn(:A)->>'decision', 'rate-limited', 'al pasar de 20 turnos en 24 h se corta');
-SELECT is(pg_temp.start_turn(:B)->>'decision', 'ok', 'B tiene sus propios turnos');
-INSERT INTO public.agent_turns (user_id, created_at)
-SELECT :B::uuid, now() - interval '25 hours' FROM generate_series(1, 30);
-SELECT is(pg_temp.start_turn(:B)->>'decision', 'ok', 'los turnos de hace más de 24 h no cuentan');
-INSERT INTO public.agent_turns (user_id, created_at)
-SELECT :B::uuid, date_trunc('day', now()) FROM generate_series(1, 300);
-SELECT is(pg_temp.start_turn(:A)->>'decision', 'daily-cap', 'el tope diario global corta a todo el mundo');
-
 -- ===== lectura propia =====
 CREATE FUNCTION pg_temp.visible_proposals(uid text) RETURNS int LANGUAGE plpgsql AS $$
 DECLARE n int;
@@ -190,7 +168,6 @@ SELECT ok(has_table_privilege('service_role', 'public.agent_turns', 'UPDATE'), '
 -- ===== permisos =====
 SELECT ok(NOT has_function_privilege('anon', 'public.propose_order_cancellation(text)', 'EXECUTE'), 'anon no propone');
 SELECT ok(NOT has_function_privilege('anon', 'public.confirm_agent_proposal(uuid)', 'EXECUTE'), 'anon no confirma');
-SELECT ok(NOT has_function_privilege('anon', 'public.start_agent_turn()', 'EXECUTE'), 'anon no gasta turnos');
 SELECT ok(NOT has_table_privilege('authenticated', 'public.agent_turns', 'INSERT')
        AND NOT has_table_privilege('authenticated', 'public.agent_turns', 'SELECT'),
   'authenticated no lee ni escribe la auditoría');

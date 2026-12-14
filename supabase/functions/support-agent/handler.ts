@@ -20,7 +20,13 @@ export interface AuditRow {
 export interface HandlerDeps {
   /** Hay clave del modelo o AGENT_FAKE=true. */
   enabled: boolean;
-  startTurn(): Promise<{ decision: string; turnId?: string }>;
+  /** IP del cliente (x-forwarded-for); solo se usa en claro para Turnstile. */
+  ip: string | null;
+  /** Pimienta del hash de la IP (AGENT_IP_SALT). */
+  ipSalt: string;
+  verifyCaptcha(token: string, ip: string | null): Promise<boolean>;
+  startChat(ipHash: string): Promise<{ decision: string; chatId?: string }>;
+  startTurn(chatId: string, ipHash: string): Promise<{ decision: string; turnId?: string }>;
   runTurn(messages: AgentMessage[]): Promise<AgentTurn>;
   audit(row: AuditRow): Promise<void>;
   log(level: "info" | "warn" | "error", msg: string, fields?: Record<string, unknown>): void;
@@ -34,6 +40,8 @@ export interface HandlerResult {
 }
 
 const bodySchema = z.object({
+  chatId: z.string().uuid().optional(),
+  captchaToken: z.string().min(1).max(2048).optional(),
   messages: z.array(z.object({ role: z.enum(["user", "assistant"]), content: z.string() })),
 });
 
@@ -42,9 +50,16 @@ export function redact(text: string): string {
   return text.replace(/AIza[0-9A-Za-z_-]{10,}/g, "[redacted]");
 }
 
+/** sha256(ip + pimienta) en hex: cuenta turnos por IP sin guardar la IP. */
+export async function hashIp(ip: string | null, salt: string): Promise<string> {
+  const bytes = new TextEncoder().encode(`${salt}:${ip ?? "unknown"}`);
+  const digest = await crypto.subtle.digest("SHA-256", bytes);
+  return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
 export async function handleAgentRequest(rawBody: unknown, deps: HandlerDeps): Promise<HandlerResult> {
   if (!deps.enabled) {
-    deps.log("error", "agent.disabled", { reason: "GOOGLE_GENERATIVE_AI_API_KEY o AGENT_FAKE=true" });
+    deps.log("error", "agent.disabled", { reason: "GOOGLE_GENERATIVE_AI_API_KEY (o AGENT_FAKE=true), TURNSTILE_SECRET_KEY y AGENT_IP_SALT" });
     return { status: 503, body: { error: "AGENT_DISABLED" } };
   }
 
@@ -54,10 +69,28 @@ export async function handleAgentRequest(rawBody: unknown, deps: HandlerDeps): P
   const check = checkAgentInput(messages);
   if (!check.ok) return { status: 400, body: { error: "INVALID_MESSAGES", reason: check.reason } };
 
-  const quota = await deps.startTurn();
+  const ipHash = await hashIp(deps.ip, deps.ipSalt);
+  let chatId = parsed.data.chatId;
+  if (!chatId) {
+    // Un chat nuevo exige Turnstile: así un bot no abre chats en bucle con sesiones anónimas.
+    const token = parsed.data.captchaToken;
+    if (!token) return { status: 400, body: { error: "CAPTCHA_REQUIRED" } };
+    if (!(await deps.verifyCaptcha(token, deps.ip))) {
+      deps.log("warn", "agent.captcha_failed");
+      return { status: 403, body: { error: "CAPTCHA_FAILED" } };
+    }
+    const chat = await deps.startChat(ipHash);
+    if (chat.decision !== "ok" || !chat.chatId) {
+      deps.log("warn", "agent.quota", { decision: chat.decision });
+      return { status: 429, body: { error: chat.decision } };
+    }
+    chatId = chat.chatId;
+  }
+
+  const quota = await deps.startTurn(chatId, ipHash);
   if (quota.decision !== "ok" || !quota.turnId) {
     deps.log("warn", "agent.quota", { decision: quota.decision });
-    return { status: 429, body: { error: quota.decision } };
+    return { status: quota.decision === "chat-not-found" ? 409 : 429, body: { error: quota.decision } };
   }
 
   const started = deps.now();
@@ -76,7 +109,7 @@ export async function handleAgentRequest(rawBody: unknown, deps: HandlerDeps): P
       durationMs: deps.now() - started,
     });
     deps.log("info", "agent.turn", { turnId: quota.turnId, tools: turn.toolCalls.map((t) => t.name) });
-    return { status: 200, body: { reply: turn.reply, proposals: turn.proposals } };
+    return { status: 200, body: { chatId, reply: turn.reply, proposals: turn.proposals } };
   } catch (error) {
     const message = redact(error instanceof Error ? error.message : String(error));
     deps.log("error", "agent.failed", { turnId: quota.turnId, error: message });

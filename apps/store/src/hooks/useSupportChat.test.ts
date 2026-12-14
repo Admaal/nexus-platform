@@ -24,14 +24,14 @@ describe("useSupportChat", () => {
   });
 
   it("manda el historial al agente y muestra la respuesta con sus propuestas", async () => {
-    invoke.mockResolvedValue({ data: { reply: "¿Lo cancelo?", proposals: [proposal] }, error: null });
+    invoke.mockResolvedValue({ data: { chatId: "c1", reply: "¿Lo cancelo?", proposals: [proposal] }, error: null });
     const { result } = renderHook(() => useSupportChat());
 
-    await act(() => result.current.send("  cancela mi pedido  "));
+    await act(() => result.current.send("  cancela mi pedido  ", "tok-1"));
 
     expect(ensureAuth).toHaveBeenCalled();
     expect(invoke).toHaveBeenCalledWith("support-agent", {
-      body: { messages: [{ role: "user", content: "cancela mi pedido" }] },
+      body: { captchaToken: "tok-1", messages: [{ role: "user", content: "cancela mi pedido" }] },
     });
     expect(result.current.messages).toEqual([
       { role: "user", content: "cancela mi pedido" },
@@ -64,6 +64,12 @@ describe("useSupportChat", () => {
     [429, { error: "rate-limited" }, "Has usado todos los mensajes del asistente por hoy. Vuelve mañana."],
     [429, { error: "daily-cap" }, "El asistente de la demo ha llegado a su límite diario. Vuelve mañana."],
     [503, { error: "AGENT_DISABLED" }, "El asistente no está disponible ahora mismo."],
+    [429, { error: "chat-full" }, "Este chat ha llegado a su límite. Empieza uno nuevo."],
+    [409, { error: "chat-not-found" }, "Este chat ha caducado. Empieza uno nuevo."],
+    [429, { error: "too-many-chats" }, "Has abierto demasiados chats hoy. Vuelve mañana."],
+    [429, { error: "ip-limited" }, "Se han gastado los mensajes del asistente desde tu conexión por hoy. Vuelve mañana."],
+    [403, { error: "CAPTCHA_FAILED" }, "No hemos podido comprobar que no eres un bot. Inténtalo de nuevo."],
+    [400, { error: "CAPTCHA_REQUIRED" }, "No hemos podido comprobar que no eres un bot. Inténtalo de nuevo."],
     [502, { error: "AGENT_FAILED" }, "El asistente no ha podido responder. Inténtalo de nuevo."],
   ])("traduce un %i %j", async (status, body, message) => {
     invoke.mockResolvedValue(httpError(status, body));
@@ -120,5 +126,57 @@ describe("useSupportChat", () => {
 
     expect(rpc).toHaveBeenCalledWith("reject_agent_proposal", { p_proposal_id: "p1" });
     expect(result.current.messages[1]).toMatchObject({ proposals: [{ id: "p1", state: "rejected", note: "Vale, no se cancela." }] });
+  });
+
+  it("el primer mensaje de un chat lleva el token de Turnstile; los siguientes, solo el chatId", async () => {
+    invoke.mockResolvedValue({ data: { chatId: "c1", reply: "ok", proposals: [] }, error: null });
+    const { result } = renderHook(() => useSupportChat());
+
+    expect(result.current.needsCaptcha).toBe(true);
+    await act(() => result.current.send("hola", "tok-1"));
+    expect(result.current.needsCaptcha).toBe(false);
+    await act(() => result.current.send("¿y mi pedido?"));
+
+    expect(invoke.mock.calls[1]?.[1].body).toEqual({
+      chatId: "c1",
+      messages: [
+        { role: "user", content: "hola" },
+        { role: "assistant", content: "ok" },
+        { role: "user", content: "¿y mi pedido?" },
+      ],
+    });
+  });
+
+  it("«Nuevo chat» empieza vacío, pide Turnstile otra vez y el anterior sigue en la lista", async () => {
+    invoke
+      .mockResolvedValueOnce({ data: { chatId: "c1", reply: "uno", proposals: [] }, error: null })
+      .mockResolvedValueOnce({ data: { chatId: "c2", reply: "dos", proposals: [] }, error: null })
+      .mockResolvedValueOnce({ data: { chatId: "c1", reply: "uno otra vez", proposals: [] }, error: null });
+    const { result } = renderHook(() => useSupportChat());
+    await act(() => result.current.send("¿dónde está mi pedido?", "tok-1"));
+
+    act(() => result.current.newChat());
+    expect(result.current.messages).toEqual([]);
+    expect(result.current.needsCaptcha).toBe(true);
+    await act(() => result.current.send("cancela el otro", "tok-2"));
+
+    expect(invoke.mock.calls[1]?.[1].body).toEqual({ captchaToken: "tok-2", messages: [{ role: "user", content: "cancela el otro" }] });
+    expect(result.current.chats.map((c) => c.title)).toEqual(["cancela el otro", "¿dónde está mi pedido?"]);
+
+    const first = result.current.chats[1]!;
+    act(() => result.current.selectChat(first.id));
+    expect(result.current.activeChatId).toBe(first.id);
+    expect(result.current.messages[0]).toEqual({ role: "user", content: "¿dónde está mi pedido?" });
+    await act(() => result.current.send("gracias"));
+    expect(invoke.mock.calls[2]?.[1].body.chatId).toBe("c1");
+  });
+
+  it("«Nuevo chat» sobre un chat vacío no crea otro", () => {
+    const { result } = renderHook(() => useSupportChat());
+
+    act(() => result.current.newChat());
+    act(() => result.current.newChat());
+
+    expect(result.current.chats).toHaveLength(1);
   });
 });

@@ -1,5 +1,5 @@
 import { useCallback, useState } from "react";
-import { AGENT_LIMITS } from "@nexus/domain";
+import { AGENT_LIMITS, chatTitle } from "@nexus/domain";
 import { supabase } from "../lib/supabase";
 import { agentErrorMessage, proposalOutcome } from "../lib/orderErrors";
 import { useAuth } from "../contexts/AuthContext";
@@ -24,13 +24,40 @@ export interface ChatMessage {
   proposals?: ProposalCard[];
 }
 
-export interface SupportChat {
+/** Un chat en la lista: los mensajes viven solo en el navegador (ADR 0014). */
+export interface ChatSummary {
+  id: string;
+  title: string;
+  createdAt: string;
+}
+
+interface ChatState extends ChatSummary {
+  /** Id del chat en el servidor: llega con la primera respuesta, tras Turnstile. */
+  serverId?: string;
   messages: ChatMessage[];
+}
+
+export interface SupportChat {
+  /** Mensajes del chat activo. */
+  messages: ChatMessage[];
+  /** Chats de esta visita, el más reciente primero. */
+  chats: ChatSummary[];
+  activeChatId: string | null;
+  /** El chat activo aún no existe en el servidor: su primer mensaje lleva un token de Turnstile. */
+  needsCaptcha: boolean;
   pending: boolean;
   error: string | null;
-  send(text: string): Promise<void>;
+  send(text: string, captchaToken?: string): Promise<void>;
+  newChat(): void;
+  selectChat(id: string): void;
   confirm(proposalId: string): Promise<void>;
   reject(proposalId: string): Promise<void>;
+}
+
+let localIds = 0;
+function emptyChat(): ChatState {
+  localIds += 1;
+  return { id: `chat-${Date.now()}-${localIds}`, title: chatTitle(""), createdAt: new Date().toISOString(), messages: [] };
 }
 
 async function errorCode(error: unknown): Promise<string> {
@@ -44,49 +71,86 @@ async function errorCode(error: unknown): Promise<string> {
 
 export function useSupportChat({ onOrdersChanged }: { onOrdersChanged?: () => unknown } = {}): SupportChat {
   const { ensureAuth } = useAuth();
-  const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [chats, setChats] = useState<ChatState[]>([]);
+  const [activeId, setActiveId] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const active = chats.find((c) => c.id === activeId) ?? null;
+
+  const patchChat = useCallback((id: string, patch: (chat: ChatState) => ChatState) => {
+    setChats((current) => current.map((c) => (c.id === id ? patch(c) : c)));
+  }, []);
+
   const updateProposal = useCallback((id: string, patch: Partial<ProposalCard>) => {
-    setMessages((current) =>
-      current.map((m) =>
-        m.proposals?.some((p) => p.id === id)
-          ? { ...m, proposals: m.proposals.map((p) => (p.id === id ? { ...p, ...patch } : p)) }
-          : m
-      )
+    setChats((current) =>
+      current.map((chat) => ({
+        ...chat,
+        messages: chat.messages.map((m) =>
+          m.proposals?.some((p) => p.id === id)
+            ? { ...m, proposals: m.proposals.map((p) => (p.id === id ? { ...p, ...patch } : p)) }
+            : m
+        ),
+      }))
     );
   }, []);
 
-  const send = useCallback(async (text: string) => {
+  const newChat = useCallback(() => {
+    if (active && active.messages.length === 0) return;
+    const chat = emptyChat();
+    setChats((current) => [chat, ...current]);
+    setActiveId(chat.id);
+    setError(null);
+  }, [active]);
+
+  const selectChat = useCallback((id: string) => {
+    setActiveId(id);
+    setError(null);
+  }, []);
+
+  const send = useCallback(async (text: string, captchaToken?: string) => {
     const content = text.trim();
     if (!content) return;
-    const history: ChatMessage[] = [...messages, { role: "user", content }];
-    setMessages(history);
+    let chat = active;
+    if (!chat) {
+      chat = emptyChat();
+      const created = chat;
+      setChats((current) => [created, ...current]);
+      setActiveId(created.id);
+    }
+    const chatId = chat.id;
+    const history: ChatMessage[] = [...chat.messages, { role: "user", content }];
+    const title = chat.messages.length === 0 ? chatTitle(content) : chat.title;
+    patchChat(chatId, (c) => ({ ...c, title, messages: history }));
     setError(null);
     setPending(true);
     try {
       await ensureAuth();
       // Solo texto: las propuestas no vuelven al modelo, viven en la BD.
-      const body = { messages: history.slice(-AGENT_LIMITS.maxMessages).map(({ role, content: c }) => ({ role, content: c })) };
+      const messages = history.slice(-AGENT_LIMITS.maxMessages).map(({ role, content: c }) => ({ role, content: c }));
+      const body = chat.serverId ? { chatId: chat.serverId, messages } : { captchaToken, messages };
       const { data, error: invokeError } = await supabase.functions.invoke("support-agent", { body });
       if (invokeError || !data) {
         setError(agentErrorMessage(invokeError ? await errorCode(invokeError) : "AGENT_FAILED"));
         return;
       }
-      const reply = data as { reply: string; proposals: AgentProposal[] };
-      setMessages((current) => [
-        ...current,
-        {
-          role: "assistant",
-          content: reply.reply,
-          ...(reply.proposals.length ? { proposals: reply.proposals.map((p) => ({ ...p, state: "open" as const })) } : {}),
-        },
-      ]);
+      const reply = data as { chatId: string; reply: string; proposals: AgentProposal[] };
+      patchChat(chatId, (c) => ({
+        ...c,
+        serverId: reply.chatId ?? c.serverId,
+        messages: [
+          ...c.messages,
+          {
+            role: "assistant",
+            content: reply.reply,
+            ...(reply.proposals.length ? { proposals: reply.proposals.map((p) => ({ ...p, state: "open" as const })) } : {}),
+          },
+        ],
+      }));
     } finally {
       setPending(false);
     }
-  }, [messages, ensureAuth]);
+  }, [active, ensureAuth, patchChat]);
 
   const confirm = useCallback(async (proposalId: string) => {
     updateProposal(proposalId, { state: "working" });
@@ -111,5 +175,17 @@ export function useSupportChat({ onOrdersChanged }: { onOrdersChanged?: () => un
     );
   }, [updateProposal]);
 
-  return { messages, pending, error, send, confirm, reject };
+  return {
+    messages: active?.messages ?? [],
+    chats: chats.map(({ id, title, createdAt }) => ({ id, title, createdAt })),
+    activeChatId: active?.id ?? null,
+    needsCaptcha: !active?.serverId,
+    pending,
+    error,
+    send,
+    newChat,
+    selectChat,
+    confirm,
+    reject,
+  };
 }

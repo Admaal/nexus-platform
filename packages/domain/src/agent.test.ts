@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { AGENT_LIMITS, agentQuota, checkAgentInput, decideProposalConfirmation } from './agent'
+import { AGENT_LIMITS, agentQuota, chatQuota, chatTitle, checkAgentInput, decideProposalConfirmation } from './agent'
 
 const user = (content: string) => ({ role: 'user' as const, content })
 const assistant = (content: string) => ({ role: 'assistant' as const, content })
@@ -59,18 +59,41 @@ describe('decideProposalConfirmation', () => {
   })
 })
 
+const usage = { userTurns24h: 0, allTurnsToday: 0, ipTurns24h: 0, chatTurns: 0 }
+
 describe('agentQuota', () => {
-  it('deja pasar por debajo de los límites', () => {
-    expect(agentQuota({ userTurns24h: AGENT_LIMITS.turnsPerUser24h - 1, allTurnsToday: AGENT_LIMITS.turnsPerDay - 1 })).toBe('ok')
+  it('deja pasar por debajo de todos los límites', () => {
+    expect(agentQuota({
+      userTurns24h: AGENT_LIMITS.turnsPerUser24h - 1,
+      allTurnsToday: AGENT_LIMITS.turnsPerDay - 1,
+      ipTurns24h: AGENT_LIMITS.turnsPerIp24h - 1,
+      chatTurns: AGENT_LIMITS.turnsPerChat - 1,
+    })).toBe('ok')
   })
 
   it('corta a la persona que ya gastó sus turnos', () => {
-    expect(agentQuota({ userTurns24h: AGENT_LIMITS.turnsPerUser24h, allTurnsToday: 0 })).toBe('rate-limited')
+    expect(agentQuota({ ...usage, userTurns24h: AGENT_LIMITS.turnsPerUser24h })).toBe('rate-limited')
   })
 
-  it('el tope diario global manda aunque la persona tenga turnos', () => {
-    expect(agentQuota({ userTurns24h: 0, allTurnsToday: AGENT_LIMITS.turnsPerDay })).toBe('daily-cap')
-    expect(agentQuota({ userTurns24h: AGENT_LIMITS.turnsPerUser24h, allTurnsToday: AGENT_LIMITS.turnsPerDay })).toBe('daily-cap')
+  it('corta a la IP que ya gastó sus turnos, aunque cada sesión anónima tenga turnos', () => {
+    expect(agentQuota({ ...usage, ipTurns24h: AGENT_LIMITS.turnsPerIp24h })).toBe('ip-limited')
+  })
+
+  it('un chat lleno pide empezar otro', () => {
+    expect(agentQuota({ ...usage, chatTurns: AGENT_LIMITS.turnsPerChat })).toBe('chat-full')
+  })
+
+  it('el orden es tope global, IP, persona y chat', () => {
+    const all = {
+      userTurns24h: AGENT_LIMITS.turnsPerUser24h,
+      allTurnsToday: AGENT_LIMITS.turnsPerDay,
+      ipTurns24h: AGENT_LIMITS.turnsPerIp24h,
+      chatTurns: AGENT_LIMITS.turnsPerChat,
+    }
+    expect(agentQuota(all)).toBe('daily-cap')
+    expect(agentQuota({ ...all, allTurnsToday: 0 })).toBe('ip-limited')
+    expect(agentQuota({ ...all, allTurnsToday: 0, ipTurns24h: 0 })).toBe('rate-limited')
+    expect(agentQuota({ ...all, allTurnsToday: 0, ipTurns24h: 0, userTurns24h: 0 })).toBe('chat-full')
   })
 
   it('los límites son los del plan', () => {
@@ -79,8 +102,41 @@ describe('agentQuota', () => {
       maxChars: 500,
       turnsPerUser24h: 20,
       turnsPerDay: 300,
+      turnsPerIp24h: 40,
+      turnsPerChat: 15,
+      chatsPerUser24h: 5,
+      chatsPerIp24h: 10,
       maxSteps: 4,
       proposalTtlMinutes: 15,
+      retentionDays: 30,
     })
+  })
+})
+
+describe('chatQuota', () => {
+  it('deja abrir chats por debajo de los límites', () => {
+    expect(chatQuota({ userChats24h: AGENT_LIMITS.chatsPerUser24h - 1, ipChats24h: AGENT_LIMITS.chatsPerIp24h - 1 })).toBe('ok')
+  })
+
+  it('corta a la persona o a la IP que ya abrió demasiados chats', () => {
+    expect(chatQuota({ userChats24h: AGENT_LIMITS.chatsPerUser24h, ipChats24h: 0 })).toBe('too-many-chats')
+    expect(chatQuota({ userChats24h: 0, ipChats24h: AGENT_LIMITS.chatsPerIp24h })).toBe('too-many-chats')
+  })
+})
+
+describe('chatTitle', () => {
+  it('usa el primer mensaje sin espacios de más', () => {
+    expect(chatTitle('  ¿Dónde   está\n mi pedido?  ')).toBe('¿Dónde está mi pedido?')
+  })
+
+  it('recorta a 40 caracteres con puntos suspensivos', () => {
+    const title = chatTitle('a'.repeat(41))
+    expect(title).toBe('a'.repeat(39) + '…')
+    expect(title).toHaveLength(40)
+    expect(chatTitle('b'.repeat(40))).toBe('b'.repeat(40))
+  })
+
+  it('un mensaje vacío da un título genérico', () => {
+    expect(chatTitle('   ')).toBe('Nuevo chat')
   })
 })

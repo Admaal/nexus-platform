@@ -8,6 +8,8 @@ const storeEnv = {
   VITE_SUPABASE_URL: supabaseUrl,
   VITE_SUPABASE_ANON_KEY: anonKey,
   VITE_FLEET_URL: 'http://localhost:5174',
+  // Sitekey de prueba pública de Cloudflare Turnstile: siempre pasa (ADR 0014).
+  VITE_TURNSTILE_SITE_KEY: '1x00000000000000000000AA',
 }
 const fleetEnv = {
   VITE_SUPABASE_URL: supabaseUrl,

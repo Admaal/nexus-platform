@@ -87,7 +87,22 @@ supabase db push --linked            # 20261214100000_support_agent
 supabase functions deploy support-agent
 ```
 
-Sin la clave, `support-agent` responde 503 y la tienda muestra «El asistente no está disponible». `AGENT_FAKE=true` es solo para local y CI. Los límites (20 turnos por persona en 24 h, 300 al día) están en `start_agent_turn`. La vuelta atrás, en `supabase/rollbacks/20261214100000_support_agent.down.sql`, borra las propuestas abiertas y la auditoría ([ADR 0013](adr/0013-el-modelo-nunca-toca-el-dinero.md)).
+#### Turnstile y límites por IP
+
+1. En Cloudflare, crea un widget de Turnstile para el dominio de la tienda (modo *Managed*). Lo creas tú.
+2. La **sitekey** es pública: va en Vercel como `VITE_TURNSTILE_SITE_KEY` (proyecto de la tienda) y obliga a redesplegar.
+3. El **secreto** y la pimienta de la IP van como secretos de la función, y la migración se aplica antes de desplegar:
+
+```bash
+supabase secrets set TURNSTILE_SECRET_KEY=<secreto del widget>
+supabase secrets set AGENT_IP_SALT=<valor largo y aleatorio>
+supabase db push --linked            # 20261214140000_agent_chats
+supabase functions deploy support-agent
+```
+
+Sin la clave del modelo, sin `TURNSTILE_SECRET_KEY` o sin `AGENT_IP_SALT`, `support-agent` responde 503 y la tienda muestra «El asistente no está disponible». Los límites de chats y turnos por IP están en `start_agent_chat` y `start_agent_turn`. El cron `agent-retention` borra lo del asistente a los 30 días. La vuelta atrás está en `supabase/rollbacks/20261214140000_agent_chats.down.sql` ([ADR 0014](adr/0014-freno-a-bots-y-retencion-del-asistente.md)).
+
+Además, `AGENT_FAKE=true` es solo para local y CI. La vuelta atrás, en `supabase/rollbacks/20261214100000_support_agent.down.sql`, borra las propuestas abiertas y la auditoría ([ADR 0013](adr/0013-el-modelo-nunca-toca-el-dinero.md)).
 
 ### Comprobaciones tras desplegar
 

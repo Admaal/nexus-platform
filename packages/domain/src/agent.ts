@@ -11,10 +11,20 @@ export const AGENT_LIMITS = {
   turnsPerUser24h: 20,
   /** Turnos de todo el mundo en el día: protege la cuota gratuita del modelo. */
   turnsPerDay: 300,
+  /** Turnos por IP en 24 h: un bot puede crear muchas sesiones anónimas, pero no muchas IP. */
+  turnsPerIp24h: 40,
+  /** Turnos por chat: un asunto, una conversación corta. */
+  turnsPerChat: 15,
+  /** Chats nuevos por persona en 24 h; cada uno pasa por Turnstile. */
+  chatsPerUser24h: 5,
+  /** Chats nuevos por IP en 24 h. */
+  chatsPerIp24h: 10,
   /** Pasos del bucle de herramientas por turno. */
   maxSteps: 4,
   /** Minutos que vive una propuesta sin confirmar. */
   proposalTtlMinutes: 15,
+  /** Días que el servidor guarda chats, turnos auditados y propuestas. */
+  retentionDays: 30,
 } as const
 
 export interface AgentMessage {
@@ -62,11 +72,32 @@ export function decideProposalConfirmation(
 export interface AgentUsage {
   readonly userTurns24h: number
   readonly allTurnsToday: number
+  readonly ipTurns24h: number
+  readonly chatTurns: number
 }
 
-/** Antes de llamar al modelo: el tope global primero, luego el de la persona. */
-export function agentQuota({ userTurns24h, allTurnsToday }: AgentUsage): 'ok' | 'rate-limited' | 'daily-cap' {
+export type AgentQuota = 'ok' | 'daily-cap' | 'ip-limited' | 'rate-limited' | 'chat-full'
+
+/** Antes de llamar al modelo: tope global, luego la IP, la persona y por último el chat. */
+export function agentQuota({ userTurns24h, allTurnsToday, ipTurns24h, chatTurns }: AgentUsage): AgentQuota {
   if (allTurnsToday >= AGENT_LIMITS.turnsPerDay) return 'daily-cap'
+  if (ipTurns24h >= AGENT_LIMITS.turnsPerIp24h) return 'ip-limited'
   if (userTurns24h >= AGENT_LIMITS.turnsPerUser24h) return 'rate-limited'
+  if (chatTurns >= AGENT_LIMITS.turnsPerChat) return 'chat-full'
   return 'ok'
+}
+
+/** Abrir un chat (tras Turnstile): límite por persona y por IP. */
+export function chatQuota({ userChats24h, ipChats24h }: { readonly userChats24h: number; readonly ipChats24h: number }): 'ok' | 'too-many-chats' {
+  if (userChats24h >= AGENT_LIMITS.chatsPerUser24h || ipChats24h >= AGENT_LIMITS.chatsPerIp24h) return 'too-many-chats'
+  return 'ok'
+}
+
+const TITLE_MAX = 40
+
+/** Título de un chat en la lista: su primer mensaje, en una línea y como mucho 40 caracteres. */
+export function chatTitle(firstMessage: string): string {
+  const line = firstMessage.trim().replace(/\s+/g, ' ')
+  if (line === '') return 'Nuevo chat'
+  return line.length > TITLE_MAX ? `${line.slice(0, TITLE_MAX - 1)}…` : line
 }
