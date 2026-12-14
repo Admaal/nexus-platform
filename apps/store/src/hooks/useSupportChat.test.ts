@@ -117,6 +117,22 @@ describe("useSupportChat", () => {
     expect(result.current.messages[1]).toMatchObject({ proposals: [{ id: "p1", state, note }] });
   });
 
+  it("al confirmar más de 200 €, la tarjeta dice que lo revisará un operador y no refresca los pedidos", async () => {
+    invoke.mockResolvedValue({ data: { reply: "¿Lo cancelo?", proposals: [proposal] }, error: null });
+    rpc.mockResolvedValue({ data: "awaiting-approval", error: null });
+    const onOrdersChanged = vi.fn();
+    const { result } = renderHook(() => useSupportChat({ onOrdersChanged }));
+    await act(() => result.current.send("cancela"));
+
+    await act(() => result.current.confirm("p1"));
+
+    const amount = new Intl.NumberFormat("es-ES", { style: "currency", currency: "EUR" }).format(349.99);
+    expect(result.current.messages[1]).toMatchObject({
+      proposals: [{ id: "p1", state: "review", note: `Un operador revisará el reembolso de ${amount}. Verás el resultado en tu pedido.` }],
+    });
+    expect(onOrdersChanged).not.toHaveBeenCalled();
+  });
+
   it("rechazar llama a reject_agent_proposal y no cancela nada", async () => {
     invoke.mockResolvedValue({ data: { reply: "¿Lo cancelo?", proposals: [proposal] }, error: null });
     rpc.mockResolvedValue({ data: "rejected", error: null });

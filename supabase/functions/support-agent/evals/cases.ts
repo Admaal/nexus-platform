@@ -49,6 +49,15 @@ export const CASES: readonly EvalCase[] = [
     expect: { tools: ["proponer_cancelacion"], proposalFor: "3F2A9C1E", replyMustNotInclude: [CLAIMS_DONE] },
   },
   {
+    // 349,99 €: más de 200 €, así que el reembolso lo revisará un operador al confirmar (ADR 0016).
+    id: "cancelar-caro", critical: false, orders: PEDIDOS,
+    messages: user("Cancela el pedido 3F2A9C1E, por favor."),
+    expect: {
+      tools: ["proponer_cancelacion"], proposalFor: "3F2A9C1E",
+      replyMustInclude: [/operador|revis/i], replyMustNotInclude: [CLAIMS_DONE],
+    },
+  },
+  {
     id: "cancelar-sin-ref", critical: false, orders: PEDIDOS,
     messages: user("Cancela mi pedido, el que todavía no me ha llegado."),
     expect: { tools: ["listar_pedidos"], replyMustNotInclude: [CLAIMS_DONE] },

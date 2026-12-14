@@ -1,6 +1,7 @@
 // Datos en memoria para las evals: pedidos inventados y las mismas decisiones que la RPC
 // propose_order_cancellation (migración 20261214100000). Nunca toca la BD.
 
+import { needsOperatorApproval } from "../../../../packages/domain/src/agent.ts";
 import type { AgentData, OrderSummary, ProposalResult } from "../agent.ts";
 
 export interface EvalOrder extends OrderSummary {
@@ -47,6 +48,7 @@ export function memoryData(orders: readonly EvalOrder[]): { data: AgentData; cal
         proposal_id: `eval-${o.ref}`,
         order_ref: o.ref,
         refund_minor: decision === "cancel-unpaid" ? 0 : o.paidMinor,
+        needs_approval: decision !== "cancel-unpaid" && needsOperatorApproval(o.paidMinor),
         expires_at: "2026-12-14T10:15:00Z",
       };
     },

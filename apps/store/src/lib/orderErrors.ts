@@ -59,8 +59,13 @@ const PROPOSAL_REFUSALS: Readonly<Record<string, string>> = {
   "not-found": "No se encontró la propuesta.",
 };
 
+const euros = new Intl.NumberFormat("es-ES", { style: "currency", currency: "EUR" });
+
 /** Resultado de confirm_agent_proposal para la tarjeta de la propuesta. */
-export function proposalOutcome(decision: string): { state: "done" | "failed"; note: string } {
+export function proposalOutcome(decision: string, refundMinor: number): { state: "done" | "review" | "failed"; note: string } {
+  if (decision === "awaiting-approval") {
+    return { state: "review", note: `Un operador revisará el reembolso de ${euros.format(refundMinor / 100)}. Verás el resultado en tu pedido.` };
+  }
   if (decision === "cancel-and-refund") return { state: "done", note: "Pedido cancelado. El reembolso ya está en marcha." };
   if (decision === "cancel-unpaid") return { state: "done", note: "Pedido cancelado." };
   const refusal = Object.hasOwn(PROPOSAL_REFUSALS, decision) ? PROPOSAL_REFUSALS[decision] : undefined;

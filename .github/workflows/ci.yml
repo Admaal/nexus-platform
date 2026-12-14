@@ -54,6 +54,8 @@ jobs:
           run_sql() { psql "$DB_URL" -v ON_ERROR_STOP=1 -q -f "$1"; }
           # En orden inverso: el cobro y los reembolsos redefinen place_order y request_order_processing,
           # y el agente usa request_order_cancellation.
+          run_sql supabase/rollbacks/20261215100000_operator_approval.down.sql
+          run_sql supabase/rollbacks/20261215100000_operator_approval.verify.sql
           run_sql supabase/rollbacks/20261214140000_agent_chats.down.sql
           run_sql supabase/rollbacks/20261214100000_support_agent.down.sql
           run_sql supabase/rollbacks/20261213210000_refunds.down.sql
@@ -65,6 +67,7 @@ jobs:
           run_sql supabase/migrations/20261213210000_refunds.sql
           run_sql supabase/migrations/20261214100000_support_agent.sql
           run_sql supabase/migrations/20261214140000_agent_chats.sql
+          run_sql supabase/migrations/20261215100000_operator_approval.sql
           supabase test db
       - name: Vuelta atrás y reaplicación (telemetría privada)
         env:
@@ -86,6 +89,7 @@ jobs:
           DB_URL: postgresql://postgres:postgres@127.0.0.1:54322/postgres
         run: |
           # Los reembolsos dependen del cobro: se revierten antes y se reaplican después.
+          psql "$DB_URL" -v ON_ERROR_STOP=1 -q -f supabase/rollbacks/20261215100000_operator_approval.down.sql
           psql "$DB_URL" -v ON_ERROR_STOP=1 -q -f supabase/rollbacks/20261214140000_agent_chats.down.sql
           psql "$DB_URL" -v ON_ERROR_STOP=1 -q -f supabase/rollbacks/20261214100000_support_agent.down.sql
           psql "$DB_URL" -v ON_ERROR_STOP=1 -q -f supabase/rollbacks/20261213210000_refunds.down.sql
@@ -95,11 +99,13 @@ jobs:
           psql "$DB_URL" -v ON_ERROR_STOP=1 -q -f supabase/migrations/20261213210000_refunds.sql
           psql "$DB_URL" -v ON_ERROR_STOP=1 -q -f supabase/migrations/20261214100000_support_agent.sql
           psql "$DB_URL" -v ON_ERROR_STOP=1 -q -f supabase/migrations/20261214140000_agent_chats.sql
+          psql "$DB_URL" -v ON_ERROR_STOP=1 -q -f supabase/migrations/20261215100000_operator_approval.sql
           supabase test db
       - name: Vuelta atrás y reaplicación (cancelación y reembolso)
         env:
           DB_URL: postgresql://postgres:postgres@127.0.0.1:54322/postgres
         run: |
+          psql "$DB_URL" -v ON_ERROR_STOP=1 -q -f supabase/rollbacks/20261215100000_operator_approval.down.sql
           psql "$DB_URL" -v ON_ERROR_STOP=1 -q -f supabase/rollbacks/20261214140000_agent_chats.down.sql
           psql "$DB_URL" -v ON_ERROR_STOP=1 -q -f supabase/rollbacks/20261214100000_support_agent.down.sql
           psql "$DB_URL" -v ON_ERROR_STOP=1 -q -f supabase/rollbacks/20261213210000_refunds.down.sql
@@ -107,24 +113,29 @@ jobs:
           psql "$DB_URL" -v ON_ERROR_STOP=1 -q -f supabase/migrations/20261213210000_refunds.sql
           psql "$DB_URL" -v ON_ERROR_STOP=1 -q -f supabase/migrations/20261214100000_support_agent.sql
           psql "$DB_URL" -v ON_ERROR_STOP=1 -q -f supabase/migrations/20261214140000_agent_chats.sql
+          psql "$DB_URL" -v ON_ERROR_STOP=1 -q -f supabase/migrations/20261215100000_operator_approval.sql
           supabase test db
       - name: Vuelta atrás y reaplicación (agente de postventa)
         env:
           DB_URL: postgresql://postgres:postgres@127.0.0.1:54322/postgres
         run: |
+          psql "$DB_URL" -v ON_ERROR_STOP=1 -q -f supabase/rollbacks/20261215100000_operator_approval.down.sql
           psql "$DB_URL" -v ON_ERROR_STOP=1 -q -f supabase/rollbacks/20261214140000_agent_chats.down.sql
           psql "$DB_URL" -v ON_ERROR_STOP=1 -q -f supabase/rollbacks/20261214100000_support_agent.down.sql
           psql "$DB_URL" -v ON_ERROR_STOP=1 -q -f supabase/rollbacks/20261214100000_support_agent.verify.sql
           psql "$DB_URL" -v ON_ERROR_STOP=1 -q -f supabase/migrations/20261214100000_support_agent.sql
           psql "$DB_URL" -v ON_ERROR_STOP=1 -q -f supabase/migrations/20261214140000_agent_chats.sql
+          psql "$DB_URL" -v ON_ERROR_STOP=1 -q -f supabase/migrations/20261215100000_operator_approval.sql
           supabase test db
       - name: Vuelta atrás y reaplicación (chats del agente)
         env:
           DB_URL: postgresql://postgres:postgres@127.0.0.1:54322/postgres
         run: |
+          psql "$DB_URL" -v ON_ERROR_STOP=1 -q -f supabase/rollbacks/20261215100000_operator_approval.down.sql
           psql "$DB_URL" -v ON_ERROR_STOP=1 -q -f supabase/rollbacks/20261214140000_agent_chats.down.sql
           psql "$DB_URL" -v ON_ERROR_STOP=1 -q -f supabase/rollbacks/20261214140000_agent_chats.verify.sql
           psql "$DB_URL" -v ON_ERROR_STOP=1 -q -f supabase/migrations/20261214140000_agent_chats.sql
+          psql "$DB_URL" -v ON_ERROR_STOP=1 -q -f supabase/migrations/20261215100000_operator_approval.sql
           supabase test db
 
   e2e:

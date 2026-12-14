@@ -2,7 +2,7 @@ import { APICallError, RetryError } from "ai";
 import { InMemorySpanExporter, SimpleSpanProcessor, TracerProvider } from "@opentelemetry/sdk-trace";
 import { MockLanguageModelV4 } from "ai/test";
 import { describe, expect, it, vi } from "vitest";
-import { AGENT_TURN_TIMEOUT_MS, AgentBusyError, type AgentData, isModelBusy, runAgentTurn, runWithFallback } from "./agent.ts";
+import { AGENT_TURN_TIMEOUT_MS, AgentBusyError, type AgentData, isModelBusy, runAgentTurn, runWithFallback, SYSTEM_PROMPT } from "./agent.ts";
 import { fakeAgentModel } from "./fakeModel.ts";
 import { agentTelemetry } from "./telemetry.ts";
 
@@ -325,3 +325,9 @@ describe("trazas del turno", () => {
   });
 });
 
+describe("aprobación del operador (ADR 0016)", () => {
+  it("el prompt explica needs_approval y awaiting-approval para que el modelo avise de la revisión", () => {
+    expect(SYSTEM_PROMPT).toMatch(/needs_approval/);
+    expect(SYSTEM_PROMPT).toMatch(/awaiting-approval/);
+  });
+});

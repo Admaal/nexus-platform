@@ -17,3 +17,4 @@
 | [0013](0013-el-modelo-nunca-toca-el-dinero.md) | Agente de postventa: el modelo propone, la persona confirma |
 | [0014](0014-freno-a-bots-y-retencion-del-asistente.md) | Asistente: chats separados, Turnstile, límites por IP y borrado a los 30 días |
 | [0015](0015-trazas-del-asistente-sin-contenido.md) | Trazas OpenTelemetry del asistente en Langfuse, sin el texto de las conversaciones |
+| [0016](0016-operador-aprueba-reembolsos-grandes.md) | Un operador aprueba los reembolsos del asistente de más de 200 € |

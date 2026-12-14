@@ -5,6 +5,7 @@ import '@nexus/ui/base.css'
 import "./index.css";
 import { validateEnv } from "./lib/env";
 import App from "./App";
+import { Approvals } from "./approvals/Approvals";
 import { SettingsIcon } from "./components/ui/Icon";
 
 // H6: Validar env UNA sola vez antes de montar React.
@@ -50,7 +51,8 @@ if (!rootElement) throw new Error("No se encontró el elemento #root");
 createRoot(rootElement).render(
   <StrictMode>
     <ErrorBoundary>
-      <App />
+      {/* /aprobaciones: la cola del operador (ADR 0016). Sin router: el panel tiene dos vistas. */}
+      {window.location.pathname.replace(/\/+$/, "") === "/aprobaciones" ? <Approvals /> : <App />}
     </ErrorBoundary>
   </StrictMode>,
 );

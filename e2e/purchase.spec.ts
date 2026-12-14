@@ -1,5 +1,5 @@
 import AxeBuilder from '@axe-core/playwright'
-import { expect, test } from '@playwright/test'
+import { expect, test, type Locator, type Page } from '@playwright/test'
 
 const SUPABASE_URL = process.env['SUPABASE_URL'] ?? 'http://127.0.0.1:54321'
 const SERVICE_ROLE_KEY = process.env['SERVICE_ROLE_KEY'] ?? ''
@@ -173,9 +173,27 @@ test('cancelar un pedido pagado lo reembolsa y detiene el envío', async ({ page
   await expect(orderCard.getByRole('button', { name: 'Cancelar pedido' })).toHaveCount(0)
 })
 
-test('el asistente propone cancelar y solo se cancela al confirmar', async ({ page }) => {
+/** Compra un producto concreto del catálogo; el umbral del operador depende del importe (ADR 0016). */
+async function buy(page: Page, product: string, name: string): Promise<Locator> {
   await page.goto('/')
-  await page.getByRole('button', { name: 'Añadir' }).first().click()
+  await page.locator('.product-card', { hasText: product }).getByRole('button', { name: 'Añadir' }).click()
+  await page.getByRole('button', { name: 'Carrito' }).click()
+  await page.getByRole('button', { name: /Proceder al pago/ }).click()
+  await page.getByLabel('Nombre completo').fill(name)
+  await page.getByLabel('Correo electrónico').fill(`${name.split(' ')[0]?.toLowerCase()}-${Date.now()}@example.com`)
+  await page.getByLabel('Dirección de envío').fill('Calle Mayor 3, 28001 Madrid')
+  await page.getByRole('button', { name: /Confirmar Pedido/ }).click()
+  const orders = page.getByRole('dialog', { name: 'Mis pedidos' })
+  const orderCard = orders.locator('.order-card').first()
+  await expect(orderCard.getByRole('list', { name: 'Progreso del pedido' })).toContainText('Pago confirmado — completado')
+  await orders.getByRole('button', { name: 'Cerrar' }).click()
+  return orderCard
+}
+
+test('el asistente propone cancelar y solo se cancela al confirmar', async ({ page }) => {
+  // 95 €: por debajo del umbral, confirmar reembolsa sin esperar a un operador.
+  await page.goto('/')
+  await page.locator('.product-card', { hasText: 'Ratón Ergonómico X' }).getByRole('button', { name: 'Añadir' }).click()
   await page.getByRole('button', { name: 'Carrito' }).click()
   await page.getByRole('button', { name: /Proceder al pago/ }).click()
   await page.getByLabel('Nombre completo').fill('Katherine Johnson')
@@ -227,6 +245,59 @@ test('el asistente propone cancelar y solo se cancela al confirmar', async ({ pa
   await page.getByRole('button', { name: 'Cerrar el asistente' }).click()
 
   await page.getByRole('button', { name: 'Pedidos' }).click()
+  await expect
+    .poll(
+      async () => {
+        await kickWorker()
+        return orderCard.textContent()
+      },
+      { timeout: 30_000 },
+    )
+    .toContain('Pedido cancelado y reembolsado.')
+})
+
+test('más de 200 €: el asistente deja el reembolso esperando y un operador lo aprueba', async ({ page }) => {
+  const orderCard = await buy(page, 'Auriculares Noise Cancelling', 'Grace Hopper')
+
+  await page.getByRole('button', { name: 'Abrir el asistente' }).click()
+  const help = page.getByRole('dialog', { name: 'Asistente' })
+  await help.getByLabel('Tu mensaje').fill('Cancela mi pedido, por favor')
+  await help.getByRole('button', { name: 'Enviar' }).click()
+  const proposal = help.getByRole('group', { name: /^Cancelar el pedido [0-9A-F]{8}$/ })
+  const ref = (await proposal.getAttribute('aria-label'))?.slice(-8) ?? ''
+  await proposal.getByRole('button', { name: 'Confirmar cancelación' }).click()
+  await expect(proposal).toContainText(/Un operador revisará el reembolso de 349,99\s€/)
+  await page.getByRole('button', { name: 'Cerrar el asistente' }).click()
+
+  // Confirmar no cancela: el pedido sigue en marcha hasta que decide el operador.
+  await page.getByRole('button', { name: 'Pedidos' }).click()
+  await expect(orderCard.getByRole('button', { name: 'Cancelar pedido' })).toBeVisible()
+
+  // Operador de prueba: solo service_role puede darle el rol (app_metadata).
+  const email = `operador-${Date.now()}@example.com`
+  const password = `op-${Date.now()}-local`
+  const created = await fetch(`${SUPABASE_URL}/auth/v1/admin/users`, {
+    method: 'POST',
+    headers: { apikey: SERVICE_ROLE_KEY, Authorization: `Bearer ${SERVICE_ROLE_KEY}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email, password, email_confirm: true, app_metadata: { role: 'operator' } }),
+  })
+  expect(created.status).toBe(200)
+
+  const fleet = await page.context().newPage()
+  await fleet.goto('http://localhost:5174/aprobaciones')
+  await fleet.getByLabel('Correo').fill(email)
+  await fleet.getByLabel('Contraseña').fill(password)
+  await fleet.getByRole('button', { name: 'Entrar' }).click()
+  const approve = fleet.getByRole('button', { name: `Aprobar el reembolso del pedido ${ref}` })
+  await expect(approve).toBeVisible()
+
+  const axe = await new AxeBuilder({ page: fleet }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze()
+  expect(axe.violations.map((v) => v.id + ': ' + v.nodes.map((n) => n.target.join(' ')).join(' | '))).toEqual([])
+
+  await approve.click()
+  await expect(fleet.getByRole('status')).toHaveText(`Pedido ${ref}: reembolso aprobado.`)
+  await fleet.close()
+
   await expect
     .poll(
       async () => {
