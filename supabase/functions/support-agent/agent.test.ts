@@ -1,6 +1,7 @@
+import { APICallError, RetryError } from "ai";
 import { MockLanguageModelV4 } from "ai/test";
-import { describe, expect, it } from "vitest";
-import { AGENT_TURN_TIMEOUT_MS, type AgentData, runAgentTurn } from "./agent.ts";
+import { describe, expect, it, vi } from "vitest";
+import { AGENT_TURN_TIMEOUT_MS, AgentBusyError, type AgentData, isModelBusy, runAgentTurn, runWithFallback } from "./agent.ts";
 import { fakeAgentModel } from "./fakeModel.ts";
 
 const usage = {
@@ -184,5 +185,85 @@ describe("fakeAgentModel (AGENT_FAKE=true, solo local y CI)", () => {
     expect(calls).toEqual(["listOrders", `shipmentStatus:${OWN}`]);
     expect(turn.proposals).toEqual([]);
     expect(turn.reply).toContain("IN_TRANSIT");
+  });
+});
+
+// Errores del proveedor sin reintento automático, para que los tests no esperen el backoff del SDK.
+const apiError = (statusCode: number) =>
+  new APICallError({ message: `HTTP ${statusCode}`, url: "https://example.test", requestBodyValues: {}, statusCode, isRetryable: false });
+
+describe("isModelBusy", () => {
+  it("reconoce la saturación del proveedor (429 y 5xx), también envuelta en un RetryError", () => {
+    expect(isModelBusy(apiError(503))).toBe(true);
+    expect(isModelBusy(apiError(429))).toBe(true);
+    expect(isModelBusy(new RetryError({ message: "x", reason: "maxRetriesExceeded", errors: [apiError(503)] }))).toBe(true);
+  });
+
+  it("no confunde con saturación un error de petición o de código", () => {
+    expect(isModelBusy(apiError(400))).toBe(false);
+    expect(isModelBusy(new Error("boom"))).toBe(false);
+    expect(isModelBusy(undefined)).toBe(false);
+  });
+});
+
+describe("runWithFallback", () => {
+  const ask = [{ role: "user" as const, content: "¿dónde está mi pedido?" }];
+  const busyModel = () => new MockLanguageModelV4({ doGenerate: async () => { throw apiError(503); } });
+  const answering = (t: string) => new MockLanguageModelV4({ doGenerate: async () => text(t) });
+
+  it("si el modelo principal está saturado, responde el de respaldo y dice cuál fue", async () => {
+    const { data } = fakeData();
+    const backup = answering("Tu pedido va en camino.");
+
+    const { result, modelId } = await runWithFallback(
+      [{ id: "principal", model: busyModel() }, { id: "respaldo", model: backup }],
+      (model) => runAgentTurn({ model, data, messages: ask }),
+    );
+
+    expect(modelId).toBe("respaldo");
+    expect(result.reply).toBe("Tu pedido va en camino.");
+  });
+
+  it("no cambia de modelo si el intento fallido ya ejecutó herramientas: no se repiten propuestas", async () => {
+    const { data, calls } = fakeData();
+    let step = 0;
+    const primary = new MockLanguageModelV4({
+      doGenerate: async () => {
+        step += 1;
+        if (step === 1) return toolCall("proponer_cancelacion", { ref: OWN });
+        throw apiError(503);
+      },
+    });
+    const backupGenerate = vi.fn(async () => text("no debería responder"));
+
+    await expect(runWithFallback(
+      [{ id: "principal", model: primary }, { id: "respaldo", model: new MockLanguageModelV4({ doGenerate: backupGenerate }) }],
+      (model) => runAgentTurn({ model, data, messages: ask }),
+    )).rejects.not.toBeInstanceOf(AgentBusyError);
+    expect(backupGenerate).not.toHaveBeenCalled();
+    expect(calls.filter((c) => c.startsWith("proposeCancellation"))).toHaveLength(1);
+  });
+
+  it("un error que no es de saturación no pasa al respaldo", async () => {
+    const { data } = fakeData();
+    const backupGenerate = vi.fn(async () => text("no debería responder"));
+
+    await expect(runWithFallback(
+      [
+        { id: "principal", model: new MockLanguageModelV4({ doGenerate: async () => { throw apiError(400); } }) },
+        { id: "respaldo", model: new MockLanguageModelV4({ doGenerate: backupGenerate }) },
+      ],
+      (model) => runAgentTurn({ model, data, messages: ask }),
+    )).rejects.toSatisfy((e) => APICallError.isInstance(e) || RetryError.isInstance(e));
+    expect(backupGenerate).not.toHaveBeenCalled();
+  });
+
+  it("si todos los modelos están saturados, falla con AgentBusyError", async () => {
+    const { data } = fakeData();
+
+    await expect(runWithFallback(
+      [{ id: "principal", model: busyModel() }, { id: "respaldo", model: busyModel() }],
+      (model) => runAgentTurn({ model, data, messages: ask }),
+    )).rejects.toBeInstanceOf(AgentBusyError);
   });
 });

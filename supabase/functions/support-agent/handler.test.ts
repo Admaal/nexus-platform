@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { AgentBusyError } from "./agent.ts";
 import { clientIp, type HandlerDeps, handleAgentRequest, hashIp } from "./handler.ts";
 
 const GEMINI_KEY = "AIzaSyFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE12";
@@ -104,6 +105,33 @@ describe("handleAgentRequest", () => {
     const everything = JSON.stringify(res) + JSON.stringify(audits) + logs.join("\n");
     expect(everything).not.toContain(GEMINI_KEY);
     expect(everything).not.toMatch(/AIza[0-9A-Za-z_-]{20,}/);
+  });
+
+  it("con todos los modelos saturados responde 503 AGENT_BUSY y lo audita como error", async () => {
+    const { deps: d, audits } = deps({
+      runTurn: async () => {
+        throw new AgentBusyError();
+      },
+    });
+
+    expect(await handleAgentRequest(body(ask), d)).toEqual({ status: 503, body: { error: "AGENT_BUSY" } });
+    expect(audits).toEqual([expect.objectContaining({ turnId: "t1", outcome: "error" })]);
+  });
+
+  it("la auditoría guarda el modelo que respondió de verdad, también si fue el de respaldo", async () => {
+    const { deps: d, audits } = deps({
+      runTurn: async () => ({
+        reply: "Va en camino",
+        proposals: [],
+        toolCalls: [],
+        usage: { inputTokens: 1, outputTokens: 1 },
+        model: "gemini-respaldo",
+      }),
+    });
+
+    await handleAgentRequest(body(ask), d);
+
+    expect(audits).toEqual([expect.objectContaining({ outcome: "ok", model: "gemini-respaldo" })]);
   });
 
   it("un chat nuevo sin token de Turnstile responde 400 y no abre chat", async () => {

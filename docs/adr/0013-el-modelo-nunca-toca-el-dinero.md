@@ -43,6 +43,7 @@ La demo es pública y usa el nivel gratuito de Gemini, así que también hay que
 ## Consecuencias
 
 - Una inyección en el mensaje, en el peor caso, propone cancelar un pedido propio de quien la escribe, y no pasa nada hasta que esa persona lo confirma.
+- Si el modelo principal está saturado (429 o 5xx), el turno se repite con un modelo de respaldo (`AGENT_FALLBACK_MODEL`, por defecto `gemini-3.5-flash`), pero solo si el intento fallido no ejecutó ninguna herramienta: una propuesta ya creada no se duplica. Si los dos están saturados, la tienda recibe 503 `AGENT_BUSY` y pide reintentar en un momento. La auditoría guarda el modelo que respondió.
 - La fase 3b (aprobación de un operador por encima de un importe) se apoya en la misma propuesta: un estado más antes de ejecutar.
 - Se pierde:
   - sin streaming: la respuesta llega entera;
