@@ -1,0 +1,8 @@
+{
+  "imports": {
+    "ai": "npm:ai@7.1.5",
+    "ai/test": "npm:ai@7.1.5/test",
+    "@ai-sdk/google": "npm:@ai-sdk/google@4.0.139",
+    "zod": "npm:zod@4.6.7"
+  }
+}

@@ -74,6 +74,21 @@ La migración `20261213180000` va **antes** que la tienda nueva: la tienda anter
 
 El reembolso lo ejecuta `order-worker` con la misma `STRIPE_SECRET_KEY`: tras aplicar la migración `20261213210000` hay que volver a desplegar `order-worker`. Con un worker sin clave, un reembolso de un cobro de Stripe va a la DLQ y queda `pending` (nunca se finge). La migración puede ir antes que la tienda: la anterior no ofrece cancelar y no se rompe nada. La vuelta atrás está en `supabase/rollbacks/20261213210000_refunds.down.sql`: deja `CANCELLED` los pedidos reembolsados y borra los reembolsos pendientes (revísalos antes en Stripe) ([ADR 0012](adr/0012-cancelacion-y-reembolso.md)).
 
+### Asistente de postventa
+
+1. Crea una clave en Google AI Studio (nivel gratuito). La creas tú: no la pegues en el chat ni en el repo.
+2. Guárdala como secreto y aplica la migración del agente antes de desplegar la función:
+
+```bash
+supabase secrets set GOOGLE_GENERATIVE_AI_API_KEY=<tu clave>
+# Opcional: otro modelo de Gemini (por defecto gemini-3.5-flash-lite, el disponible para cuentas nuevas)
+# supabase secrets set AGENT_MODEL=gemini-3.5-flash
+supabase db push --linked            # 20261214100000_support_agent
+supabase functions deploy support-agent
+```
+
+Sin la clave, `support-agent` responde 503 y la tienda muestra «El asistente no está disponible». `AGENT_FAKE=true` es solo para local y CI. Los límites (20 turnos por persona en 24 h, 300 al día) están en `start_agent_turn`. La vuelta atrás, en `supabase/rollbacks/20261214100000_support_agent.down.sql`, borra las propuestas abiertas y la auditoría ([ADR 0013](adr/0013-el-modelo-nunca-toca-el-dinero.md)).
+
 ### Comprobaciones tras desplegar
 
 - `supabase test db` contra una copia local de las mismas migraciones.

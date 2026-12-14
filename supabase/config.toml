@@ -402,6 +402,12 @@ enabled = true
 verify_jwt = true
 entrypoint = "./functions/create-checkout/index.ts"
 
+# El agente lee y propone con el JWT de la persona (ADR 0013).
+[functions.support-agent]
+enabled = true
+verify_jwt = true
+entrypoint = "./functions/support-agent/index.ts"
+
 # Stripe no envía JWT: la autenticidad la da la firma Stripe-Signature.
 [functions.stripe-webhook]
 enabled = true

@@ -1,7 +1,8 @@
 /**
  * Lanza Playwright contra el Supabase local.
  * Requisitos: `supabase start` y `supabase functions serve --env-file <env con EMAIL_PROVIDER=log,
- * ORDER_WORKER_SECRET=local-worker-secret, DEMO_TRUCK_ID=demo-truck-1>`.
+ * ORDER_WORKER_SECRET=local-worker-secret, DEMO_TRUCK_ID=demo-truck-1,
+ * PAYMENTS_FAKE=true, AGENT_FAKE=true>`.
  * En CI las variables ya vienen definidas y no se consulta `supabase status`.
  */
 import { execFileSync, spawnSync } from "node:child_process";

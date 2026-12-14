@@ -1,13 +1,15 @@
 import { Link } from "react-router-dom";
-import { CartIcon, PackageIcon } from "../ui/Icon";
+import { CartIcon, ChatIcon, PackageIcon } from "../ui/Icon";
 
 interface NavbarProps {
   itemCount: number;
   onCartOpen: () => void;
   onOrdersOpen: () => void;
+  /** Abre el asistente; sin él no se muestra el botón. */
+  onHelpOpen?: () => void;
 }
 
-export function Navbar({ itemCount, onCartOpen, onOrdersOpen }: NavbarProps) {
+export function Navbar({ itemCount, onCartOpen, onOrdersOpen, onHelpOpen }: NavbarProps) {
   return (
     <nav className="navbar" aria-label="Principal">
       <div className="container navbar__inner">
@@ -21,6 +23,12 @@ export function Navbar({ itemCount, onCartOpen, onOrdersOpen }: NavbarProps) {
           </ul>
 
           <div className="navbar__actions">
+            {onHelpOpen && (
+              <button type="button" className="navbar__icon-btn navbar__orders-btn" onClick={onHelpOpen}>
+                <ChatIcon strokeWidth={1.5} />
+                <span className="navbar__orders-label">Ayuda</span>
+              </button>
+            )}
             <button type="button" className="navbar__icon-btn navbar__orders-btn" onClick={onOrdersOpen}>
               <PackageIcon strokeWidth={1.5} />
               <span className="navbar__orders-label">Pedidos</span>

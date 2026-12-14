@@ -30,6 +30,7 @@ Haz un pedido con datos ficticios, págalo en la página de Stripe (modo de prue
 - **Backend event-driven sobre Postgres:** el pedido y el evento `order.created` se guardan en la misma transacción; un worker los consume con reintentos y DLQ ([ADR 0001](docs/adr/0001-cola-pgmq.md), [0003](docs/adr/0003-evento-transaccional-idempotencia.md), [0004](docs/adr/0004-reintentos-y-dlq.md)).
 - **Cobro idempotente con Stripe:** Checkout en modo test; el webhook firmado confirma el pago en una transacción que deduplica por `event_id`, comprueba el importe y solo entonces encola el pedido ([ADR 0011](docs/adr/0011-cobro-checkout-webhook.md)).
 - **Cancelación y reembolso:** el cliente cancela hasta la entrega; el reembolso se encola en la misma transacción y el worker lo ejecuta en Stripe con clave de idempotencia. Todo cobro que no paga un pedido se devuelve solo ([ADR 0012](docs/adr/0012-cancelacion-y-reembolso.md)).
+- **IA que no toca el dinero:** un asistente (Vercel AI SDK + Gemini) consulta pedidos y propone cancelaciones, pero solo un clic de la persona las ejecuta, por la misma RPC y con su JWT. Una inyección en el mensaje no alcanza pedidos ajenos ni inventa importes; los turnos se auditan y el coste se acota en la BD ([ADR 0013](docs/adr/0013-el-modelo-nunca-toca-el-dinero.md)).
 - **Seguridad en el servidor:** el cliente no decide el precio, no hay secretos en el navegador, las facturas son privadas ([0002](docs/adr/0002-precio-en-servidor.md), [0006](docs/adr/0006-facturas-privadas.md)).
 - **Calidad medible:** dominio puro con mutation testing, tests de RLS con pgTAP, E2E con Playwright y auditoría de accesibilidad con axe, todo en CI ([0005](docs/adr/0005-dominio-puro.md), [0008](docs/adr/0008-tokens-y-accesibilidad.md)).
 
@@ -127,6 +128,31 @@ flowchart LR
   worker --> pdf
 ```
 
+### Asistente: propone el modelo, confirma la persona
+
+```mermaid
+sequenceDiagram
+  autonumber
+  actor U as Usuario
+  participant S as Tienda (React)
+  participant A as support-agent
+  participant M as Gemini
+  participant DB as Postgres (RLS + RPC)
+
+  U->>S: «Cancela mi pedido»
+  S->>A: historial corto + JWT
+  A->>DB: start_agent_turn (límite por persona y diario)
+  A->>M: generateText con herramientas de leer y proponer
+  M->>A: proponer_cancelacion(ref)
+  A->>DB: propose_order_cancellation(ref) con el JWT
+  Note over DB: Solo pedidos propios. Importe desde payments.<br/>Una propuesta abierta por pedido. No cambia el pedido.
+  A->>DB: auditoría del turno (agent_turns)
+  A-->>S: respuesta + propuesta
+  U->>S: Confirmar cancelación
+  S->>DB: rpc confirm_agent_proposal(id)
+  Note over DB: Dueño, abierta y sin caducar →<br/>request_order_cancellation (cola y reembolso del ADR 0012)
+```
+
 ## Decisiones y trade-offs
 
 | Decisión | Por qué | Coste |
@@ -142,6 +168,7 @@ flowchart LR
 | [Límites y retención](docs/adr/0009-limites-y-retencion.md) | La demo es pública y el login anónimo | Los datos caducan y un abusador puede agotar el cupo diario |
 | [Cobro con Checkout y webhook idempotente](docs/adr/0011-cobro-checkout-webhook.md) | Solo un pago confirmado por Stripe, con el importe exacto, pone el pedido en marcha | Los pedidos abandonados esperan a que caduque la sesión |
 | [Cancelación y reembolso por la cola](docs/adr/0012-cancelacion-y-reembolso.md) | Devolver dinero con reintentos, idempotencia y DLQ, y que ningún cobro se quede sin pedido | Sin devoluciones tras la entrega ni reembolsos parciales |
+| [El modelo propone, la persona confirma](docs/adr/0013-el-modelo-nunca-toca-el-dinero.md) | Un LLM con acceso a reembolsos no puede duplicarlos, inventarlos ni actuar sobre pedidos ajenos | Un clic más para el cliente; sin streaming |
 
 El índice completo está en [`docs/adr`](docs/adr/README.md).
 
@@ -167,7 +194,7 @@ npm install
 npx supabase start -x studio,imgproxy,mailpit,logflare,vector,edge-runtime,postgres-meta,supavisor
 npx supabase status -o env        # URL y claves locales
 
-# 2. Edge Functions (worker, telemetría y cobro), sin correos reales y con el cobro en modo fake (`PAYMENTS_FAKE=true`)
+# 2. Edge Functions (worker, telemetría, cobro y asistente), sin correos reales, con el cobro y el asistente en modo fake (`PAYMENTS_FAKE=true`, `AGENT_FAKE=true`)
 cp supabase/.env.local.example supabase/.env.local
 npx supabase functions serve --env-file supabase/.env.local --no-verify-jwt
 
@@ -189,12 +216,12 @@ curl -X POST http://127.0.0.1:54321/functions/v1/order-worker -H "X-API-Key: loc
 
 | Comando | Qué comprueba |
 | --- | --- |
-| `npm test` | Dominio (103), tienda (89), fleet (55) y Edge Functions: reembolso con Stripe inyectado y parámetros de Checkout (22), con Vitest y Testing Library |
+| `npm test` | Dominio (117), tienda (113), fleet (55) y Edge Functions (37): reembolso con Stripe inyectado, parámetros de Checkout y el agente con un modelo simulado (incluida la inyección), con Vitest y Testing Library |
 | `npm run mutation` | Mutation testing del dominio con Stryker; rompe por debajo del 75 % (hoy 100 %) |
 | `npm run typecheck` | TypeScript estricto en apps, dominio, Edge Functions y E2E |
-| `npm run test:db` | pgTAP: RLS, permisos, Storage, cobro e idempotencia del webhook, cancelación y reembolso, cola, DLQ, redrive, límites, retención y privacidad de la telemetría (203) |
+| `npm run test:db` | pgTAP: RLS, permisos, Storage, cobro e idempotencia del webhook, cancelación y reembolso, propuestas y cuota del asistente, cola, DLQ, redrive, límites, retención y privacidad de la telemetría (247) |
 | `node scripts/e2e-events.mjs` | Integración del cobro (firma del webhook, reenvíos, pedido ajeno), de la cancelación (doble pulsación, pedido ajeno, reembolso y cobro huérfano) y del worker: cola, pasos, idempotencia, factura firmada, telemetría y su canal en vivo, límite de pedidos y purga |
-| `npm run test:e2e` | Playwright: compra → factura → seguimiento, compra → cancelar → reembolsado, y auditoría axe WCAG 2.1 AA |
+| `npm run test:e2e` | Playwright: compra → factura → seguimiento, compra → cancelar → reembolsado, asistente → propuesta → confirmar → reembolsado, y auditoría axe WCAG 2.1 AA |
 
 El CI corre todo lo anterior, más lint y builds, en tres jobs (`gates`, `db-tests`, `e2e`) y un job agregador, `Gate obligatorio`.
 
@@ -221,10 +248,11 @@ docs/adr              Decisiones de arquitectura
 - La cola y sus funciones `worker_*` solo las ejecuta `service_role`; el worker exige `X-API-Key`.
 - Facturas en un bucket privado con URL firmada.
 - El importe del cobro sale de `orders.total` y el del reembolso, de `payments`; el webhook verifica la firma de Stripe y solo `service_role` confirma pagos y reembolsos. Cancelar un pedido solo lo puede hacer su propietario. Las claves de Stripe viven en los secretos de las funciones y un test lo comprueba en el código y el build de las apps.
+- El asistente solo lee y propone con el JWT de la persona; ejecutar exige su clic. La clave de Gemini vive en los secretos de la función y el mismo test la busca en el código y el build ([ADR 0013](docs/adr/0013-el-modelo-nunca-toca-el-dinero.md)).
 - La telemetría no se puede leer ni listar: llega por un canal privado de Realtime que exige conocer el `tracking_id`, y los clientes no pueden publicar en él.
 - `telemetry-ingest` es público por diseño y se defiende con validación, camiones conocidos y límite de ritmo ([ADR 0007](docs/adr/0007-telemetria-publica.md)).
 
-**Nunca commitear:** `.env`, `service_role`, `BREVO_API_KEY`, `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, ni `supabase/.temp/`.
+**Nunca commitear:** `.env`, `service_role`, `BREVO_API_KEY`, `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, `GOOGLE_GENERATIVE_AI_API_KEY`, ni `supabase/.temp/`.
 
 ## Despliegue
 
@@ -237,6 +265,7 @@ Pasos para Vercel y Supabase en [`docs/DEPLOY.md`](docs/DEPLOY.md).
 - Los límites de pedidos frenan el abuso, no lo impiden: el login anónimo permite estrenar usuario y no hay captcha ([ADR 0009](docs/adr/0009-limites-y-retencion.md)).
 - El simulador de GPS corre en el navegador; un sistema real autenticaría al dispositivo.
 - Sin devoluciones tras la entrega ni reembolsos parciales, y no se escucha `refund.updated`: un reembolso que Stripe rechace después no se refleja ([ADR 0012](docs/adr/0012-cancelacion-y-reembolso.md)).
+- El asistente no hace streaming y su historial vive en el navegador; el tope diario global lo puede agotar una sola persona con muchas sesiones anónimas ([ADR 0013](docs/adr/0013-el-modelo-nunca-toca-el-dinero.md)).
 
 ## In English
 
