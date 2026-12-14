@@ -971,6 +971,7 @@ button.order-card__processing:disabled { color: var(--color-muted); cursor: not-
 .support__msg--user { align-self: flex-end; background: var(--color-ink); color: var(--color-paper); }
 .support__msg--assistant { align-self: flex-start; background: var(--color-paper-2); color: var(--color-ink); }
 .support__pending { color: var(--color-muted); font-style: italic; }
+.support__verifying { color: var(--color-muted); font-size: var(--text-sm, 0.875rem); margin: 0; }
 .support__form { display: flex; gap: var(--space-sm); align-items: center; }
 .support__form .form-input { flex: 1; }
 .support-proposal { margin-top: var(--space-sm); padding: var(--space-md); border: 1px solid var(--color-ink-2); border-radius: var(--radius-stock); background: var(--color-paper); }

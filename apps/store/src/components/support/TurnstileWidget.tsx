@@ -2,13 +2,25 @@ import { forwardRef, useEffect, useImperativeHandle, useRef } from "react";
 
 // Cloudflare Turnstile en modo explícito (ADR 0014): el script solo se carga con el panel abierto,
 // el reto se ejecuta al enviar el primer mensaje de un chat y solo se ve si hace falta interacción.
+// Turnstile reintenta solo tras un error pasajero (retry «auto»), así que un error no termina el reto:
+// solo se abandona con un error que no se arregla reintentando, tras varios seguidos o si caduca.
+
+/** Errores de configuración o de reloj: reintentar no los arregla (110xxx salvo los timeouts, 200100). */
+function isFatal(code: string | undefined): boolean {
+  if (!code) return false;
+  if (code === "110600" || code === "110620") return false;
+  return code.startsWith("110") || code === "200100";
+}
+
+const MAX_ERRORS = 3;
 
 interface TurnstileOptions {
   sitekey: string;
   execution: "execute";
   appearance: "interaction-only";
   callback: (token: string) => void;
-  "error-callback": () => void;
+  "error-callback": (code?: string) => boolean;
+  "timeout-callback": () => void;
 }
 
 interface TurnstileApi {
@@ -56,7 +68,9 @@ export const TurnstileWidget = forwardRef<TurnstileHandle, { siteKey: string }>(
     if (!siteKey || !container.current) return undefined;
     const el = container.current;
     let cancelled = false;
+    let errors = 0;
     const settle = (token: string | null) => {
+      errors = 0;
       waiting.current?.(token);
       waiting.current = null;
     };
@@ -68,7 +82,12 @@ export const TurnstileWidget = forwardRef<TurnstileHandle, { siteKey: string }>(
           execution: "execute",
           appearance: "interaction-only",
           callback: (token) => settle(token),
-          "error-callback": () => settle(null),
+          "error-callback": (code) => {
+            errors += 1;
+            if (isFatal(code) || errors >= MAX_ERRORS) settle(null);
+            return true;
+          },
+          "timeout-callback": () => settle(null),
         });
         widget.current = { api, id };
       })

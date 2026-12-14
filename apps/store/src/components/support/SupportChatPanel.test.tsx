@@ -157,6 +157,24 @@ describe("SupportChatPanel", () => {
     expect(c.send).toHaveBeenCalledWith("hola", "tok-turnstile");
   });
 
+  it("mientras se comprueba que no es un bot se avisa y no se puede volver a enviar", async () => {
+    let finish: (token: string) => void = () => undefined;
+    getToken.mockImplementationOnce(() => new Promise<string>((resolve) => (finish = resolve)));
+    const c = chat({ needsCaptcha: true });
+    render(<SupportChatPanel isOpen onClose={vi.fn()} chat={c} />);
+
+    await userEvent.type(screen.getByLabelText("Tu mensaje"), "hola");
+    await userEvent.click(screen.getByRole("button", { name: "Enviar" }));
+
+    expect(screen.getByRole("status")).toHaveTextContent("Comprobando que no eres un bot…");
+    expect(screen.getByRole("button", { name: "Enviar" })).toBeDisabled();
+    expect(c.send).not.toHaveBeenCalled();
+
+    finish("tok-tarde");
+    await vi.waitFor(() => expect(c.send).toHaveBeenCalledWith("hola", "tok-tarde"));
+    expect(screen.queryByText("Comprobando que no eres un bot…")).not.toBeInTheDocument();
+  });
+
   it("«Nuevo chat» empieza otra conversación", async () => {
     const c = chat();
     render(<SupportChatPanel isOpen onClose={vi.fn()} chat={c} />);

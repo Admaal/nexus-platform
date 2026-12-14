@@ -47,6 +47,7 @@ function Proposal({ proposal, onConfirm, onReject }: {
 export function SupportChatPanel({ id, isOpen, onClose, chat }: SupportChatPanelProps) {
   const [draft, setDraft] = useState("");
   const [showChats, setShowChats] = useState(false);
+  const [verifying, setVerifying] = useState(false);
   const input = useRef<HTMLInputElement>(null);
   const turnstile = useRef<TurnstileHandle>(null);
   useEscapeToClose(isOpen, onClose);
@@ -56,10 +57,18 @@ export function SupportChatPanel({ id, isOpen, onClose, chat }: SupportChatPanel
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
-    if (!draft.trim() || chat.pending) return;
+    if (!draft.trim() || chat.pending || verifying) return;
     const text = draft;
     setDraft("");
-    const token = chat.needsCaptcha ? (await turnstile.current?.getToken()) ?? undefined : undefined;
+    let token: string | undefined;
+    if (chat.needsCaptcha) {
+      setVerifying(true);
+      try {
+        token = (await turnstile.current?.getToken()) ?? undefined;
+      } finally {
+        setVerifying(false);
+      }
+    }
     void chat.send(text, token);
   };
 
@@ -124,6 +133,7 @@ export function SupportChatPanel({ id, isOpen, onClose, chat }: SupportChatPanel
             ))}
             {chat.pending && <p className="support__msg support__msg--assistant support__pending">Pensando…</p>}
           </div>
+          {verifying && <p className="support__verifying" role="status">Comprobando que no eres un bot…</p>}
           {chat.error && <p className="form-error form-error--global" role="alert">{chat.error}</p>}
         </div>
 
@@ -140,7 +150,7 @@ export function SupportChatPanel({ id, isOpen, onClose, chat }: SupportChatPanel
             autoComplete="off"
             onChange={(e) => setDraft(e.target.value)}
           />
-          <Button type="submit" disabled={chat.pending || !draft.trim()}>Enviar</Button>
+          <Button type="submit" disabled={chat.pending || verifying || !draft.trim()}>Enviar</Button>
         </form>
     </dialog>
   );
