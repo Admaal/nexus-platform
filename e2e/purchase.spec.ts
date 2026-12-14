@@ -189,8 +189,8 @@ test('el asistente propone cancelar y solo se cancela al confirmar', async ({ pa
   await orders.getByRole('button', { name: 'Cerrar' }).click()
 
   // El modelo es el fake de AGENT_FAKE=true: mismas herramientas y mismas RPC que Gemini.
-  await page.getByRole('button', { name: 'Ayuda' }).click()
-  const help = page.getByRole('dialog', { name: 'Ayuda' })
+  await page.getByRole('button', { name: 'Abrir el asistente' }).click()
+  const help = page.getByRole('dialog', { name: 'Asistente' })
   await help.getByLabel('Tu mensaje').fill('Cancela mi pedido, por favor')
   await help.getByRole('button', { name: 'Enviar' }).click()
 
@@ -201,15 +201,16 @@ test('el asistente propone cancelar y solo se cancela al confirmar', async ({ pa
   expect(axe.violations.map((v) => v.id + ': ' + v.nodes.map((n) => n.target.join(' ')).join(' | '))).toEqual([])
 
   // Proponer no cambia nada: el pedido sigue en marcha hasta que la persona confirma.
-  await help.getByRole('button', { name: 'Cerrar' }).click()
+  await help.getByRole('button', { name: 'Cerrar', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Abrir el asistente' })).toBeFocused()
   await page.getByRole('button', { name: 'Pedidos' }).click()
   await expect(orderCard.getByRole('button', { name: 'Cancelar pedido' })).toBeVisible()
   await orders.getByRole('button', { name: 'Cerrar' }).click()
 
-  await page.getByRole('button', { name: 'Ayuda' }).click()
+  await page.getByRole('button', { name: 'Abrir el asistente' }).click()
   await proposal.getByRole('button', { name: 'Confirmar cancelación' }).click()
   await expect(proposal).toContainText('Pedido cancelado. El reembolso ya está en marcha.')
-  await help.getByRole('button', { name: 'Cerrar' }).click()
+  await page.getByRole('button', { name: 'Cerrar el asistente' }).click()
 
   await page.getByRole('button', { name: 'Pedidos' }).click()
   await expect
