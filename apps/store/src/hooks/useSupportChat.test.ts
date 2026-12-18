@@ -32,6 +32,8 @@ describe("useSupportChat", () => {
     expect(ensureAuth).toHaveBeenCalled();
     expect(invoke).toHaveBeenCalledWith("support-agent", {
       body: { captchaToken: "tok-1", messages: [{ role: "user", content: "cancela mi pedido" }] },
+      headers: { Accept: "text/event-stream" },
+      signal: expect.any(AbortSignal),
     });
     expect(result.current.messages).toEqual([
       { role: "user", content: "cancela mi pedido" },
@@ -195,5 +197,98 @@ describe("useSupportChat", () => {
     act(() => result.current.newChat());
 
     expect(result.current.chats).toHaveLength(1);
+  });
+
+  it("consume respuestas SSE incrementalmente (deltas, propuesta y meta chatId)", async () => {
+    let pushChunk: ((chunk: string) => void) | null = null;
+    let closeStream: (() => void) | null = null;
+    const encoder = new TextEncoder();
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        pushChunk = (chunk) => controller.enqueue(encoder.encode(chunk));
+        closeStream = () => controller.close();
+      },
+    });
+    invoke.mockResolvedValue({
+      data: new Response(stream, { status: 200, headers: { "Content-Type": "text/event-stream" } }),
+      error: null,
+    });
+    const { result } = renderHook(() => useSupportChat());
+
+    let done!: Promise<void>;
+    await act(async () => {
+      done = result.current.send("cancela mi pedido", "tok-1");
+      await Promise.resolve();
+    });
+
+    await act(async () => {
+      pushChunk?.('event: meta\ndata: {"chatId":"c-sse"}\n\n');
+      pushChunk?.('event: delta\ndata: {"text":"Puedo "}\n\n');
+      await Promise.resolve();
+    });
+    expect(result.current.needsCaptcha).toBe(false);
+    expect(result.current.messages[1]).toEqual({ role: "assistant", content: "Puedo " });
+
+    await act(async () => {
+      pushChunk?.(`event: proposal\ndata: ${JSON.stringify({ proposal })}\n\n`);
+      pushChunk?.('event: delta\ndata: {"text":"cancelarlo."}\n\n');
+      pushChunk?.(`event: done\ndata: ${JSON.stringify({ reply: "Puedo cancelarlo.", proposals: [proposal] })}\n\n`);
+      closeStream?.();
+      await done;
+    });
+
+    expect(result.current.pending).toBe(false);
+    expect(result.current.messages[1]).toEqual({
+      role: "assistant",
+      content: "Puedo cancelarlo.",
+      proposals: [{ ...proposal, state: "open" }],
+    });
+  });
+
+  it("un event:error dentro del SSE traduce el error sin dejar mensaje vacío", async () => {
+    const encoder = new TextEncoder();
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(encoder.encode('event: meta\ndata: {"chatId":"c-err"}\n\nevent: error\ndata: {"error":"AGENT_BUSY"}\n\n'));
+        controller.close();
+      },
+    });
+    invoke.mockResolvedValue({
+      data: new Response(stream, { status: 200, headers: { "Content-Type": "text/event-stream" } }),
+      error: null,
+    });
+    const { result } = renderHook(() => useSupportChat());
+
+    await act(() => result.current.send("hola", "tok-1"));
+
+    expect(result.current.error).toBe("El asistente está muy solicitado ahora mismo. Inténtalo en un momento.");
+    expect(result.current.messages).toEqual([{ role: "user", content: "hola" }]);
+  });
+
+  it("cancela el stream en curso (AbortSignal) al abrir un nuevo chat o desmontar", async () => {
+    let seenSignal: AbortSignal | undefined;
+    invoke.mockImplementation((_name: string, opts: { signal?: AbortSignal }) => {
+      seenSignal = opts.signal;
+      return new Promise((_resolve, reject) => {
+        opts.signal?.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")));
+      });
+    });
+    const { result, unmount } = renderHook(() => useSupportChat());
+
+    let pendingSend!: Promise<void>;
+    await act(async () => {
+      pendingSend = result.current.send("hola", "tok-1");
+      await Promise.resolve();
+    });
+    expect(seenSignal?.aborted).toBe(false);
+
+    await act(async () => {
+      result.current.newChat();
+      await pendingSend;
+    });
+    expect(seenSignal?.aborted).toBe(true);
+    expect(result.current.error).toBeNull();
+    expect(result.current.pending).toBe(false);
+    unmount();
   });
 });

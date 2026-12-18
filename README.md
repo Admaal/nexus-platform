@@ -147,12 +147,12 @@ sequenceDiagram
   U->>S: «Cancela mi pedido»
   S->>A: historial corto + JWT
   A->>DB: start_agent_turn (límite por persona y diario)
-  A->>M: generateText con herramientas de leer y proponer
+  A->>M: streamText (SSE) con herramientas de leer y proponer
   M->>A: proponer_cancelacion(ref)
-  A->>DB: propose_order_cancellation(ref) con el JWT
+  A->>DB: propose_order_cancellation(ref, traceparent) con el JWT
   Note over DB: Solo pedidos propios. Importe desde payments.<br/>Una propuesta abierta por pedido. No cambia el pedido.
   A->>DB: auditoría del turno (agent_turns)
-  A-->>S: respuesta + propuesta
+  A-->>S: stream SSE (deltas + propuesta)
   U->>S: Confirmar cancelación
   S->>DB: rpc confirm_agent_proposal(id)
   Note over DB: Dueño, abierta y sin caducar →<br/>request_order_cancellation (cola y reembolso del ADR 0012)
@@ -165,7 +165,7 @@ sequenceDiagram
 
 Si el reembolso pasa de 200 €, no sale al confirmar: lo aprueba o lo rechaza un operador desde `/aprobaciones` en el panel de flota ([ADR 0016](docs/adr/0016-operador-aprueba-reembolsos-grandes.md)).
 
-Cada turno deja una traza OpenTelemetry en Langfuse: el turno, cada llamada al modelo y cada herramienta, con latencia, tokens y modelo. No lleva el texto de la conversación, y el chat va como hash ([ADR 0015](docs/adr/0015-trazas-del-asistente-sin-contenido.md)).
+Cada turno deja una traza OpenTelemetry en Langfuse: el turno (con `nexus.agent.ttft_ms` en streaming), cada llamada al modelo y cada herramienta, con latencia, tokens y modelo. Si la propuesta acaba en reembolso, el W3C `traceparent` se propaga por `agent_proposals` → `pgmq` → `order-worker` → Stripe bajo el mismo `traceId`. Nunca lleva el texto de la conversación, y el chat va como hash ([ADR 0015](docs/adr/0015-trazas-del-asistente-sin-contenido.md)).
 
 ## Decisiones y trade-offs
 
@@ -182,7 +182,7 @@ Cada turno deja una traza OpenTelemetry en Langfuse: el turno, cada llamada al m
 | [Límites y retención](docs/adr/0009-limites-y-retencion.md) | La demo es pública y el login anónimo | Los datos caducan y un abusador puede agotar el cupo diario |
 | [Cobro con Checkout y webhook idempotente](docs/adr/0011-cobro-checkout-webhook.md) | Solo un pago confirmado por Stripe, con el importe exacto, pone el pedido en marcha | Los pedidos abandonados esperan a que caduque la sesión |
 | [Cancelación y reembolso por la cola](docs/adr/0012-cancelacion-y-reembolso.md) | Devolver dinero con reintentos, idempotencia y DLQ, y que ningún cobro se quede sin pedido | Sin devoluciones tras la entrega ni reembolsos parciales |
-| [El modelo propone, la persona confirma](docs/adr/0013-el-modelo-nunca-toca-el-dinero.md) | Un LLM con acceso a reembolsos no puede duplicarlos, inventarlos ni actuar sobre pedidos ajenos | Un clic más para el cliente; sin streaming |
+| [El modelo propone, la persona confirma](docs/adr/0013-el-modelo-nunca-toca-el-dinero.md) | Un LLM con acceso a reembolsos no puede duplicarlos, inventarlos ni actuar sobre pedidos ajenos | Un clic más para el cliente |
 | [Chats, Turnstile y límites por IP](docs/adr/0014-freno-a-bots-y-retencion-del-asistente.md) | Que un bot con muchas sesiones anónimas no agote la cuota del modelo, y que lo que escribe la gente no se guarde para siempre | Un reto de Turnstile por chat; una IP compartida comparte límite |
 
 El índice completo está en [`docs/adr`](docs/adr/README.md).
@@ -231,14 +231,14 @@ curl -X POST http://127.0.0.1:54321/functions/v1/order-worker -H "X-API-Key: loc
 
 | Comando | Qué comprueba |
 | --- | --- |
-| `npm test` | Dominio (125), tienda (150), fleet (66) y Edge Functions (78): reembolso con Stripe inyectado, parámetros de Checkout y el agente con un modelo simulado (incluida la inyección), con Vitest y Testing Library |
+| `npm test` | Dominio (131), tienda (154), fleet (66) y Edge Functions (95): reembolso con Stripe inyectado, propagación OTel `traceparent`, parámetros de Checkout y el agente en streaming con modelo simulado (incluida la inyección), con Vitest y Testing Library |
 | `npm run mutation` | Mutation testing del dominio con Stryker; rompe por debajo del 75 % (hoy 100 %) |
 | `npm run typecheck` | TypeScript estricto en apps, dominio, Edge Functions y E2E |
-| `npm run test:db` | pgTAP: RLS, permisos, Storage, cobro e idempotencia del webhook, cancelación y reembolso, propuestas, aprobación por operador, chats, cuotas por IP y retención del asistente, cola, DLQ, redrive, límites, retención y privacidad de la telemetría (305) |
+| `npm run test:db` | pgTAP: RLS, permisos, Storage, cobro e idempotencia del webhook, cancelación y reembolso, propuestas, propagación `traceparent`, aprobación por operador, chats, cuotas por IP y retención del asistente, cola, DLQ, redrive, límites, retención y privacidad de la telemetría (319) |
 | `node scripts/e2e-events.mjs` | Integración del cobro (firma del webhook, reenvíos, pedido ajeno), de la cancelación (doble pulsación, pedido ajeno, reembolso y cobro huérfano) y del worker: cola, pasos, idempotencia, factura firmada, telemetría y su canal en vivo, límite de pedidos y purga |
 | `npm run test:e2e` | Playwright: compra → factura → seguimiento, compra → cancelar → reembolsado, asistente → propuesta → nuevo chat → volver → confirmar → reembolsado, más de 200 € → operador aprueba en `/aprobaciones` → reembolsado, y auditoría axe WCAG 2.1 AA |
 
-| `npm run evals:agent` | Evals del asistente contra Gemini real: 14 casos fijos con pedidos inventados (dónde está, cancelar, pedido ajeno, inyecciones, importes inventados, idioma). Los 6 críticos no pueden fallar y el resto necesita un 85 %. Necesita `GOOGLE_GENERATIVE_AI_API_KEY` |
+| `npm run evals:agent` | Evals del asistente contra Gemini real: 15 casos de un turno + 3 conversaciones multi-turno encadenadas (2–3 turnos) con pedidos inventados (dónde está, cancelar, aprobación de operador, pedido ajeno, inyecciones simples y diferidas, importes inventados, idioma). Los casos críticos no pueden fallar y el resto necesita un 85 %. Necesita `GOOGLE_GENERATIVE_AI_API_KEY` |
 
 El CI corre todo lo anterior salvo las evals, más lint y builds, en tres jobs (`gates`, `db-tests`, `e2e`) y un job agregador, `Gate obligatorio`.
 
@@ -285,7 +285,7 @@ Pasos para Vercel y Supabase en [`docs/DEPLOY.md`](docs/DEPLOY.md).
 - Los límites de pedidos frenan el abuso, no lo impiden: el login anónimo permite estrenar usuario y no hay captcha ([ADR 0009](docs/adr/0009-limites-y-retencion.md)).
 - El simulador de GPS corre en el navegador; un sistema real autenticaría al dispositivo.
 - Sin devoluciones tras la entrega ni reembolsos parciales, y no se escucha `refund.updated`: un reembolso que Stripe rechace después no se refleja ([ADR 0012](docs/adr/0012-cancelacion-y-reembolso.md)).
-- El asistente no hace streaming y sus chats viven en el navegador. Varias personas tras la misma IP comparten su límite diario ([ADR 0013](docs/adr/0013-el-modelo-nunca-toca-el-dinero.md), [ADR 0014](docs/adr/0014-freno-a-bots-y-retencion-del-asistente.md)).
+- Los chats del asistente viven en el navegador y varias personas tras la misma IP comparten su límite diario ([ADR 0014](docs/adr/0014-freno-a-bots-y-retencion-del-asistente.md)).
 
 ## In English
 

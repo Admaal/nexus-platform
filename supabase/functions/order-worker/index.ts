@@ -19,9 +19,12 @@ import {
   type OrderRecord,
   refundWithStripe,
   renderInvoicePdf,
+  shortRef,
   StepError,
   type StripeRefundClient,
 } from "./adapters.ts";
+import type { Context } from "@opentelemetry/api";
+import { otlpConfig, startWorkerTelemetry } from "./telemetry.ts";
 
 const MAX_ATTEMPTS = Number(Deno.env.get("ORDER_MAX_ATTEMPTS") ?? "5");
 const BATCH_SIZE = 5;
@@ -46,10 +49,14 @@ const stripe: StripeRefundClient | null = configuredProvider === "stripe" && str
   ? (new Stripe(stripeKey, { httpClient: Stripe.createFetchHttpClient() }) as unknown as StripeRefundClient)
   : null;
 
+const otlp = otlpConfig((key) => Deno.env.get(key));
+const otel = otlp ? startWorkerTelemetry(otlp, (msg, fields) => log("warn", msg, fields)) : null;
+const edgeRuntime = (globalThis as { EdgeRuntime?: { waitUntil(promise: Promise<unknown>): void } }).EdgeRuntime;
+
 interface QueueMessage {
   msg_id: number;
   read_ct: number;
-  payload: { event_id: string; type: string; order_id: string; correlation_id: string; refund_id?: string };
+  payload: { event_id: string; type: string; order_id: string; correlation_id: string; refund_id?: string; traceparent?: string };
 }
 
 function log(level: "info" | "warn" | "error", msg: string, fields: Record<string, unknown> = {}): void {
@@ -156,7 +163,12 @@ async function stillProcessing(orderId: string): Promise<boolean> {
 }
 
 // ---------- Reembolso ----------
-async function processRefund(refundId: string | undefined, correlationId: string): Promise<void> {
+async function processRefund(
+  refundId: string | undefined,
+  correlationId: string,
+  traceparent?: string,
+  spanCtx?: Context,
+): Promise<void> {
   if (!refundId) throw new StepError("refund.requested sin refund_id", "permanent");
 
   const { data, error } = await supabase
@@ -183,9 +195,13 @@ async function processRefund(refundId: string | undefined, correlationId: string
     throw new StepError(`No se puede devolver un cobro ${row.payments.provider} con el proveedor ${configuredProvider}`, "permanent");
   }
 
-  const providerRefundId = route === "stripe" && stripe
-    ? await refundWithStripe(stripe, { ...row, provider_ref: row.payments.provider_ref })
-    : `fake_re_${row.id}`;
+  const executeProviderRefund = () =>
+    route === "stripe" && stripe
+      ? refundWithStripe(stripe, { ...row, provider_ref: row.payments!.provider_ref, ...(traceparent ? { traceparent } : {}) })
+      : Promise.resolve(`fake_re_${row.id}`);
+  const providerRefundId = otel && spanCtx
+    ? await otel.withStripeRefundSpan(spanCtx, { refundId: row.id, route: route === "stripe" && stripe ? "stripe" : "fake" }, executeProviderRefund)
+    : await executeProviderRefund();
 
   const { data: result, error: completeError } = await supabase.rpc("complete_refund", {
     p_refund_id: row.id,
@@ -207,7 +223,14 @@ async function handleMessage(msg: QueueMessage): Promise<"ack" | "retry" | "dead
 
   try {
     if (type === "refund.requested") {
-      await processRefund(msg.payload.refund_id, correlationId);
+      if (otel) {
+        await otel.withRefundSpan(
+          { traceparent: msg.payload.traceparent, refundId: msg.payload.refund_id, orderRef: shortRef(orderId), attempt: msg.read_ct },
+          (ctx) => processRefund(msg.payload.refund_id, correlationId, msg.payload.traceparent, ctx),
+        );
+      } else {
+        await processRefund(msg.payload.refund_id, correlationId, msg.payload.traceparent);
+      }
     } else {
       await processOrder(orderId, correlationId);
     }
@@ -289,6 +312,10 @@ Deno.serve(async (req: Request) => {
   }
 
   const purged = await purgeInvoices();
+  if (otel) {
+    const flush = otel.flush();
+    if (edgeRuntime) edgeRuntime.waitUntil(flush);
+  }
 
   return json({ success: true, ...totals, purged });
 });

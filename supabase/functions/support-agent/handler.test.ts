@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { AgentBusyError } from "./agent.ts";
-import { clientIp, type HandlerDeps, handleAgentRequest, hashIp } from "./handler.ts";
+import { clientIp, type HandlerDeps, handleAgentRequest, handleAgentStreamRequest, hashIp } from "./handler.ts";
 
 const GEMINI_KEY = "AIzaSyFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE12";
 
@@ -256,5 +256,112 @@ describe("clientIp", () => {
     const { deps: d } = deps({ afterResponse: () => { throw new Error("otlp caído"); } });
 
     expect((await handleAgentRequest(body(ask), d)).status).toBe(200);
+  });
+});
+
+async function readSse(stream: ReadableStream<Uint8Array>): Promise<{ event: string; data: unknown }[]> {
+  const text = await new Response(stream).text();
+  return text
+    .split("\n\n")
+    .filter((block) => block.trim() !== "")
+    .map((block) => {
+      const lines = block.split("\n");
+      const event = lines.find((l) => l.startsWith("event:"))?.slice(6).trim() ?? "message";
+      const dataRaw = lines.find((l) => l.startsWith("data:"))?.slice(5).trim() ?? "";
+      return { event, data: JSON.parse(dataRaw) };
+    });
+}
+
+describe("handleAgentStreamRequest (SSE)", () => {
+  it("los errores previos al stream (cuota, validación, desactivado) responden JSON sin abrir SSE", async () => {
+    const runStreamTurn = vi.fn();
+    const { deps: d1 } = deps({ enabled: false, runStreamTurn });
+    expect(await handleAgentStreamRequest(body(ask), d1)).toEqual({
+      kind: "json", status: 503, body: { error: "AGENT_DISABLED" },
+    });
+    const { deps: d2 } = deps({ startTurn: async () => ({ decision: "rate-limited" }), runStreamTurn });
+    expect(await handleAgentStreamRequest(body(ask), d2)).toEqual({
+      kind: "json", status: 429, body: { error: "rate-limited" },
+    });
+    expect(runStreamTurn).not.toHaveBeenCalled();
+  });
+
+  it("emite meta, deltas, propuesta y done por SSE, audita el turno y dispara afterResponse", async () => {
+    const proposal = { id: "p1", orderRef: "3F2A9C1E", action: "cancel_order" as const, refundMinor: 12000, expiresAt: "x" };
+    const afterResponse = vi.fn();
+    const { deps: d, audits } = deps({
+      afterResponse,
+      runStreamTurn: async (_messages, _chatId, hooks) => {
+        hooks.onDelta("Puedo ");
+        hooks.onProposal(proposal);
+        hooks.onDelta("cancelarlo.");
+        return {
+          reply: "Puedo cancelarlo.",
+          proposals: [proposal],
+          toolCalls: [{ name: "proponer_cancelacion", input: { ref: "3F2A9C1E" }, output: { decision: "cancel-and-refund" } }],
+          usage: { inputTokens: 12, outputTokens: 5 },
+          model: "gemini-stream",
+        };
+      },
+    });
+
+    const res = await handleAgentStreamRequest(body(ask), d);
+    expect(res.kind).toBe("stream");
+    if (res.kind !== "stream") return;
+
+    const events = await readSse(res.stream);
+    expect(events).toEqual([
+      { event: "meta", data: { chatId: CHAT } },
+      { event: "delta", data: { text: "Puedo " } },
+      { event: "proposal", data: { proposal } },
+      { event: "delta", data: { text: "cancelarlo." } },
+      { event: "done", data: { reply: "Puedo cancelarlo.", proposals: [proposal] } },
+    ]);
+    expect(audits).toEqual([expect.objectContaining({
+      turnId: "t1", outcome: "ok", reply: "Puedo cancelarlo.", model: "gemini-stream", inputTokens: 12, outputTokens: 5,
+    })]);
+    expect(afterResponse).toHaveBeenCalledTimes(1);
+  });
+
+  it("un fallo durante el stream emite event:error sin filtrar claves, audita error y llama afterResponse", async () => {
+    const afterResponse = vi.fn();
+    const { deps: d, audits, logs } = deps({
+      afterResponse,
+      runStreamTurn: async () => {
+        throw new Error(`502 error con ${GEMINI_KEY}`);
+      },
+    });
+
+    const res = await handleAgentStreamRequest(body(ask), d);
+    expect(res.kind).toBe("stream");
+    if (res.kind !== "stream") return;
+
+    const events = await readSse(res.stream);
+    expect(events).toEqual([
+      { event: "meta", data: { chatId: CHAT } },
+      { event: "error", data: { error: "AGENT_FAILED" } },
+    ]);
+    expect(audits).toEqual([expect.objectContaining({ turnId: "t1", outcome: "error" })]);
+    expect(afterResponse).toHaveBeenCalledTimes(1);
+    const dump = JSON.stringify(events) + JSON.stringify(audits) + logs.join("\n");
+    expect(dump).not.toContain(GEMINI_KEY);
+  });
+
+  it("propaga el AbortSignal del cliente a runStreamTurn y cierra limpiamente", async () => {
+    const controller = new AbortController();
+    const seenSignals: AbortSignal[] = [];
+    const { deps: d } = deps({
+      runStreamTurn: async (_m, _c, hooks) => {
+        seenSignals.push(hooks.signal);
+        controller.abort();
+        throw new DOMException("Aborted", "AbortError");
+      },
+    });
+
+    const res = await handleAgentStreamRequest(body(ask), d, controller.signal);
+    expect(res.kind).toBe("stream");
+    if (res.kind !== "stream") return;
+    await readSse(res.stream);
+    expect(seenSignals[0]?.aborted).toBe(true);
   });
 });

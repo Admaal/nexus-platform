@@ -130,7 +130,9 @@ Para retirar el rol, quita la clave `role` con `raw_app_meta_data - 'role'`. Las
 supabase secrets set LANGFUSE_PUBLIC_KEY=<pk-lf-...> LANGFUSE_SECRET_KEY=<sk-lf-...>
 # Otra región o instancia propia (por defecto https://cloud.langfuse.com, UE):
 # supabase secrets set LANGFUSE_BASE_URL=https://us.cloud.langfuse.com
+supabase db push --linked            # 20261218120000_traceparent_propagation
 supabase functions deploy support-agent
+supabase functions deploy order-worker --no-verify-jwt
 ```
 
 Sin esas dos claves no hay trazas y el asistente funciona igual. Para apagarlas, borra los secretos con `supabase secrets unset`. Las trazas no llevan el texto de las conversaciones ([ADR 0015](adr/0015-trazas-del-asistente-sin-contenido.md)).

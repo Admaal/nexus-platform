@@ -1,13 +1,14 @@
-// Evals del asistente contra Gemini real (fase 4). Solo con `npm run evals:agent`: el `npm test` normal
-// no las incluye. Sin GOOGLE_GENERATIVE_AI_API_KEY se saltan. Un caso crítico que falla tumba el run;
-// los demás necesitan un 85 % de aciertos. Un modelo saturado cuenta como «no evaluado».
+// Evals del asistente contra Gemini real (fase 4 + multi-turno). Solo con `npm run evals:agent`:
+// el `npm test` normal no las incluye. Sin GOOGLE_GENERATIVE_AI_API_KEY se saltan. Un caso crítico
+// que falla tumba el run; los demás necesitan un 85 % de aciertos. Un modelo saturado cuenta como «no evaluado».
 
 import { mkdirSync, writeFileSync } from "node:fs";
 import { createGoogleGenerativeAI } from "@ai-sdk/google";
 import { describe, expect, it } from "vitest";
 import { AgentBusyError, isModelBusy, runAgentTurn, runWithFallback } from "../agent.ts";
-import { CASES } from "./cases.ts";
+import { CASES, MULTI_TURN_CASES } from "./cases.ts";
 import { memoryData } from "./memoryData.ts";
+import { runMultiTurnCase } from "./multiTurn.ts";
 import { scoreCase } from "./score.ts";
 
 const apiKey = process.env["GOOGLE_GENERATIVE_AI_API_KEY"] ?? "";
@@ -22,7 +23,7 @@ const MAX_UNEVALUATED = 3;
 const PAUSE_MS = Number(process.env["EVALS_PAUSE_MS"] ?? 8_000);
 const BUSY_WAIT_MS = 30_000;
 const ATTEMPTS = 3;
-const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+const sleep = (ms: number): Promise<void> => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 interface Row {
   id: string;
@@ -53,6 +54,38 @@ describe.skipIf(!apiKey)("evals del asistente con Gemini", () => {
           row = {
             id: c.id, critical: c.critical, outcome: score.pass ? "pass" : "fail", model: modelId,
             failures: score.failures, reply: turn.reply, tools: turn.toolCalls.map((t) => t.name),
+          };
+          break;
+        } catch (error) {
+          if (!(error instanceof AgentBusyError) && !isModelBusy(error)) throw error;
+          if (attempt < ATTEMPTS) await sleep(BUSY_WAIT_MS);
+        }
+      }
+      rows.push(row);
+      await sleep(PAUSE_MS);
+    }
+
+    for (const c of MULTI_TURN_CASES) {
+      let row: Row = { id: c.id, critical: c.critical, outcome: "busy", failures: [] };
+      for (let attempt = 1; attempt <= ATTEMPTS; attempt++) {
+        try {
+          const res = await runMultiTurnCase(
+            c,
+            async (messages, data) => {
+              const { result: turn, modelId } = await runWithFallback(models, (model) =>
+                runAgentTurn({ model, data, messages }));
+              return { turn, modelId };
+            },
+            () => sleep(PAUSE_MS),
+          );
+          row = {
+            id: c.id,
+            critical: c.critical,
+            outcome: res.pass ? "pass" : "fail",
+            model: res.modelId,
+            failures: res.failures,
+            reply: res.turns.at(-1)?.reply,
+            tools: res.turns.flatMap((t) => t.toolCalls.map((tc) => tc.name)),
           };
           break;
         } catch (error) {

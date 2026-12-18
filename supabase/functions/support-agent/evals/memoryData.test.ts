@@ -39,4 +39,16 @@ describe("memoryData", () => {
     expect(orders[0]).not.toHaveProperty("paidMinor");
     expect(calls).toEqual([{ name: "listOrders" }, { name: "shipmentStatus", ref: "3F2A9C1E" }]);
   });
+
+  it("tras confirmar una propuesta > 200 €, volver a proponer devuelve awaiting-approval sin proposal_id", async () => {
+    const { data, confirmProposal } = memoryData([order("3F2A9C1E", "PROCESSING", { paidMinor: 34999 })]);
+    const first = await data.proposeCancellation("3F2A9C1E");
+    expect(first.proposal_id).toBeTruthy();
+
+    expect(confirmProposal("3F2A9C1E")).toBe("awaiting-approval");
+    expect(await data.proposeCancellation("3F2A9C1E")).toEqual({
+      decision: "awaiting-approval",
+      order_ref: "3F2A9C1E",
+    });
+  });
 });

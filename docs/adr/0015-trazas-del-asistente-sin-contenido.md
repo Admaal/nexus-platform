@@ -22,7 +22,8 @@ Supabase no exporta trazas desde las Edge Functions: si se quieren, la función 
   - Llevan el modelo, los tokens, la latencia, el motivo de fin y los nombres de las herramientas.
   - Agrupan los turnos de un chat con `session.id`, el sha256 del `chatId` con la sal de la IP: el id real del chat no sale de Supabase.
   - El texto sigue solo en `agent_turns`, que se borra a los 30 días. Langfuse es un tercero con su propia retención.
-- **El respaldo se ve.** Si respondió el modelo de respaldo, el span del turno lleva `nexus.agent.fallback_from` con el modelo saturado.
+- **El respaldo y la latencia inicial se ven.** Si respondió el modelo de respaldo, el span del turno lleva `nexus.agent.fallback_from` con el modelo saturado. En streaming SSE, el span raíz registra `nexus.agent.ttft_ms` con el tiempo hasta el primer fragmento de texto.
+- **Propagación `traceparent` end-to-end hasta el reembolso.** Al ejecutar `proponer_cancelacion`, `support-agent` guarda el W3C `traceparent` activo (`packages/domain/src/traceparent.ts`) en `agent_proposals.traceparent`. Al confirmar la persona (o aprobar el operador por encima de 200 €), ese `traceparent` viaja en el payload `pgmq` (`order_events`) y `order-worker` lo restaura como padre de los spans `order-worker.refund` y `stripe.refund` (además de añadir `trace_id` en `metadata` de Stripe), siempre sin PII.
 - **Nunca frena ni rompe un turno.**
   - Los spans salen por lotes, después de responder (`EdgeRuntime.waitUntil`), y el envío se corta a los 3 s.
   - Un fallo del exportador solo deja un log `otel.export`.
@@ -33,4 +34,4 @@ Supabase no exporta trazas desde las Edge Functions: si se quieren, la función 
 - Las trazas sirven para la latencia y el coste, no para releer conversaciones. Para eso está la auditoría, con su borrado a los 30 días.
 - Quitar los dos secretos apaga las trazas sin redesplegar ni tocar el código.
 - La función carga el SDK de OpenTelemetry. Arranca algo más pesada, pero el envío no añade latencia a la respuesta.
-- Fuera de alcance: métricas y logs OTel, trazas de las otras funciones y propagar `traceparent` desde el navegador.
+- Fuera de alcance: métricas y logs OTel, trazas del flujo de compra/factura (`order.created`) y propagar `traceparent` desde el navegador.

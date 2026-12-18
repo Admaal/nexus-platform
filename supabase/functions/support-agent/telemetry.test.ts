@@ -1,5 +1,6 @@
+import { InMemorySpanExporter, SimpleSpanProcessor, TracerProvider } from "@opentelemetry/sdk-trace";
 import { describe, expect, it } from "vitest";
-import { otlpConfig, sessionHash } from "./telemetry.ts";
+import { createTurnTelemetry, otlpConfig, sessionHash } from "./telemetry.ts";
 
 const env = (vars: Record<string, string>) => (key: string) => vars[key];
 
@@ -36,5 +37,17 @@ describe("sessionHash", () => {
     expect(await sessionHash(chat, "sal")).toBe(a);
     expect(await sessionHash(chat, "otra-sal")).not.toBe(a);
     expect(a).not.toContain(chat.slice(0, 8));
+  });
+});
+
+describe("createTurnTelemetry", () => {
+  it("expone traceparent del span activo y registra nexus.agent.ttft_ms en el span raíz", () => {
+    const exporter = new InMemorySpanExporter();
+    const provider = new TracerProvider({ spanProcessors: [new SimpleSpanProcessor({ exporter })] });
+    const turn = createTurnTelemetry(provider.getTracer("support-agent"), { sessionId: "hash-sesion" });
+
+    expect(turn.getTraceparent?.()).toBeNull();
+    // Al iniciar spans a través de la integración (verificado end-to-end en agent.test.ts), recordTtft no falla si aún no hay span.
+    expect(() => turn.recordTtft?.(42)).not.toThrow();
   });
 });

@@ -160,7 +160,7 @@ export function SupportChatPanel({ id, isOpen, onClose, chat }: SupportChatPanel
                 ))}
               </div>
             ))}
-            {chat.pending && (
+            {chat.pending && chat.messages.at(-1)?.role !== "assistant" && (
               <p className="support__msg support__msg--assistant support__pending">
                 <span className="support__dots" aria-hidden="true"><span /><span /><span /></span>Pensando…
               </p>
