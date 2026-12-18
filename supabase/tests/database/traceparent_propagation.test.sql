@@ -9,7 +9,8 @@ DELETE FROM pgmq.q_order_events;
 INSERT INTO auth.users (id, instance_id, aud, role, email, raw_app_meta_data)
 VALUES
   ('aaaaaaaa-0000-0000-0000-00000000040a', '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated', 'tp-a@test.local', '{}'),
-  ('bbbbbbbb-0000-0000-0000-00000000040b', '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated', 'tp-op@test.local', '{"role":"operator"}');
+  ('bbbbbbbb-0000-0000-0000-00000000040b', '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated', 'tp-op@test.local', '{"role":"operator"}'),
+  ('cccccccc-0000-0000-0000-00000000040c', '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated', 'tp-c@test.local', '{}');
 
 INSERT INTO public.products (id, name, price) VALUES
   ('00000000-0000-0000-0000-0000000004a1', 'Test Barato TP', 120.00),
@@ -57,13 +58,14 @@ $$;
 
 \set A '''aaaaaaaa-0000-0000-0000-00000000040a'''
 \set OP '''bbbbbbbb-0000-0000-0000-00000000040b'''
+\set C '''cccccccc-0000-0000-0000-00000000040c'''
 \set TP1 '''00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01'''
 \set TP2 '''00-11112222333344445555666677778888-9999aaaabbbbcccc-01'''
 
 SELECT pg_temp.paid_order('barato', :A, '00000000-0000-0000-0000-0000000004a1', 12000);
 SELECT pg_temp.paid_order('caro', :A, '00000000-0000-0000-0000-0000000004a2', 34999);
-SELECT pg_temp.paid_order('manual', :A, '00000000-0000-0000-0000-0000000004a1', 12000);
-SELECT pg_temp.paid_order('invalido', :A, '00000000-0000-0000-0000-0000000004a1', 12000);
+SELECT pg_temp.paid_order('manual', :C, '00000000-0000-0000-0000-0000000004a1', 12000);
+SELECT pg_temp.paid_order('invalido', :C, '00000000-0000-0000-0000-0000000004a1', 12000);
 
 -- ===== 1. Flujo directo (< 200 €): propuesta → confirmación → pgmq =====
 SELECT pg_temp.propose_tp('barato', :A, :TP1);
@@ -107,7 +109,7 @@ SELECT is(
 );
 
 -- ===== 3. Cancelación manual (sin agente): no añade traceparent =====
-SELECT pg_temp.as_user(:A);
+SELECT pg_temp.as_user(:C);
 SELECT is(public.request_order_cancellation(pg_temp.oid('manual')), 'cancel-and-refund',
   'la cancelación manual sigue funcionando sin traceparent');
 RESET ROLE;
@@ -120,7 +122,7 @@ SELECT is(
 );
 
 -- ===== 4. Formato inválido: RPC lo ignora con NULL y la tabla rechaza escritura directa =====
-SELECT is(pg_temp.propose_tp('invalido', :A, 'not-valid-traceparent')->>'decision', 'cancel-and-refund',
+SELECT is(pg_temp.propose_tp('invalido', :C, 'not-valid-traceparent')->>'decision', 'cancel-and-refund',
   'un traceparent mal formado en la RPC no rompe la propuesta');
 SELECT is(
   (SELECT traceparent FROM public.agent_proposals WHERE id = pg_temp.pid('invalido')),
