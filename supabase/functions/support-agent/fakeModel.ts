@@ -96,10 +96,41 @@ export function decide(prompt: PromptMessage[]) {
   return call("listar_pedidos", {});
 }
 
+function splitChunks(text: string): string[] {
+  const words = text.split(" ");
+  if (words.length <= 2) return [text];
+  const mid = Math.ceil(words.length / 2);
+  return [`${words.slice(0, mid).join(" ")} `, words.slice(mid).join(" ")];
+}
+
+function streamDecision(decision: ReturnType<typeof decide>) {
+  return {
+    stream: new ReadableStream({
+      start(controller) {
+        controller.enqueue({ type: "stream-start" as const, warnings: [] });
+        for (const item of decision.content) {
+          if (item.type === "tool-call") {
+            controller.enqueue(item);
+          } else {
+            controller.enqueue({ type: "text-start" as const, id: "fake-text" });
+            for (const delta of splitChunks(item.text)) {
+              controller.enqueue({ type: "text-delta" as const, id: "fake-text", delta });
+            }
+            controller.enqueue({ type: "text-end" as const, id: "fake-text" });
+          }
+        }
+        controller.enqueue({ type: "finish" as const, finishReason: decision.finishReason, usage: decision.usage });
+        controller.close();
+      },
+    }),
+  };
+}
+
 export function fakeAgentModel() {
   return new MockLanguageModelV4({
     provider: "nexus-fake",
     modelId: "fake-agent",
     doGenerate: async ({ prompt }) => decide(prompt as unknown as PromptMessage[]),
+    doStream: async ({ prompt }) => streamDecision(decide(prompt as unknown as PromptMessage[])),
   });
 }

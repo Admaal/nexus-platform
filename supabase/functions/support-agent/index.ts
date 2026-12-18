@@ -8,9 +8,16 @@ import { createGoogleGenerativeAI } from "@ai-sdk/google";
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { orderRef } from "../../../packages/domain/src/orderRef.ts";
 import { corsHeaders, json, log } from "../_shared/http.ts";
-import { type AgentData, type OrderSummary, type ProposalResult, runAgentTurn, runWithFallback } from "./agent.ts";
+import {
+  type AgentData,
+  type OrderSummary,
+  type ProposalResult,
+  runAgentTurn,
+  runWithFallback,
+  streamAgentTurn,
+} from "./agent.ts";
 import { fakeAgentModel } from "./fakeModel.ts";
-import { clientIp, handleAgentRequest } from "./handler.ts";
+import { clientIp, type HandlerDeps, handleAgentRequest, handleAgentStreamRequest } from "./handler.ts";
 import { otlpConfig, sessionHash, startTelemetry } from "./telemetry.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL") ?? "";
@@ -45,7 +52,6 @@ async function verifyTurnstile(token: string, ip: string | null): Promise<boolea
   }
 }
 
-
 const admin = createClient(SUPABASE_URL, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "");
 const google = apiKey ? createGoogleGenerativeAI({ apiKey }) : null;
 
@@ -78,8 +84,9 @@ function dataFor(asUser: any): AgentData {
       const order = orders.find((o) => o.ref === ref);
       return order ? { found: true, orderStatus: order.status, shipmentStatus: order.shipmentStatus } : { found: false };
     },
-    async proposeCancellation(ref) {
-      const { data, error } = await asUser.rpc("propose_order_cancellation", { p_order_ref: ref });
+    async proposeCancellation(ref, traceparent) {
+      const args = traceparent ? { p_order_ref: ref, p_traceparent: traceparent } : { p_order_ref: ref };
+      const { data, error } = await asUser.rpc("propose_order_cancellation", args);
       if (error) throw new Error(`propose: ${error.message}`);
       return data as ProposalResult;
     },
@@ -107,7 +114,8 @@ Deno.serve(async (req: Request) => {
   const userId: string | undefined = who?.user?.id;
   if (!userId) return json({ error: "AUTH_REQUIRED" }, 401);
 
-  const result = await handleAgentRequest(await req.json().catch(() => null), {
+  const rawBody = await req.json().catch(() => null);
+  const deps: HandlerDeps = {
     enabled: model !== null && turnstileSecret !== "" && ipSalt !== "",
     ip: clientIp(req.headers),
     ipSalt,
@@ -135,8 +143,33 @@ Deno.serve(async (req: Request) => {
             model: m,
             data: dataFor(asUser),
             messages,
+            signal: req.signal,
             telemetry: otel
-              ? { integration: otel.integration, context: { sessionId, ...(fallbackFrom ? { fallbackFrom } : {}) } }
+              ? otel.forTurn({ sessionId, ...(fallbackFrom ? { fallbackFrom } : {}) })
+              : undefined,
+          }),
+        (from, to) => {
+          fallbackFrom = from;
+          log("warn", "agent.fallback", { from, to, reason: "model-busy" });
+        },
+      );
+      return { ...result, model: used };
+    },
+    runStreamTurn: async (messages, chatId, hooks) => {
+      const sessionId = otel ? await sessionHash(chatId, ipSalt) : "";
+      let fallbackFrom: string | undefined;
+      const { result, modelId: used } = await runWithFallback(
+        models,
+        (m) =>
+          streamAgentTurn({
+            model: m,
+            data: dataFor(asUser),
+            messages,
+            signal: hooks.signal,
+            onDelta: hooks.onDelta,
+            onProposal: hooks.onProposal,
+            telemetry: otel
+              ? otel.forTurn({ sessionId, ...(fallbackFrom ? { fallbackFrom } : {}) })
               : undefined,
           }),
         (from, to) => {
@@ -165,7 +198,26 @@ Deno.serve(async (req: Request) => {
       }).eq("id", row.turnId);
       if (error) log("error", "agent.audit_failed", { turnId: row.turnId, error: error.message });
     },
-  }).catch((error: unknown) => {
+  };
+
+  const wantsStream = req.headers.get("accept")?.toLowerCase().includes("text/event-stream") ?? false;
+  if (wantsStream) {
+    const res = await handleAgentStreamRequest(rawBody, deps, req.signal).catch((error: unknown) => {
+      log("error", "agent.unexpected", { error: error instanceof Error ? error.name : "unknown" });
+      return { kind: "json" as const, status: 502, body: { error: "AGENT_FAILED" } };
+    });
+    if (res.kind === "json") return json(res.body, res.status);
+    return new Response(res.stream, {
+      status: 200,
+      headers: {
+        ...corsHeaders,
+        "Content-Type": "text/event-stream; charset=utf-8",
+        "Cache-Control": "no-cache",
+      },
+    });
+  }
+
+  const result = await handleAgentRequest(rawBody, deps).catch((error: unknown) => {
     log("error", "agent.unexpected", { error: error instanceof Error ? error.name : "unknown" });
     return { status: 502, body: { error: "AGENT_FAILED" } };
   });

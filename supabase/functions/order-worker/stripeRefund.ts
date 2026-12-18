@@ -1,4 +1,5 @@
 // Reembolsos con Stripe (ADR 0012). Sin dependencias npm: el cliente se inyecta y se prueba con Vitest.
+import { parseTraceparent } from "../../../packages/domain/src/traceparent.ts";
 import { errorFromStatus, StepError } from "./errors.ts";
 
 /** Lo mínimo de Stripe que necesita el reembolso: inyectable para no depender de la red. */
@@ -18,6 +19,7 @@ export interface RefundToExecute {
   amount_minor: number;
   reason: string;
   provider_ref: string;
+  traceparent?: string;
 }
 
 /** Errores de Stripe: por código HTTP; sin código (red, timeout) se reintenta. */
@@ -45,12 +47,18 @@ export async function refundWithStripe(stripe: StripeRefundClient, refund: Refun
     throw stripeError("Leer sesión de Checkout", error);
   }
 
+  const parsedTrace = parseTraceparent(refund.traceparent);
   try {
     const created = await stripe.refunds.create(
       {
         payment_intent: paymentIntent,
         amount: refund.amount_minor,
-        metadata: { refund_id: refund.id, order_id: refund.order_id, reason: refund.reason },
+        metadata: {
+          refund_id: refund.id,
+          order_id: refund.order_id,
+          reason: refund.reason,
+          ...(parsedTrace ? { trace_id: parsedTrace.traceId } : {}),
+        },
       },
       { idempotencyKey: `refund:${refund.id}` },
     );

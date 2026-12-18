@@ -2,9 +2,18 @@ import { APICallError, RetryError } from "ai";
 import { InMemorySpanExporter, SimpleSpanProcessor, TracerProvider } from "@opentelemetry/sdk-trace";
 import { MockLanguageModelV4 } from "ai/test";
 import { describe, expect, it, vi } from "vitest";
-import { AGENT_TURN_TIMEOUT_MS, AgentBusyError, type AgentData, isModelBusy, runAgentTurn, runWithFallback, SYSTEM_PROMPT } from "./agent.ts";
+import {
+  AGENT_TURN_TIMEOUT_MS,
+  AgentBusyError,
+  type AgentData,
+  isModelBusy,
+  runAgentTurn,
+  runWithFallback,
+  streamAgentTurn,
+  SYSTEM_PROMPT,
+} from "./agent.ts";
 import { fakeAgentModel } from "./fakeModel.ts";
-import { agentTelemetry } from "./telemetry.ts";
+import { agentTelemetry, createTurnTelemetry } from "./telemetry.ts";
 
 const usage = {
   inputTokens: { total: 10, noCache: 10, cacheRead: undefined, cacheWrite: undefined },
@@ -329,5 +338,162 @@ describe("aprobación del operador (ADR 0016)", () => {
   it("el prompt explica needs_approval y awaiting-approval para que el modelo avise de la revisión", () => {
     expect(SYSTEM_PROMPT).toMatch(/needs_approval/);
     expect(SYSTEM_PROMPT).toMatch(/awaiting-approval/);
+  });
+});
+
+function streamResult(parts: readonly Record<string, unknown>[]) {
+  return {
+    stream: new ReadableStream({
+      start(controller) {
+        controller.enqueue({ type: "stream-start", warnings: [] });
+        for (const p of parts) controller.enqueue(p);
+        controller.close();
+      },
+    }),
+  };
+}
+
+const streamToolCall = (toolName: string, input: unknown, id = "sc1") =>
+  streamResult([
+    { type: "tool-call", toolCallId: id, toolName, input: JSON.stringify(input) },
+    { type: "finish", finishReason: { unified: "tool-calls", raw: undefined }, usage },
+  ]);
+
+const streamChunks = (chunks: readonly string[]) =>
+  streamResult([
+    { type: "text-start", id: "t1" },
+    ...chunks.map((delta) => ({ type: "text-delta", id: "t1", delta })),
+    { type: "text-end", id: "t1" },
+    { type: "finish", finishReason: { unified: "stop", raw: undefined }, usage },
+  ]);
+
+describe("streamAgentTurn", () => {
+  it("emite deltas y propuestas en streaming tras ejecutar herramientas", async () => {
+    const { data, calls } = fakeData();
+    const deltas: string[] = [];
+    const emittedProposals: string[] = [];
+    const model = new MockLanguageModelV4({
+      doStream: [
+        streamToolCall("proponer_cancelacion", { ref: OWN }),
+        streamChunks(["Puedo ", "cancelar ", `${OWN}.`]),
+      ],
+    });
+
+    const turn = await streamAgentTurn({
+      model,
+      data,
+      messages: [{ role: "user", content: `cancela ${OWN}` }],
+      onDelta: (d) => deltas.push(d),
+      onProposal: (p) => emittedProposals.push(p.orderRef),
+    });
+
+    expect(deltas).toEqual(["Puedo ", "cancelar ", `${OWN}.`]);
+    expect(emittedProposals).toEqual([OWN]);
+    expect(turn.reply).toBe(`Puedo cancelar ${OWN}.`);
+    expect(turn.proposals).toHaveLength(1);
+    expect(calls).toEqual([`proposeCancellation:${OWN}`]);
+    expect(turn.ttftMs).toBeGreaterThanOrEqual(0);
+  });
+
+  it("corta el stream inmediatamente cuando el cliente cancela su AbortSignal", async () => {
+    const { data } = fakeData();
+    const clientAbort = new AbortController();
+    const model = new MockLanguageModelV4({
+      doStream: ({ abortSignal }) =>
+        new Promise((_, reject) => {
+          abortSignal?.addEventListener("abort", () => reject(abortSignal.reason));
+          setTimeout(() => clientAbort.abort(new Error("client-closed")), 25);
+        }),
+    });
+
+    const started = Date.now();
+    await expect(
+      streamAgentTurn({
+        model,
+        data,
+        messages: [{ role: "user", content: "hola" }],
+        signal: clientAbort.signal,
+      }),
+    ).rejects.toThrow();
+    expect(Date.now() - started).toBeLessThan(2_000);
+  });
+
+  it("no cambia al modelo de respaldo si ya emitió deltas antes de un error 503", async () => {
+    const { data } = fakeData();
+    const primary = new MockLanguageModelV4({
+      doStream: async () => ({
+        stream: new ReadableStream({
+          start(controller) {
+            controller.enqueue({ type: "stream-start", warnings: [] });
+            controller.enqueue({ type: "text-start", id: "t1" });
+            controller.enqueue({ type: "text-delta", id: "t1", delta: "Hola " });
+            controller.enqueue({ type: "error", error: apiError(503) });
+            controller.close();
+          },
+        }),
+      }),
+    });
+    const backupStream = vi.fn(async () => streamChunks(["respaldo"]));
+
+    await expect(
+      runWithFallback(
+        [
+          { id: "principal", model: primary },
+          { id: "respaldo", model: new MockLanguageModelV4({ doStream: backupStream }) },
+        ],
+        (model) => streamAgentTurn({ model, data, messages: [{ role: "user", content: "hola" }] }),
+      ),
+    ).rejects.not.toBeInstanceOf(AgentBusyError);
+    expect(backupStream).not.toHaveBeenCalled();
+  });
+
+  it("pasa el traceparent activo a proposeCancellation y registra nexus.agent.ttft_ms en el span", async () => {
+    const exporter = new InMemorySpanExporter();
+    const provider = new TracerProvider({ spanProcessors: [new SimpleSpanProcessor({ exporter })] });
+    const receivedTraceparents: Array<string | null | undefined> = [];
+    const base = fakeData().data;
+    const data: AgentData = {
+      ...base,
+      proposeCancellation: async (ref, tp) => {
+        receivedTraceparents.push(tp);
+        return base.proposeCancellation(ref, tp);
+      },
+    };
+    const model = new MockLanguageModelV4({
+      doStream: [
+        streamToolCall("proponer_cancelacion", { ref: OWN }),
+        streamChunks(["Propuesto."]),
+      ],
+    });
+
+    await streamAgentTurn({
+      model,
+      data,
+      messages: [{ role: "user", content: `cancela ${OWN}` }],
+      telemetry: createTurnTelemetry(provider.getTracer("support-agent"), { sessionId: "sesion-stream" }),
+    });
+
+    const spans = exporter.getFinishedSpans();
+    const root = spans.find((s) => s.name.includes("support-agent"));
+    expect(root?.attributes["nexus.agent.ttft_ms"]).toBeTypeOf("number");
+    expect(receivedTraceparents[0]).toMatch(/^00-[0-9a-f]{32}-[0-9a-f]{16}-[0-9a-f]{2}$/);
+    expect(receivedTraceparents[0]).toContain(root?.spanContext().traceId ?? "missing");
+  });
+
+  it("fakeAgentModel soporta streaming con tool calls", async () => {
+    const { data, calls } = fakeData();
+    const deltas: string[] = [];
+
+    const turn = await streamAgentTurn({
+      model: fakeAgentModel(),
+      data,
+      messages: [{ role: "user", content: "Cancela mi pedido, por favor" }],
+      onDelta: (d) => deltas.push(d),
+    });
+
+    expect(calls).toEqual(["listOrders", `proposeCancellation:${OWN}`]);
+    expect(deltas.length).toBeGreaterThan(1);
+    expect(deltas.join("")).toBe(turn.reply);
+    expect(turn.proposals).toHaveLength(1);
   });
 });

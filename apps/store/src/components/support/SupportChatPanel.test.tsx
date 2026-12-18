@@ -82,6 +82,25 @@ describe("SupportChatPanel", () => {
     expect(screen.getByText("Pensando…")).toBeInTheDocument();
   });
 
+  it("oculta «Pensando…» en cuanto empieza a llegar texto en streaming del asistente", () => {
+    render(
+      <SupportChatPanel
+        isOpen
+        onClose={vi.fn()}
+        chat={chat({
+          pending: true,
+          messages: [
+            { role: "user", content: "hola" },
+            { role: "assistant", content: "Puedo " },
+          ],
+        })}
+      />,
+    );
+
+    expect(screen.getByText("Puedo")).toBeInTheDocument();
+    expect(screen.queryByText("Pensando…")).not.toBeInTheDocument();
+  });
+
   it("muestra la propuesta con el importe y los botones de confirmar y rechazar", async () => {
     const c = chat({
       messages: [

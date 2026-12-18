@@ -1,4 +1,4 @@
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { AGENT_LIMITS, chatTitle } from "@nexus/domain";
 import { supabase } from "../lib/supabase";
 import { agentErrorMessage, proposalOutcome } from "../lib/orderErrors";
@@ -70,12 +70,90 @@ async function errorCode(error: unknown): Promise<string> {
   return "AGENT_FAILED";
 }
 
+function isAbortError(error: unknown): boolean {
+  return error instanceof Error && error.name === "AbortError";
+}
+
+interface SseHandlers {
+  onMeta(chatId: string): void;
+  onDelta(text: string): void;
+  onProposal(proposal: AgentProposal): void;
+  onDone(payload: { reply: string; proposals: AgentProposal[] }): void;
+  onError(code: string): void;
+}
+
+async function consumeSse(stream: ReadableStream<Uint8Array>, signal: AbortSignal, handlers: SseHandlers): Promise<void> {
+  const reader = stream.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+
+  const dispatch = (block: string) => {
+    const lines = block.split(/\r?\n/);
+    let event = "message";
+    const dataLines: string[] = [];
+    for (const line of lines) {
+      if (line.startsWith("event:")) event = line.slice(6).trim();
+      else if (line.startsWith("data:")) dataLines.push(line.slice(5).trim());
+    }
+    if (dataLines.length === 0) return;
+    let payload: Record<string, unknown>;
+    try {
+      payload = JSON.parse(dataLines.join("\n")) as Record<string, unknown>;
+    } catch {
+      return;
+    }
+    if (event === "meta" && typeof payload.chatId === "string") handlers.onMeta(payload.chatId);
+    else if (event === "delta" && typeof payload.text === "string") handlers.onDelta(payload.text);
+    else if (event === "proposal" && payload.proposal && typeof payload.proposal === "object") {
+      handlers.onProposal(payload.proposal as AgentProposal);
+    } else if (event === "done" && typeof payload.reply === "string") {
+      handlers.onDone({
+        reply: payload.reply,
+        proposals: Array.isArray(payload.proposals) ? (payload.proposals as AgentProposal[]) : [],
+      });
+    } else if (event === "error") {
+      handlers.onError(typeof payload.error === "string" ? payload.error : "AGENT_FAILED");
+    }
+  };
+
+  const onAbort = () => {
+    void reader.cancel().catch(() => undefined);
+  };
+  signal.addEventListener("abort", onAbort, { once: true });
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const blocks = buffer.split(/\r?\n\r?\n/);
+      buffer = blocks.pop() ?? "";
+      for (const block of blocks) if (block.trim() !== "") dispatch(block);
+    }
+    const tail = buffer + decoder.decode();
+    if (tail.trim() !== "") dispatch(tail);
+  } finally {
+    signal.removeEventListener("abort", onAbort);
+    reader.releaseLock();
+  }
+}
+
 export function useSupportChat({ onOrdersChanged }: { onOrdersChanged?: () => unknown } = {}): SupportChat {
   const { ensureAuth } = useAuth();
   const [chats, setChats] = useState<ChatState[]>([]);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const abortRef = useRef<AbortController | null>(null);
+
+  const cancelInFlight = useCallback(() => {
+    abortRef.current?.abort();
+    abortRef.current = null;
+    setPending(false);
+  }, []);
+
+  useEffect(() => () => {
+    abortRef.current?.abort();
+  }, []);
 
   const active = chats.find((c) => c.id === activeId) ?? null;
 
@@ -97,21 +175,27 @@ export function useSupportChat({ onOrdersChanged }: { onOrdersChanged?: () => un
   }, []);
 
   const newChat = useCallback(() => {
+    cancelInFlight();
     if (active && active.messages.length === 0) return;
     const chat = emptyChat();
     setChats((current) => [chat, ...current]);
     setActiveId(chat.id);
     setError(null);
-  }, [active]);
+  }, [active, cancelInFlight]);
 
   const selectChat = useCallback((id: string) => {
+    cancelInFlight();
     setActiveId(id);
     setError(null);
-  }, []);
+  }, [cancelInFlight]);
 
   const send = useCallback(async (text: string, captchaToken?: string) => {
     const content = text.trim();
     if (!content) return;
+    cancelInFlight();
+    const controller = new AbortController();
+    abortRef.current = controller;
+
     let chat = active;
     if (!chat) {
       chat = emptyChat();
@@ -121,20 +205,75 @@ export function useSupportChat({ onOrdersChanged }: { onOrdersChanged?: () => un
     }
     const chatId = chat.id;
     const history: ChatMessage[] = [...chat.messages, { role: "user", content }];
+    const assistantIndex = history.length;
     const title = chat.messages.length === 0 ? chatTitle(content) : chat.title;
     patchChat(chatId, (c) => ({ ...c, title, messages: history }));
     setError(null);
     setPending(true);
+
+    const upsertAssistant = (message: ChatMessage) => {
+      patchChat(chatId, (c) => {
+        const next = [...c.messages];
+        next[assistantIndex] = message;
+        return { ...c, messages: next };
+      });
+    };
+
     try {
       await ensureAuth();
+      if (controller.signal.aborted) return;
       // Solo texto: las propuestas no vuelven al modelo, viven en la BD.
       const messages = history.slice(-AGENT_LIMITS.maxMessages).map(({ role, content: c }) => ({ role, content: c }));
       const body = chat.serverId ? { chatId: chat.serverId, messages } : { captchaToken, messages };
-      const { data, error: invokeError } = await supabase.functions.invoke("support-agent", { body });
+      const { data, error: invokeError } = await supabase.functions.invoke("support-agent", {
+        body,
+        headers: { Accept: "text/event-stream" },
+        signal: controller.signal,
+      });
+      if (controller.signal.aborted) return;
       if (invokeError || !data) {
         setError(agentErrorMessage(invokeError ? await errorCode(invokeError) : "AGENT_FAILED"));
         return;
       }
+
+      if (data instanceof Response && data.body) {
+        let contentAcc = "";
+        const proposalCards: ProposalCard[] = [];
+        const addProposal = (p: AgentProposal) => {
+          if (!proposalCards.some((existing) => existing.id === p.id)) {
+            proposalCards.push({ ...p, state: "open" });
+          }
+        };
+        const snapshot = (): ChatMessage => ({
+          role: "assistant",
+          content: contentAcc,
+          ...(proposalCards.length ? { proposals: [...proposalCards] } : {}),
+        });
+
+        await consumeSse(data.body, controller.signal, {
+          onMeta(serverId) {
+            patchChat(chatId, (c) => ({ ...c, serverId }));
+          },
+          onDelta(delta) {
+            contentAcc += delta;
+            upsertAssistant(snapshot());
+          },
+          onProposal(proposal) {
+            addProposal(proposal);
+            upsertAssistant(snapshot());
+          },
+          onDone(donePayload) {
+            contentAcc = donePayload.reply;
+            for (const p of donePayload.proposals) addProposal(p);
+            upsertAssistant(snapshot());
+          },
+          onError(code) {
+            setError(agentErrorMessage(code));
+          },
+        });
+        return;
+      }
+
       const reply = data as { chatId: string; reply: string; proposals: AgentProposal[] };
       patchChat(chatId, (c) => ({
         ...c,
@@ -148,10 +287,16 @@ export function useSupportChat({ onOrdersChanged }: { onOrdersChanged?: () => un
           },
         ],
       }));
+    } catch (err) {
+      if (controller.signal.aborted || isAbortError(err)) return;
+      setError(agentErrorMessage("AGENT_FAILED"));
     } finally {
-      setPending(false);
+      if (abortRef.current === controller) {
+        abortRef.current = null;
+        setPending(false);
+      }
     }
-  }, [active, ensureAuth, patchChat]);
+  }, [active, cancelInFlight, ensureAuth, patchChat]);
 
   const confirm = useCallback(async (proposalId: string) => {
     updateProposal(proposalId, { state: "working" });

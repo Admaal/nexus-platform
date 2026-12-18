@@ -79,4 +79,28 @@ describe("refundWithStripe", () => {
 
     expect((await failure(refundWithStripe(stripe.client, refund))).errorClass).toBe("permanent");
   });
+
+  it("si llega traceparent válido, añade trace_id a metadata y mantiene idempotencyKey en reintentos", async () => {
+    const stripe = fakeStripe();
+    const traceparent = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01";
+
+    await refundWithStripe(stripe.client, { ...refund, traceparent });
+    await refundWithStripe(stripe.client, { ...refund, traceparent });
+
+    expect(stripe.create).toHaveBeenNthCalledWith(
+      1,
+      {
+        payment_intent: "pi_1",
+        amount: 34999,
+        metadata: {
+          refund_id: "rf_1",
+          order_id: "o_1",
+          reason: "USER_CANCELLED",
+          trace_id: "4bf92f3577b34da6a3ce929d0e0e4736",
+        },
+      },
+      { idempotencyKey: "refund:rf_1" },
+    );
+    expect(stripe.create.mock.calls.map((c) => c[1].idempotencyKey)).toEqual(["refund:rf_1", "refund:rf_1"]);
+  });
 });
