@@ -72,7 +72,8 @@ export function decideProposalConfirmation(
 ): ProposalConfirmation {
   if (proposal.userId !== userId) return 'not-owner'
   if (proposal.status !== 'proposed') return 'already-decided'
-  if (nowMs >= Date.parse(proposal.expiresAt)) return 'expired'
+  const expiresMs = Date.parse(proposal.expiresAt)
+  if (Number.isNaN(expiresMs) || nowMs >= expiresMs) return 'expired'
   return 'confirm'
 }
 

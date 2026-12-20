@@ -1,5 +1,8 @@
 name: CI
 
+permissions:
+  contents: read
+
 on:
   pull_request:
   push:
@@ -26,11 +29,11 @@ jobs:
       - run: npm ci
       - run: npm run lint
       - run: npm run typecheck
-      - run: npm test
       - name: Builds
         run: |
           npm run build:store
           npm run build:fleet
+      - run: npm test
       - name: Mutation testing del dominio (umbral 75 %)
         run: npm run mutation
 
@@ -52,6 +55,12 @@ jobs:
         run: |
           DB_URL=$(supabase status -o env | grep '^DB_URL=' | cut -d'"' -f2)
           run_sql() { psql "$DB_URL" -v ON_ERROR_STOP=1 -q -f "$1"; }
+          # Semilla en estados nuevos (REFUNDING + envío CANCELLED) para que los rollbacks no corran sobre tablas vacías.
+          psql "$DB_URL" -v ON_ERROR_STOP=1 -q -c "
+            INSERT INTO public.orders (id, customer_email, status, customer_name, total)
+            VALUES ('00000000-0000-4000-8000-000000000099', 'rollback-ci@example.com', 'REFUNDING', 'Rollback CI', 10);
+            UPDATE public.shipments SET status = 'CANCELLED' WHERE order_id = '00000000-0000-4000-8000-000000000099';
+          "
           # Bajada en orden inverso comprobando cada estado tras su reversión.
           run_sql supabase/rollbacks/20261218120000_traceparent_propagation.down.sql
           run_sql supabase/rollbacks/20261218120000_traceparent_propagation.verify.sql
@@ -70,6 +79,7 @@ jobs:
           run_sql supabase/rollbacks/20261130220000_order_limits_and_retention.verify.sql
           run_sql supabase/rollbacks/20261130210000_private_telemetry.sql
           psql "$DB_URL" -v ON_ERROR_STOP=1 -c "SET ROLE anon" -c "SELECT count(*) FROM public.telemetry"
+          psql "$DB_URL" -v ON_ERROR_STOP=1 -q -c "DELETE FROM public.orders WHERE id = '00000000-0000-4000-8000-000000000099';"
           # Reaplicación completa en orden cronológico y comprobación pgTAP final.
           run_sql supabase/migrations/20261130210000_private_telemetry.sql
           run_sql supabase/migrations/20261130220000_order_limits_and_retention.sql

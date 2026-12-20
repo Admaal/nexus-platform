@@ -14,6 +14,13 @@ const VAR_NAMES = {
   TRUCK_ID: "VITE_TRUCK_ID",
 } as const;
 
+export class ConfigError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "ConfigError";
+  }
+}
+
 /** Valida que todas las variables de entorno requeridas existan. */
 export function validateEnv(): void {
   const missing = (Object.keys(VAR_NAMES) as (keyof typeof VAR_NAMES)[])
@@ -22,7 +29,7 @@ export function validateEnv(): void {
 
   if (missing.length === 0) return;
 
-  throw new Error(
+  throw new ConfigError(
     `Faltan ${missing.length} variable(s) de entorno requerida(s):\n\n` +
       missing.map((v) => `  - ${v}`).join("\n") +
       '\n\nCopia ".env.example" a ".env" y rellena los valores.',

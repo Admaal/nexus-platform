@@ -1,6 +1,9 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
-  "rewrites": [{ "source": "/aprobaciones", "destination": "/index.html" }],
+  "rewrites": [
+    { "source": "/aprobaciones", "destination": "/index.html" },
+    { "source": "/aprobaciones/", "destination": "/index.html" }
+  ],
   "headers": [
     {
       "source": "/(.*)",

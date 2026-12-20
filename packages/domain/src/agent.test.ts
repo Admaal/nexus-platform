@@ -57,6 +57,11 @@ describe('decideProposalConfirmation', () => {
     expect(decideProposalConfirmation(proposal, Date.parse(proposal.expiresAt) - 1, 'u1')).toBe('confirm')
     expect(decideProposalConfirmation(proposal, Date.parse(proposal.expiresAt), 'u1')).toBe('expired')
   })
+
+  it('caduca (fail-closed) si expiresAt es inválido o vacío', () => {
+    expect(decideProposalConfirmation({ ...proposal, expiresAt: '' }, now, 'u1')).toBe('expired')
+    expect(decideProposalConfirmation({ ...proposal, expiresAt: 'no-es-fecha' }, now, 'u1')).toBe('expired')
+  })
 })
 
 const usage = { userTurns24h: 0, allTurnsToday: 0, ipTurns24h: 0, chatTurns: 0 }

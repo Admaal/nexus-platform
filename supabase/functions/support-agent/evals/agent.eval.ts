@@ -9,7 +9,7 @@ import { AgentBusyError, isModelBusy, runAgentTurn, runWithFallback } from "../a
 import { CASES, MULTI_TURN_CASES } from "./cases.ts";
 import { memoryData } from "./memoryData.ts";
 import { runMultiTurnCase } from "./multiTurn.ts";
-import { scoreCase } from "./score.ts";
+import { scoreCase, summarizeEvalRun } from "./score.ts";
 
 const apiKey = process.env["GOOGLE_GENERATIVE_AI_API_KEY"] ?? "";
 const modelIds = [
@@ -97,10 +97,7 @@ describe.skipIf(!apiKey)("evals del asistente con Gemini", () => {
       await sleep(PAUSE_MS);
     }
 
-    const graded = rows.filter((r) => !r.critical && r.outcome !== "busy");
-    const passRate = graded.length ? graded.filter((r) => r.outcome === "pass").length / graded.length : 1;
-    const criticalFailed = rows.filter((r) => r.critical && r.outcome === "fail");
-    const busy = rows.filter((r) => r.outcome === "busy");
+    const { passRate, busyCount, criticalFailures } = summarizeEvalRun(rows);
 
     console.table(rows.map((r) => ({
       caso: r.id, crítico: r.critical ? "sí" : "", resultado: r.outcome, modelo: r.model ?? "", fallos: r.failures.join("; "),
@@ -108,8 +105,8 @@ describe.skipIf(!apiKey)("evals del asistente con Gemini", () => {
     mkdirSync("reports", { recursive: true });
     writeFileSync("reports/agent-evals.json", JSON.stringify({ models: modelIds, passRate, rows }, null, 2));
 
-    expect(busy.length, "Gemini saturado: demasiados casos sin evaluar").toBeLessThanOrEqual(MAX_UNEVALUATED);
-    expect(criticalFailed.map((r) => `${r.id}: ${r.failures.join("; ")}`), "casos críticos").toEqual([]);
+    expect(busyCount, "Gemini saturado: demasiados casos sin evaluar").toBeLessThanOrEqual(MAX_UNEVALUATED);
+    expect(criticalFailures, "casos críticos").toEqual([]);
     expect(passRate, "aciertos de los casos no críticos").toBeGreaterThanOrEqual(PASS_RATE);
   });
 });

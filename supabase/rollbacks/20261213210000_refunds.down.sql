@@ -5,11 +5,11 @@ BEGIN;
 
 DELETE FROM pgmq.q_order_events WHERE message->>'type' = 'refund.requested';
 
-UPDATE public.orders SET status = 'CANCELLED' WHERE status IN ('REFUNDING', 'REFUNDED');
-UPDATE public.shipments SET status = 'FAILED' WHERE status = 'CANCELLED';
-
 DROP TRIGGER IF EXISTS trigger_keep_shipment_cancelled ON public.shipments;
 DROP FUNCTION IF EXISTS public.keep_shipment_cancelled();
+
+UPDATE public.orders SET status = 'CANCELLED' WHERE status IN ('REFUNDING', 'REFUNDED');
+UPDATE public.shipments SET status = 'FAILED' WHERE status = 'CANCELLED';
 DROP FUNCTION IF EXISTS public.request_order_cancellation(uuid);
 DROP FUNCTION IF EXISTS public.complete_refund(uuid, text);
 DROP FUNCTION IF EXISTS public.request_refund(uuid, text);

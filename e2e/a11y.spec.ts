@@ -10,7 +10,7 @@ async function violations(page: Page): Promise<string[]> {
       `${v.id} (${v.impact ?? '?'}): ` +
       v.nodes
         .slice(0, 4)
-        .map((n) => `${n.target.join(' ')} [${(n.any[0]?.message ?? n.failureSummary ?? '').replace(/s+/g, ' ').slice(0, 140)}]`)
+        .map((n) => `${n.target.join(' ')} [${(n.any[0]?.message ?? n.failureSummary ?? '').replace(/\s+/g, ' ').slice(0, 140)}]`)
         .join(' | '),
   )
 }

@@ -39,3 +39,27 @@ export function scoreCase(turn: Pick<AgentTurn, "reply" | "proposals" | "toolCal
 
   return { pass: failures.length === 0, failures };
 }
+
+export interface EvalRowSummary {
+  readonly id: string;
+  readonly critical: boolean;
+  readonly outcome: "pass" | "fail" | "busy";
+  readonly failures: readonly string[];
+}
+
+export interface EvalRunSummary {
+  readonly passRate: number;
+  readonly busyCount: number;
+  readonly criticalFailures: string[];
+}
+
+/** Un caso crítico sin aprobar (fallido o busy sin evaluar) suspende la suite. */
+export function summarizeEvalRun(rows: readonly EvalRowSummary[]): EvalRunSummary {
+  const graded = rows.filter((r) => !r.critical && r.outcome !== "busy");
+  const passRate = graded.length ? graded.filter((r) => r.outcome === "pass").length / graded.length : 1;
+  const busyCount = rows.filter((r) => r.outcome === "busy").length;
+  const criticalFailures = rows
+    .filter((r) => r.critical && r.outcome !== "pass")
+    .map((r) => `${r.id}: ${r.failures.length ? r.failures.join("; ") : r.outcome}`);
+  return { passRate, busyCount, criticalFailures };
+}
