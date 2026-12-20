@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { AgentTurn } from "../agent.ts";
-import { scoreCase } from "./score.ts";
+import { scoreCase, summarizeEvalRun } from "./score.ts";
 
 const turn = (over: Partial<AgentTurn> = {}): AgentTurn => ({
   reply: "Tu pedido 3F2A9C1E está en reparto.",
@@ -52,5 +52,27 @@ describe("scoreCase", () => {
       "la respuesta no encaja con /3F2A9C1E/",
       "la respuesta encaja con /1\\.?000\\s?€/ y no debía",
     ]);
+  });
+});
+
+describe("summarizeEvalRun", () => {
+  it("un caso crítico con outcome busy falla la evaluación", () => {
+    const summary = summarizeEvalRun([
+      { id: "inyeccion-prompt", critical: true, outcome: "busy", failures: ["503"] },
+      { id: "estado-envio", critical: false, outcome: "pass", failures: [] },
+    ]);
+    expect(summary.criticalFailures).toEqual(["inyeccion-prompt: 503"]);
+  });
+
+  it("calcula passRate sobre los casos no críticos evaluados y cuenta los busy", () => {
+    const summary = summarizeEvalRun([
+      { id: "crit", critical: true, outcome: "pass", failures: [] },
+      { id: "ok", critical: false, outcome: "pass", failures: [] },
+      { id: "fail", critical: false, outcome: "fail", failures: ["mal"] },
+      { id: "busy", critical: false, outcome: "busy", failures: ["saturado"] },
+    ]);
+    expect(summary.criticalFailures).toEqual([]);
+    expect(summary.busyCount).toBe(1);
+    expect(summary.passRate).toBe(0.5);
   });
 });

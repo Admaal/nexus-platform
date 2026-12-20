@@ -5,9 +5,12 @@ on:
     - cron: "0 */12 * * *"
   workflow_dispatch:
 
+permissions: {}
+
 jobs:
   ping:
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - name: Ping Supabase API
         env:

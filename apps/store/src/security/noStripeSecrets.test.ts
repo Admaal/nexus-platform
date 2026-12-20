@@ -5,7 +5,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 
-const SECRET_PATTERN = /\b(sk|rk)_(test|live)_[A-Za-z0-9]{8,}|\bwhsec_[A-Za-z0-9]{8,}|STRIPE_SECRET_KEY|STRIPE_WEBHOOK_SECRET|\bAIza[0-9A-Za-z_-]{30,}|GOOGLE_GENERATIVE_AI_API_KEY/;
+const SECRET_PATTERN = /\b(sk|rk)_(test|live)_[A-Za-z0-9]{8,}|\bwhsec_[A-Za-z0-9]{8,}|STRIPE_SECRET_KEY|STRIPE_WEBHOOK_SECRET|\bAIza[0-9A-Za-z_-]{30,}|GOOGLE_GENERATIVE_AI_API_KEY|SUPABASE_SERVICE_ROLE_KEY|\bsb_secret_[A-Za-z0-9_-]{8,}|BREVO_API_KEY|\bxkeysib-[A-Za-z0-9_-]{12,}|TURNSTILE_SECRET_KEY/;
 const APPS = resolve(__dirname, "../../..");
 const SCANNED = ["store/src", "store/dist", "fleet/src", "fleet/dist"];
 const SELF = "noStripeSecrets.test.ts";
@@ -37,7 +37,21 @@ describe("secretos de Stripe y del modelo fuera del cliente", () => {
     expect(leaks("support-agent")).toBe(false);
   });
 
+  it("reconoce claves de servidor (Supabase, Brevo y Turnstile)", () => {
+    expect(leaks("SUPABASE_SERVICE_ROLE_KEY")).toBe(true);
+    expect(leaks("sb_secret_1234567890abcdef")).toBe(true);
+    expect(leaks("BREVO_API_KEY")).toBe(true);
+    expect(leaks("xkeysib-1234567890abcdef12345678")).toBe(true);
+    expect(leaks("TURNSTILE_SECRET_KEY")).toBe(true);
+    expect(leaks("VITE_TURNSTILE_SITE_KEY")).toBe(false);
+    expect(leaks("VITE_SUPABASE_ANON_KEY")).toBe(false);
+  });
+
   it("ninguna app ni su build contiene un secreto", () => {
+    if (process.env.CI === "true") {
+      const missing = SCANNED.filter((dir) => !existsSync(join(APPS, dir)));
+      expect(missing).toEqual([]);
+    }
     const offenders = SCANNED.flatMap((dir) => files(join(APPS, dir)))
       .filter((path) => !path.endsWith(SELF))
       .filter((path) => leaks(readFileSync(path, "utf8")));
