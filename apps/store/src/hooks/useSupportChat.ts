@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { AGENT_LIMITS, chatTitle } from "@nexus/domain";
 import { supabase } from "../lib/supabase";
 import { agentErrorMessage, proposalOutcome } from "../lib/orderErrors";
+import { consumeSse } from "../lib/sse";
 import { useAuth } from "../contexts/AuthContext";
 
 /** Propuesta del agente (ADR 0013): no cambia nada hasta que la persona la confirma. */
@@ -72,74 +73,6 @@ async function errorCode(error: unknown): Promise<string> {
 
 function isAbortError(error: unknown): boolean {
   return error instanceof Error && error.name === "AbortError";
-}
-
-interface SseHandlers {
-  onMeta(chatId: string): void;
-  onDelta(text: string): void;
-  onProposal(proposal: AgentProposal): void;
-  onDone(payload: { reply: string; proposals: AgentProposal[] }): void;
-  onError(code: string): void;
-}
-
-async function consumeSse(stream: ReadableStream<Uint8Array>, signal: AbortSignal, handlers: SseHandlers): Promise<void> {
-  const reader = stream.getReader();
-  const decoder = new TextDecoder();
-  let buffer = "";
-
-  const dispatch = (block: string) => {
-    if (signal.aborted) return;
-    const lines = block.split(/\r?\n/);
-    let event = "message";
-    const dataLines: string[] = [];
-    for (const line of lines) {
-      if (line.startsWith("event:")) event = line.slice(6).trim();
-      else if (line.startsWith("data:")) dataLines.push(line.slice(5).trim());
-    }
-    if (dataLines.length === 0) return;
-    let payload: Record<string, unknown>;
-    try {
-      payload = JSON.parse(dataLines.join("\n")) as Record<string, unknown>;
-    } catch {
-      return;
-    }
-    if (event === "meta" && typeof payload.chatId === "string") handlers.onMeta(payload.chatId);
-    else if (event === "delta" && typeof payload.text === "string") handlers.onDelta(payload.text);
-    else if (event === "proposal" && payload.proposal && typeof payload.proposal === "object") {
-      handlers.onProposal(payload.proposal as AgentProposal);
-    } else if (event === "done" && typeof payload.reply === "string") {
-      handlers.onDone({
-        reply: payload.reply,
-        proposals: Array.isArray(payload.proposals) ? (payload.proposals as AgentProposal[]) : [],
-      });
-    } else if (event === "error") {
-      handlers.onError(typeof payload.error === "string" ? payload.error : "AGENT_FAILED");
-    }
-  };
-
-  const onAbort = () => {
-    void reader.cancel().catch(() => undefined);
-  };
-  signal.addEventListener("abort", onAbort, { once: true });
-  try {
-    while (!signal.aborted) {
-      const { value, done } = await reader.read();
-      if (done || signal.aborted) break;
-      buffer += decoder.decode(value, { stream: true });
-      const blocks = buffer.split(/\r?\n\r?\n/);
-      buffer = blocks.pop() ?? "";
-      for (const block of blocks) {
-        if (signal.aborted) return;
-        if (block.trim() !== "") dispatch(block);
-      }
-    }
-    if (signal.aborted) return;
-    const tail = buffer + decoder.decode();
-    if (tail.trim() !== "") dispatch(tail);
-  } finally {
-    signal.removeEventListener("abort", onAbort);
-    reader.releaseLock();
-  }
 }
 
 export function useSupportChat({ onOrdersChanged }: { onOrdersChanged?: () => unknown } = {}): SupportChat {

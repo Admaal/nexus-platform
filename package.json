@@ -16,7 +16,7 @@
     "build:store": "npm run build -w apps/store",
     "build:fleet": "npm run build -w apps/fleet",
     "lint": "npm run lint --workspaces --if-present",
-    "assets:store": "node scripts/generate-store-image-assets.mjs && node scripts/download-store-font.mjs",
+    "assets:store": "node scripts/generate-store-image-assets.mjs",
     "typecheck": "npm run typecheck --workspaces --if-present && npm run typecheck:functions",
     "test": "npm run test --workspaces --if-present && npm run test:functions",
     "test:functions": "vitest run --root supabase/functions",

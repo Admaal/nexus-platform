@@ -231,13 +231,12 @@ curl -X POST http://127.0.0.1:54321/functions/v1/order-worker -H "X-API-Key: loc
 
 | Comando | Qué comprueba |
 | --- | --- |
-| `npm test` | Dominio (131), tienda (154), fleet (66) y Edge Functions (95): reembolso con Stripe inyectado, propagación OTel `traceparent`, parámetros de Checkout y el agente en streaming con modelo simulado (incluida la inyección), con Vitest y Testing Library |
+| `npm test` | Dominio, tienda, fleet y Edge Functions: reembolso con Stripe inyectado, propagación OTel `traceparent`, parámetros de Checkout, handlers HTTP/CORS/límites y agente en streaming con modelo simulado (incluida la inyección), con Vitest y Testing Library |
 | `npm run mutation` | Mutation testing del dominio con Stryker; rompe por debajo del 75 % (hoy 100 %) |
 | `npm run typecheck` | TypeScript estricto en apps, dominio, Edge Functions y E2E |
-| `npm run test:db` | pgTAP: RLS, permisos, Storage, cobro e idempotencia del webhook, cancelación y reembolso, propuestas, propagación `traceparent`, aprobación por operador, chats, cuotas por IP y retención del asistente, cola, DLQ, redrive, límites, retención y privacidad de la telemetría (319) |
+| `npm run test:db` | pgTAP: RLS, permisos, Storage, cobro e idempotencia del webhook, cancelación y reembolso, propuestas, propagación `traceparent`, aprobación por operador, chats, cuotas por IP y retención del asistente, cola, DLQ, redrive, límites, retención y privacidad de la telemetría |
 | `node scripts/e2e-events.mjs` | Integración del cobro (firma del webhook, reenvíos, pedido ajeno), de la cancelación (doble pulsación, pedido ajeno, reembolso y cobro huérfano) y del worker: cola, pasos, idempotencia, factura firmada, telemetría y su canal en vivo, límite de pedidos y purga |
 | `npm run test:e2e` | Playwright: compra → factura → seguimiento, compra → cancelar → reembolsado, asistente → propuesta → nuevo chat → volver → confirmar → reembolsado, más de 200 € → operador aprueba en `/aprobaciones` → reembolsado, y auditoría axe WCAG 2.1 AA |
-
 | `npm run evals:agent` | Evals del asistente contra Gemini real: 15 casos de un turno + 3 conversaciones multi-turno encadenadas (2–3 turnos) con pedidos inventados (dónde está, cancelar, aprobación de operador, pedido ajeno, inyecciones simples y diferidas, importes inventados, idioma). Los casos críticos no pueden fallar y el resto necesita un 85 %. Necesita `GOOGLE_GENERATIVE_AI_API_KEY` |
 
 El CI corre todo lo anterior salvo las evals, más lint y builds, en tres jobs (`gates`, `db-tests`, `e2e`) y un job agregador, `Gate obligatorio`.
@@ -254,7 +253,7 @@ apps/fleet            Panel de seguimiento y simulador (React + Leaflet)
 packages/domain       Lógica pura: pedido, carrito, reintentos, línea temporal
 packages/ui           Tokens de diseño y base de accesibilidad
 supabase/migrations   Esquema, RLS, RPC, cola y rate limit
-supabase/functions    order-worker, telemetry-ingest, create-checkout y stripe-webhook (Deno)
+supabase/functions    order-worker, telemetry-ingest, create-checkout, stripe-webhook y support-agent (Deno)
 supabase/tests        pgTAP
 e2e                   Playwright (compra y accesibilidad)
 docs/adr              Decisiones de arquitectura

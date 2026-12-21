@@ -44,4 +44,12 @@ describe("useCartCatalogSync", () => {
     await act(async () => {});
     expect(sync).not.toHaveBeenCalled();
   });
+
+  it("cuando skip es true evita duplicar la consulta de productos", async () => {
+    const sync = vi.fn();
+    renderHook(() => useCartCatalogSync("/", true, sync, true));
+    await act(async () => {});
+    expect(select).not.toHaveBeenCalled();
+    expect(sync).not.toHaveBeenCalled();
+  });
 });

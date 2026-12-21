@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useLocation } from "react-router-dom";
 import { Navbar } from "../components/layout/Navbar";
 import { Footer } from "../components/layout/Footer";
@@ -21,6 +21,10 @@ interface LocationState {
 
 export function StorePage({ cart, orders }: { cart: Cart; orders: Orders }) {
   const { products, loading, error, reload } = useProducts();
+  const { syncWithCatalog } = cart;
+  useEffect(() => {
+    if (products.length > 0) syncWithCatalog(products);
+  }, [products, syncWithCatalog]);
   const location = useLocation();
   const state = location.state as LocationState | null;
   const [cartOpen, setCartOpen] = useState(false);

@@ -7,6 +7,7 @@ export interface OtlpConfig {
 }
 
 const EU = "https://cloud.langfuse.com";
+const DEFAULT_FLUSH_TIMEOUT_MS = 3_000;
 
 export function otlpConfig(env: (key: string) => string | undefined): OtlpConfig | null {
   const publicKey = env("LANGFUSE_PUBLIC_KEY")?.trim();
@@ -19,5 +20,26 @@ export function otlpConfig(env: (key: string) => string | undefined): OtlpConfig
       Authorization: `Basic ${btoa(`${publicKey}:${secretKey}`)}`,
       "x-langfuse-ingestion-version": "4",
     },
+  };
+}
+
+/** Envuelve forceFlush() con un timeout máximo y logueo silencioso: un backend caído no frena nada. */
+export function createOtlpFlush(
+  provider: { forceFlush(): Promise<void> },
+  log: (msg: string, fields: Record<string, unknown>) => void,
+  timeoutMs = DEFAULT_FLUSH_TIMEOUT_MS,
+): () => Promise<void> {
+  return async () => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timeout = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error("timeout")), timeoutMs);
+    });
+    try {
+      await Promise.race([provider.forceFlush(), timeout]);
+    } catch (error) {
+      log("otel.export", { error: error instanceof Error ? error.message : "unknown" });
+    } finally {
+      clearTimeout(timer);
+    }
   };
 }
