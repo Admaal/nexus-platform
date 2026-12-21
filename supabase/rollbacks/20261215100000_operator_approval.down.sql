@@ -1,7 +1,9 @@
 -- Revierte 20261215100000_operator_approval.sql: vuelve el reembolso inmediato al confirmar.
 -- Las propuestas en espera no se ejecutan: pasan a expired. Las rechazadas por un operador, a rejected.
-DROP FUNCTION public.decide_agent_approval(uuid, boolean);
-DROP FUNCTION public.list_pending_approvals();
+BEGIN;
+
+DROP FUNCTION IF EXISTS public.decide_agent_approval(uuid, boolean);
+DROP FUNCTION IF EXISTS public.list_pending_approvals();
 
 CREATE OR REPLACE FUNCTION public.request_order_cancellation(p_order_id uuid)
 RETURNS text
@@ -156,16 +158,18 @@ BEGIN
 END;
 $$;
 
-DROP FUNCTION public.cancel_order_internal(uuid);
-DROP FUNCTION public.is_operator();
+DROP FUNCTION IF EXISTS public.cancel_order_internal(uuid);
+DROP FUNCTION IF EXISTS public.is_operator();
 
 UPDATE public.agent_proposals SET status = 'expired', decided_at = now() WHERE status = 'awaiting_approval';
 UPDATE public.agent_proposals SET status = 'rejected' WHERE status = 'declined';
-DROP INDEX public.idx_agent_proposals_awaiting;
-DROP INDEX public.agent_proposals_one_open;
+DROP INDEX IF EXISTS public.idx_agent_proposals_awaiting;
+DROP INDEX IF EXISTS public.agent_proposals_one_open;
 CREATE UNIQUE INDEX agent_proposals_one_open
   ON public.agent_proposals (order_id, action) WHERE status = 'proposed';
-ALTER TABLE public.agent_proposals DROP COLUMN awaiting_since, DROP COLUMN decided_by;
-ALTER TABLE public.agent_proposals DROP CONSTRAINT agent_proposals_status_check;
+ALTER TABLE public.agent_proposals DROP COLUMN IF EXISTS awaiting_since, DROP COLUMN IF EXISTS decided_by;
+ALTER TABLE public.agent_proposals DROP CONSTRAINT IF EXISTS agent_proposals_status_check;
 ALTER TABLE public.agent_proposals ADD CONSTRAINT agent_proposals_status_check
   CHECK (status IN ('proposed', 'confirmed', 'rejected', 'expired'));
+
+COMMIT;

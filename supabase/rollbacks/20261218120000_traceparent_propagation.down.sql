@@ -1,4 +1,5 @@
 -- Revierte 20261218120000_traceparent_propagation.sql: quita traceparent de propuestas y pgmq.
+BEGIN;
 
 CREATE OR REPLACE FUNCTION public.request_refund(p_payment_id uuid, p_reason text)
 RETURNS void
@@ -234,7 +235,9 @@ BEGIN
 END;
 $$;
 
-DROP FUNCTION public.propose_order_cancellation(text, text);
-DROP FUNCTION public.cancel_order_internal(uuid, text);
-DROP FUNCTION public.request_refund(uuid, text, text);
-ALTER TABLE public.agent_proposals DROP COLUMN traceparent;
+DROP FUNCTION IF EXISTS public.propose_order_cancellation(text, text);
+DROP FUNCTION IF EXISTS public.cancel_order_internal(uuid, text);
+DROP FUNCTION IF EXISTS public.request_refund(uuid, text, text);
+ALTER TABLE public.agent_proposals DROP COLUMN IF EXISTS traceparent;
+
+COMMIT;

@@ -55,13 +55,24 @@ jobs:
         run: |
           DB_URL=$(supabase status -o env | grep '^DB_URL=' | cut -d'"' -f2)
           run_sql() { psql "$DB_URL" -v ON_ERROR_STOP=1 -q -f "$1"; }
-          # Semilla en estados nuevos (REFUNDING + envío CANCELLED) para que los rollbacks no corran sobre tablas vacías.
+          # Semilla en estados nuevos (REFUNDING + envío CANCELLED + pago + reembolso + propuesta awaiting_approval con traceparent) para probar los rollbacks sobre filas reales.
           psql "$DB_URL" -v ON_ERROR_STOP=1 -q -c "
-            INSERT INTO public.orders (id, customer_email, status, customer_name, total)
-            VALUES ('00000000-0000-4000-8000-000000000099', 'rollback-ci@example.com', 'REFUNDING', 'Rollback CI', 10);
+            INSERT INTO auth.users (id, instance_id, aud, role, email, raw_app_meta_data)
+            VALUES ('00000000-0000-4000-8000-000000000098', '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated', 'rollback-ci@example.com', '{}')
+            ON CONFLICT (id) DO NOTHING;
+            INSERT INTO public.orders (id, user_id, customer_email, status, customer_name, total)
+            VALUES ('00000000-0000-4000-8000-000000000099', '00000000-0000-4000-8000-000000000098', 'rollback-ci@example.com', 'REFUNDING', 'Rollback CI', 349.99);
             UPDATE public.shipments SET status = 'CANCELLED' WHERE order_id = '00000000-0000-4000-8000-000000000099';
+            INSERT INTO public.payments (id, order_id, provider, provider_ref, amount_minor, currency, status)
+            VALUES ('00000000-0000-4000-8000-000000000097', '00000000-0000-4000-8000-000000000099', 'fake', 'cs_rollback_ci', 34999, 'eur', 'succeeded');
+            INSERT INTO public.refunds (order_id, payment_id, amount_minor, reason, status)
+            VALUES ('00000000-0000-4000-8000-000000000099', '00000000-0000-4000-8000-000000000097', 34999, 'USER_CANCELLED', 'pending');
+            INSERT INTO public.agent_proposals (order_id, user_id, action, status, refund_minor, expires_at, awaiting_since, traceparent)
+            VALUES ('00000000-0000-4000-8000-000000000099', '00000000-0000-4000-8000-000000000098', 'cancel_order', 'awaiting_approval', 34999, now() + interval '15 minutes', now(), '00-0123456789abcdef0123456789abcdef-0123456789abcdef-01');
           "
           # Bajada en orden inverso comprobando cada estado tras su reversión.
+          run_sql supabase/rollbacks/20261221140000_db_hardening_2.down.sql
+          run_sql supabase/rollbacks/20261221140000_db_hardening_2.verify.sql
           run_sql supabase/rollbacks/20261221100000_db_hardening.down.sql
           run_sql supabase/rollbacks/20261221100000_db_hardening.verify.sql
           run_sql supabase/rollbacks/20261218120000_traceparent_propagation.down.sql
@@ -81,7 +92,7 @@ jobs:
           run_sql supabase/rollbacks/20261130220000_order_limits_and_retention.verify.sql
           run_sql supabase/rollbacks/20261130210000_private_telemetry.sql
           psql "$DB_URL" -v ON_ERROR_STOP=1 -c "SET ROLE anon" -c "SELECT count(*) FROM public.telemetry"
-          psql "$DB_URL" -v ON_ERROR_STOP=1 -q -c "DELETE FROM public.orders WHERE id = '00000000-0000-4000-8000-000000000099';"
+          psql "$DB_URL" -v ON_ERROR_STOP=1 -q -c "DELETE FROM public.orders WHERE id = '00000000-0000-4000-8000-000000000099'; DELETE FROM auth.users WHERE id = '00000000-0000-4000-8000-000000000098';"
           # Reaplicación completa en orden cronológico y comprobación pgTAP final.
           run_sql supabase/migrations/20261130210000_private_telemetry.sql
           run_sql supabase/migrations/20261130220000_order_limits_and_retention.sql
@@ -93,6 +104,7 @@ jobs:
           run_sql supabase/migrations/20261215100000_operator_approval.sql
           run_sql supabase/migrations/20261218120000_traceparent_propagation.sql
           run_sql supabase/migrations/20261221100000_db_hardening.sql
+          run_sql supabase/migrations/20261221140000_db_hardening_2.sql
           supabase test db
 
   e2e:
