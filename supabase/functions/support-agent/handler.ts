@@ -3,7 +3,10 @@
 
 import { z } from "zod";
 import { type AgentMessage, checkAgentInput } from "../../../packages/domain/src/agent.ts";
+import { clientIp, sha256Hex } from "../_shared/http.ts";
 import { AgentBusyError, type AgentTurn, type Proposal, type ToolTrace } from "./agent.ts";
+
+export { clientIp };
 
 export interface AuditRow {
   turnId: string;
@@ -66,28 +69,78 @@ export function formatSseEvent(event: string, data: unknown): Uint8Array {
   return encoder.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
 }
 
-/** Las claves de Google empiezan por AIza; nunca deben llegar a logs ni a la auditoría. */
+/** Clave de pruebas de Cloudflare Turnstile que siempre aprueba: prohibida fuera de modo fake. */
+const DUMMY_TURNSTILE_SECRET = "1x0000000000000000000000000000000AA";
+
+/** Redacta secretos y credenciales que nunca deben llegar a logs ni a la auditoría. */
 export function redact(text: string): string {
-  return text.replace(/AIza[0-9A-Za-z_-]{10,}/g, "[redacted]");
+  return text
+    .replace(/AIza[0-9A-Za-z_-]{10,}/g, "[redacted]")
+    .replace(/\b(sk|rk)_(test|live)_[0-9A-Za-z]{8,}/g, "[redacted]")
+    .replace(/\beyJ[0-9A-Za-z_-]{10,}\.[0-9A-Za-z_-]{10,}\.[0-9A-Za-z_-]{10,}\b/g, "[redacted]")
+    .replace(/\bBearer\s+[0-9A-Za-z._~+/=-]{8,}/gi, "Bearer [redacted]")
+    .replace(/\bBasic\s+[0-9A-Za-z+/=]{8,}/gi, "Basic [redacted]");
 }
 
-/**
- * IP del cliente en la que se puede confiar. En Supabase, cf-connecting-ip la fija Cloudflare y sustituye
- * lo que mande el cliente. Si no está, se usa la última entrada de x-forwarded-for, que añade el proxy;
- * la primera la puede escribir cualquiera y serviría para esquivar el límite por IP.
- */
-export function clientIp(headers: Headers): string | null {
-  const cf = headers.get("cf-connecting-ip")?.trim();
-  if (cf) return cf;
-  const forwarded = (headers.get("x-forwarded-for") ?? "").split(",").map((part) => part.trim()).filter(Boolean);
-  return forwarded.at(-1) ?? null;
+export interface TurnstileVerifyParams {
+  readonly token: string;
+  readonly ip: string | null;
+  readonly secret: string;
+  readonly fake: boolean;
+  readonly expectedHostname?: string | null;
+  readonly fetcher?: typeof fetch;
+  log(level: "info" | "warn" | "error", msg: string, fields?: Record<string, unknown>): void;
+}
+
+export async function verifyTurnstileToken({
+  token,
+  ip,
+  secret,
+  fake,
+  expectedHostname,
+  fetcher = fetch,
+  log,
+}: TurnstileVerifyParams): Promise<boolean> {
+  if (!fake && secret === DUMMY_TURNSTILE_SECRET) {
+    log("error", "agent.turnstile_dummy_secret");
+    return false;
+  }
+  try {
+    const res = await fetcher("https://challenges.cloudflare.com/turnstile/v0/siteverify", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ secret, response: token, ...(ip ? { remoteip: ip } : {}) }),
+      signal: AbortSignal.timeout(5_000),
+    });
+    if (!res.ok) {
+      log("warn", "agent.turnstile_http", { status: res.status });
+      return false;
+    }
+    const result = (await res.json()) as { success?: boolean; hostname?: string; "error-codes"?: string[] };
+    if (result.success !== true) {
+      log("warn", "agent.turnstile", { codes: result["error-codes"] ?? [] });
+      return false;
+    }
+    if (
+      !fake &&
+      expectedHostname &&
+      expectedHostname !== "localhost" &&
+      expectedHostname !== "127.0.0.1" &&
+      result.hostname?.toLowerCase() !== expectedHostname.toLowerCase()
+    ) {
+      log("warn", "agent.turnstile_hostname_mismatch", { got: result.hostname ?? null });
+      return false;
+    }
+    return true;
+  } catch (error) {
+    log("error", "agent.turnstile_unreachable", { error: error instanceof Error ? error.name : "unknown" });
+    return false;
+  }
 }
 
 /** sha256(ip + pimienta) en hex: cuenta turnos por IP sin guardar la IP. */
-export async function hashIp(ip: string, salt: string): Promise<string> {
-  const bytes = new TextEncoder().encode(`${salt}:${ip}`);
-  const digest = await crypto.subtle.digest("SHA-256", bytes);
-  return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
+export function hashIp(ip: string, salt: string): Promise<string> {
+  return sha256Hex(`${salt}:${ip}`);
 }
 
 type PreparedTurn =
@@ -219,8 +272,15 @@ export async function handleAgentStreamRequest(
         deps.log("info", "agent.turn", { turnId: prep.turnId, tools: turn.toolCalls.map((t) => t.name), stream: true });
         push("done", { reply: turn.reply, proposals: turn.proposals });
       } catch (error) {
-        const message = redact(error instanceof Error ? error.message : String(error));
-        deps.log("error", "agent.failed", { turnId: prep.turnId, error: message, stream: true });
+        const isAbort = streamAbort.signal.aborted
+          || (error instanceof DOMException && error.name === "AbortError")
+          || (error instanceof Error && error.name === "AbortError");
+        if (isAbort) {
+          deps.log("info", "agent.aborted", { turnId: prep.turnId, stream: true });
+        } else {
+          const message = redact(error instanceof Error ? error.message : String(error));
+          deps.log("error", "agent.failed", { turnId: prep.turnId, error: message, stream: true });
+        }
         await deps.audit({
           turnId: prep.turnId,
           outcome: "error",
@@ -232,7 +292,9 @@ export async function handleAgentStreamRequest(
           outputTokens: null,
           durationMs: deps.now() - prep.started,
         }).catch(() => undefined);
-        push("error", { error: error instanceof AgentBusyError ? "AGENT_BUSY" : "AGENT_FAILED" });
+        if (!isAbort) {
+          push("error", { error: error instanceof AgentBusyError ? "AGENT_BUSY" : "AGENT_FAILED" });
+        }
       } finally {
         clientSignal?.removeEventListener("abort", onClientAbort);
         safeAfterResponse(deps);

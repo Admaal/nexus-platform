@@ -1,4 +1,4 @@
-import { PDFDocument, rgb, StandardFonts } from "npm:pdf-lib@1.17.1";
+import { PDFDocument, rgb, StandardFonts } from "pdf-lib";
 import { emailProvider } from "../../../packages/domain/src/events.ts";
 import { toPrintable, wrapText } from "../../../packages/domain/src/invoiceText.ts";
 import { errorFromStatus, StepError } from "./errors.ts";
@@ -138,6 +138,7 @@ export function createMailer(env: (key: string) => string | undefined): Mailer {
             subject,
             htmlContent: html,
           }),
+          signal: AbortSignal.timeout(10_000),
         });
       } catch (error) {
         throw new StepError(`Brevo inalcanzable: ${error instanceof Error ? error.message : String(error)}`, "transient");

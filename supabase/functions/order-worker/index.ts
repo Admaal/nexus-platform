@@ -3,14 +3,11 @@
 
 import { createClient, type SupabaseClient } from "npm:@supabase/supabase-js@2";
 import Stripe from "npm:stripe@23.3.0";
-import {
-  decideOnFailure,
-  type ErrorClass,
-  type OrderStep,
-  pendingSteps,
-} from "../../../packages/domain/src/events.ts";
+import type { Context } from "@opentelemetry/api";
+import { type ErrorClass, type OrderStep, pendingSteps } from "../../../packages/domain/src/events.ts";
 import { paymentProvider } from "../../../packages/domain/src/payments.ts";
 import { refundRoute } from "../../../packages/domain/src/refunds.ts";
+import { json, log, parsePositiveIntEnv, timingSafeEqualStrings } from "../_shared/http.ts";
 import {
   buildOrderEmail,
   createMailer,
@@ -23,12 +20,12 @@ import {
   StepError,
   type StripeRefundClient,
 } from "./adapters.ts";
-import type { Context } from "@opentelemetry/api";
 import { otlpConfig, startWorkerTelemetry } from "./telemetry.ts";
+import { drainQueueBatch, type QueueMessage, type WorkerDeps } from "./worker.ts";
 
-const MAX_ATTEMPTS = Number(Deno.env.get("ORDER_MAX_ATTEMPTS") ?? "5");
+const MAX_ATTEMPTS = parsePositiveIntEnv(Deno.env.get("ORDER_MAX_ATTEMPTS"), 5);
 const BATCH_SIZE = 5;
-const VISIBILITY_SECONDS = 60;
+const VISIBILITY_SECONDS = 120;
 const TIME_BUDGET_MS = 50_000;
 const INVOICE_LINK_TTL_SECONDS = 60 * 60 * 24 * 7;
 const PURGE_BATCH_SIZE = 50; // las rutas viajan en la URL del DELETE
@@ -46,22 +43,16 @@ const mailer: Mailer = createMailer((key) => Deno.env.get(key));
 const stripeKey = Deno.env.get("STRIPE_SECRET_KEY");
 const configuredProvider = paymentProvider({ secretKey: stripeKey, fakeEnabled: Deno.env.get("PAYMENTS_FAKE") });
 const stripe: StripeRefundClient | null = configuredProvider === "stripe" && stripeKey
-  ? (new Stripe(stripeKey, { httpClient: Stripe.createFetchHttpClient() }) as unknown as StripeRefundClient)
+  ? (new Stripe(stripeKey, {
+    httpClient: Stripe.createFetchHttpClient(),
+    timeout: 15_000,
+    maxNetworkRetries: 0,
+  }) as unknown as StripeRefundClient)
   : null;
 
 const otlp = otlpConfig((key) => Deno.env.get(key));
 const otel = otlp ? startWorkerTelemetry(otlp, (msg, fields) => log("warn", msg, fields)) : null;
 const edgeRuntime = (globalThis as { EdgeRuntime?: { waitUntil(promise: Promise<unknown>): void } }).EdgeRuntime;
-
-interface QueueMessage {
-  msg_id: number;
-  read_ct: number;
-  payload: { event_id: string; type: string; order_id: string; correlation_id: string; refund_id?: string; traceparent?: string };
-}
-
-function log(level: "info" | "warn" | "error", msg: string, fields: Record<string, unknown> = {}): void {
-  console.log(JSON.stringify({ level, msg, ...fields }));
-}
 
 function storageErrorClass(error: { status?: number; statusCode?: string | number }): ErrorClass {
   const status = Number(error.status ?? error.statusCode);
@@ -93,7 +84,7 @@ async function stepEmail(order: OrderRecord): Promise<void> {
 
   await mailer.send(
     order.customer_email,
-    `Factura de tu pedido #${order.id.split("-")[0]?.toUpperCase() ?? order.id}`,
+    `Factura de tu pedido #${shortRef(order.id)}`,
     buildOrderEmail(order, data.signedUrl, `${fleetTrackingUrl}/?tracking_id=${order.id}`),
   );
 }
@@ -123,7 +114,12 @@ async function processOrder(orderId: string, correlationId: string): Promise<voi
   const record = order as OrderRecord;
   if (record.status === "COMPLETED") return;
 
-  await supabase.from("orders").update({ status: "PROCESSING" }).eq("id", orderId).eq("status", "PENDING");
+  const { error: startError } = await supabase
+    .from("orders")
+    .update({ status: "PROCESSING" })
+    .eq("id", orderId)
+    .eq("status", "PENDING");
+  if (startError) throw new StepError(`Marcar pedido en curso: ${startError.message}`, "transient");
 
   const { data: doneRows, error: stepsError } = await supabase
     .from("order_event_steps")
@@ -217,47 +213,43 @@ async function processRefund(
   });
 }
 
-async function handleMessage(msg: QueueMessage): Promise<"ack" | "retry" | "dead-letter"> {
-  const { order_id: orderId, correlation_id: correlationId, type } = msg.payload;
-  const base = { correlation_id: correlationId, order_id: orderId, attempt: msg.read_ct, type };
-
-  try {
-    if (type === "refund.requested") {
-      if (otel) {
-        await otel.withRefundSpan(
-          { traceparent: msg.payload.traceparent, refundId: msg.payload.refund_id, orderRef: shortRef(orderId), attempt: msg.read_ct },
-          (ctx) => processRefund(msg.payload.refund_id, correlationId, msg.payload.traceparent, ctx),
-        );
-      } else {
-        await processRefund(msg.payload.refund_id, correlationId, msg.payload.traceparent);
-      }
+const workerDeps: WorkerDeps = {
+  maxAttempts: MAX_ATTEMPTS,
+  processOrder,
+  async processRefund(msg) {
+    if (otel) {
+      await otel.withRefundSpan(
+        {
+          traceparent: msg.payload.traceparent,
+          refundId: msg.payload.refund_id,
+          orderRef: shortRef(msg.payload.order_id),
+          attempt: msg.read_ct,
+        },
+        (ctx) => processRefund(msg.payload.refund_id, msg.payload.correlation_id, msg.payload.traceparent, ctx),
+      );
     } else {
-      await processOrder(orderId, correlationId);
+      await processRefund(msg.payload.refund_id, msg.payload.correlation_id, msg.payload.traceparent);
     }
-    await supabase.rpc("worker_ack_event", { p_msg_id: msg.msg_id });
-    log("info", type === "refund.requested" ? "refund.acked" : "order.completed", base);
-    return "ack";
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    const errorClass: ErrorClass = error instanceof StepError ? error.errorClass : "transient";
-    const decision = decideOnFailure({ readCount: msg.read_ct, maxAttempts: MAX_ATTEMPTS, errorClass });
-
-    if (decision.action === "retry") {
-      await supabase.rpc("worker_retry_event", { p_msg_id: msg.msg_id, p_delay_seconds: decision.delaySeconds });
-      log("warn", "order.retry", { ...base, error: message, error_class: errorClass, delay_seconds: decision.delaySeconds });
-      return "retry";
-    }
-
-    await supabase.rpc("worker_dead_letter", {
-      p_msg_id: msg.msg_id,
-      p_payload: msg.payload,
-      p_reason: decision.reason,
-      p_error: message,
+  },
+  ack: async (msgId) => {
+    const { error } = await supabase.rpc("worker_ack_event", { p_msg_id: msgId });
+    return { error };
+  },
+  retry: async (msgId, delaySeconds) => {
+    const { error } = await supabase.rpc("worker_retry_event", { p_msg_id: msgId, p_delay_seconds: delaySeconds });
+    return { error };
+  },
+  deadLetter: async (msgId, payload, reason, errorText) => {
+    const { error } = await supabase.rpc("worker_dead_letter", {
+      p_msg_id: msgId,
+      p_payload: payload,
+      p_reason: reason,
+      p_error: errorText,
     });
-    log("error", "order.dead_letter", { ...base, error: message, error_class: errorClass, reason: decision.reason });
-    return "dead-letter";
-  }
-}
+    return { error };
+  },
+  log,
+};
 
 // ---------- Retención ----------
 /** Borra de Storage las facturas de pedidos purgados (SQL no puede). Si falla, quedan anotadas. */
@@ -284,16 +276,15 @@ async function purgeInvoices(): Promise<number> {
 }
 
 // ---------- HTTP ----------
-function json(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
-}
-
 Deno.serve(async (req: Request) => {
-  if (req.method !== "POST") return json({ error: "Method Not Allowed" }, 405);
-  if (!workerSecret || req.headers.get("X-API-Key") !== workerSecret) return json({ error: "Unauthorized" }, 401);
+  if (req.method !== "POST") return json({ error: "Method Not Allowed" }, 405, { cors: false });
+  const providedKey = req.headers.get("X-API-Key") ?? "";
+  if (!workerSecret || !(await timingSafeEqualStrings(providedKey, workerSecret))) {
+    return json({ error: "Unauthorized" }, 401, { cors: false });
+  }
 
   const started = Date.now();
-  const totals = { ack: 0, retry: 0, "dead-letter": 0 };
+  const totals = { ack: 0, retry: 0, "dead-letter": 0, released: 0, failed: 0 };
 
   while (Date.now() - started < TIME_BUDGET_MS) {
     const { data, error } = await supabase.rpc("worker_read_events", {
@@ -302,13 +293,22 @@ Deno.serve(async (req: Request) => {
     });
     if (error) {
       log("error", "queue.read_failed", { error: error.message });
-      return json({ error: error.message, ...totals }, 502);
+      return json({ error: "QUEUE_READ_FAILED", ...totals }, 502, { cors: false });
     }
 
     const messages = (data ?? []) as QueueMessage[];
     if (messages.length === 0) break;
 
-    for (const msg of messages) totals[await handleMessage(msg)]++;
+    const batch = await drainQueueBatch(messages, workerDeps, {
+      startedAt: started,
+      timeBudgetMs: TIME_BUDGET_MS,
+      now: () => Date.now(),
+    });
+    totals.ack += batch.ack;
+    totals.retry += batch.retry;
+    totals["dead-letter"] += batch["dead-letter"];
+    totals.released += batch.released;
+    totals.failed += batch.failed;
   }
 
   const purged = await purgeInvoices();
@@ -317,5 +317,5 @@ Deno.serve(async (req: Request) => {
     if (edgeRuntime) edgeRuntime.waitUntil(flush);
   }
 
-  return json({ success: true, ...totals, purged });
+  return json({ success: true, ...totals, purged }, 200, { cors: false });
 });

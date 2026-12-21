@@ -2,5 +2,8 @@
   "compilerOptions": {
     "lib": ["deno.window", "deno.ns", "esnext"],
     "strict": true
+  },
+  "imports": {
+    "zod": "npm:zod@4.6.7"
   }
 }

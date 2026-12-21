@@ -1,6 +1,14 @@
 import { describe, expect, it, vi } from "vitest";
 import { AgentBusyError } from "./agent.ts";
-import { clientIp, type HandlerDeps, handleAgentRequest, handleAgentStreamRequest, hashIp } from "./handler.ts";
+import {
+  clientIp,
+  type HandlerDeps,
+  handleAgentRequest,
+  handleAgentStreamRequest,
+  hashIp,
+  redact,
+  verifyTurnstileToken,
+} from "./handler.ts";
 
 const GEMINI_KEY = "AIzaSyFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE12";
 
@@ -363,5 +371,72 @@ describe("handleAgentStreamRequest (SSE)", () => {
     if (res.kind !== "stream") return;
     await readSse(res.stream);
     expect(seenSignals[0]?.aborted).toBe(true);
+  });
+
+  it("un AbortError del cliente no registra log de nivel error", async () => {
+    const controller = new AbortController();
+    const log = vi.fn();
+    const { deps: d } = deps({
+      log,
+      runStreamTurn: async () => {
+        controller.abort();
+        throw new DOMException("Aborted", "AbortError");
+      },
+    });
+
+    const res = await handleAgentStreamRequest(body(ask), d, controller.signal);
+    expect(res.kind).toBe("stream");
+    if (res.kind !== "stream") return;
+    await readSse(res.stream);
+    expect(log).not.toHaveBeenCalledWith("error", "agent.failed", expect.anything());
+  });
+});
+
+describe("redact y verifyTurnstileToken", () => {
+  it("redact oculta claves AIza, Bearer, Basic, JWT y sk_", () => {
+    const raw = `AIzaSy1234567890abcd Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.sig Basic dXNlcjpwYXNz sk_test_1234567890ab`;
+    const out = redact(raw);
+    expect(out).not.toContain("AIzaSy");
+    expect(out).not.toContain("eyJhbGci");
+    expect(out).not.toContain("dXNlcjpwYXNz");
+    expect(out).not.toContain("sk_test_1234567890ab");
+  });
+
+  it("verifyTurnstileToken rechaza respuestas !ok, hostname distinto y clave dummy fuera de modo fake", async () => {
+    const fetcher = vi.fn(async () => new Response(JSON.stringify({ success: true, hostname: "evil.test" }), { status: 200 }));
+    // Clave dummy de Cloudflare prohibida en producción (!fake)
+    expect(await verifyTurnstileToken({
+      token: "tok",
+      ip: "203.0.113.1",
+      secret: "1x0000000000000000000000000000000AA",
+      fake: false,
+      expectedHostname: "tienda.example.com",
+      fetcher,
+      log: vi.fn(),
+    })).toBe(false);
+    expect(fetcher).not.toHaveBeenCalled();
+
+    // Hostname distinto en producción
+    expect(await verifyTurnstileToken({
+      token: "tok",
+      ip: "203.0.113.1",
+      secret: "0x4real-secret",
+      fake: false,
+      expectedHostname: "tienda.example.com",
+      fetcher,
+      log: vi.fn(),
+    })).toBe(false);
+
+    // HTTP !ok rechazado aunque devuelva JSON
+    const failFetch = vi.fn(async () => new Response(JSON.stringify({ success: true }), { status: 500 }));
+    expect(await verifyTurnstileToken({
+      token: "tok",
+      ip: "203.0.113.1",
+      secret: "0x4real-secret",
+      fake: false,
+      expectedHostname: "tienda.example.com",
+      fetcher: failFetch,
+      log: vi.fn(),
+    })).toBe(false);
   });
 });
