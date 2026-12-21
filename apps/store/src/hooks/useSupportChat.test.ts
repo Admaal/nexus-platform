@@ -356,4 +356,33 @@ describe("useSupportChat", () => {
     act(() => result.current.selectChat(previousChatId!));
     expect(result.current.messages).toEqual([{ role: "user", content: "hola" }]);
   });
+
+  it("si el stream SSE se corta sin done ni error, muestra error al usuario", async () => {
+    const encoder = new TextEncoder();
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(encoder.encode('event: meta\ndata: {"chatId":"c-cut"}\n\n'));
+        controller.close();
+      },
+    });
+    invoke.mockResolvedValue({
+      data: new Response(stream, { status: 200, headers: { "Content-Type": "text/event-stream" } }),
+      error: null,
+    });
+    const { result } = renderHook(() => useSupportChat());
+
+    await act(() => result.current.send("hola", "tok-1"));
+
+    expect(result.current.error).toBe("El asistente no ha podido responder. Inténtalo de nuevo.");
+  });
+
+  it("en fallback JSON sin cadena reply válida muestra error en lugar de un mensaje undefined", async () => {
+    invoke.mockResolvedValue({ data: { chatId: "c-bad" }, error: null });
+    const { result } = renderHook(() => useSupportChat());
+
+    await act(() => result.current.send("hola", "tok-1"));
+
+    expect(result.current.error).toBe("El asistente no ha podido responder. Inténtalo de nuevo.");
+    expect(result.current.messages).toEqual([{ role: "user", content: "hola" }]);
+  });
 });

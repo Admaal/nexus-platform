@@ -34,7 +34,7 @@ function makeOrders(createOrder: Orders["createOrder"]): Orders {
     retryProcessOrder: vi.fn(() => Promise.resolve({ data: { requested: true }, error: null })),
     payOrder: vi.fn(() => Promise.resolve({ error: null })),
     cancelOrder: vi.fn(() => Promise.resolve({ error: null, result: "cancel-unpaid" })),
-    openInvoice: vi.fn(() => Promise.resolve()),
+    openInvoice: vi.fn(() => Promise.resolve({ error: null })),
   };
 }
 
@@ -63,7 +63,8 @@ describe("CheckoutPage", () => {
   it("con el carrito vacío ofrece volver a la tienda", async () => {
     renderCheckout(makeCart([]), makeOrders(vi.fn()));
 
-    expect(screen.getByRole("heading", { name: "Tu carrito está vacío" })).toBeInTheDocument();
+    expect(screen.getByRole("main")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 1, name: "Tu carrito está vacío" })).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Volver a la tienda" }));
     expect(await screen.findByText("Página de la tienda")).toBeInTheDocument();
   });

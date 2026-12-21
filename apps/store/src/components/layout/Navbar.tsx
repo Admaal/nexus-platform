@@ -21,7 +21,7 @@ export function Navbar({ itemCount, onCartOpen, onOrdersOpen }: NavbarProps) {
           </ul>
 
           <div className="navbar__actions">
-            <button type="button" className="navbar__icon-btn navbar__orders-btn" onClick={onOrdersOpen}>
+            <button type="button" className="navbar__icon-btn navbar__orders-btn" onClick={onOrdersOpen} aria-label="Pedidos">
               <PackageIcon strokeWidth={1.5} />
               <span className="navbar__orders-label">Pedidos</span>
             </button>

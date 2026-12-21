@@ -5,12 +5,14 @@ import { useOrders } from "./useOrders";
 const rpc = vi.hoisted(() => vi.fn());
 const invoke = vi.hoisted(() => vi.fn());
 const single = vi.hoisted(() => vi.fn());
+const createSignedUrl = vi.hoisted(() => vi.fn());
 
 vi.mock("../lib/supabase", () => ({
   supabase: {
     rpc,
     functions: { invoke },
     from: () => ({ select: () => ({ eq: () => ({ single }) }) }),
+    storage: { from: () => ({ createSignedUrl }) },
   },
 }));
 vi.mock("../contexts/AuthContext", () => ({
@@ -178,5 +180,37 @@ describe("useOrders: cancelación", () => {
     const outcome = await act(() => result.current.cancelOrder("o1"));
 
     expect(outcome.error).toEqual({ message: "Failed to fetch" });
+  });
+});
+
+describe("useOrders: factura", () => {
+  beforeEach(() => {
+    createSignedUrl.mockReset();
+  });
+
+  it("devuelve error y cierra la ventana previa si createSignedUrl falla", async () => {
+    const popup = { opener: window, location: { replace: vi.fn() }, close: vi.fn() };
+    vi.stubGlobal("open", vi.fn(() => popup));
+    createSignedUrl.mockResolvedValue({ data: null, error: { message: "boom" } });
+    const { result } = renderHook(() => useOrders());
+
+    const outcome = await act(() =>
+      result.current.openInvoice({
+        id: "o1",
+        customer_email: "ada@mail.com",
+        customer_name: "Ada",
+        shipping_address: "Calle Mayor 1",
+        invoice_path: "u1/o1.pdf",
+        failure_reason: null,
+        status: "COMPLETED",
+        created_at: "2026-01-01T00:00:00Z",
+        total: 100,
+        items: [],
+        user_id: "u1",
+      }),
+    );
+
+    expect(popup.close).toHaveBeenCalledOnce();
+    expect(outcome).toEqual({ error: { message: "No se pudo abrir la factura. Inténtalo de nuevo." } });
   });
 });

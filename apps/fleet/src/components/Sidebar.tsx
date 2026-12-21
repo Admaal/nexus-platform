@@ -1,3 +1,4 @@
+import { useEffect, useRef } from "react";
 import { ControlPanel } from "./ControlPanel";
 import { EventConsole } from "./EventConsole";
 import { TruckIcon } from "./ui/Icon";
@@ -15,8 +16,14 @@ interface SidebarProps {
 
 /** Barra lateral. En móvil actúa como drawer con la clase `.open`. */
 export function Sidebar({ isSimulating, alertsLog, onToggle, onReset, isOpen, onClose }: SidebarProps) {
+  const closeBtnRef = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    if (isOpen) closeBtnRef.current?.focus();
+  }, [isOpen]);
+
   return (
-    <aside className={`sidebar ${isOpen ? "open" : ""}`}>
+    <aside id="fleet-sidebar" className={`sidebar ${isOpen ? "open" : ""}`}>
       <div className="sidebar-header">
         <TruckIcon className="sidebar-logo__icon" />
         <div>
@@ -25,7 +32,7 @@ export function Sidebar({ isSimulating, alertsLog, onToggle, onReset, isOpen, on
           </h1>
           <p className="sidebar-subtitle">Control Central</p>
         </div>
-        <button type="button" className="sidebar-close-btn" onClick={onClose} aria-label="Cerrar menú">
+        <button ref={closeBtnRef} type="button" className="sidebar-close-btn" onClick={onClose} aria-label="Cerrar menú">
           <svg
             width="18"
             height="18"

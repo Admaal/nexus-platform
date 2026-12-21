@@ -24,6 +24,8 @@ export function OrderCard({ order, onRetryProcess, onPay, onCancel, onOpenInvoic
   const [confirming, setConfirming] = useState(false);
   const [cancelling, setCancelling] = useState(false);
   const [cancelError, setCancelError] = useState<string | null>(null);
+  const [openingInvoice, setOpeningInvoice] = useState(false);
+  const [invoiceError, setInvoiceError] = useState<string | null>(null);
   const cancelButton = useRef<HTMLButtonElement>(null);
   const confirmButton = useRef<HTMLButtonElement>(null);
   const reopenFocus = useRef(false);
@@ -81,6 +83,18 @@ export function OrderCard({ order, onRetryProcess, onPay, onCancel, onOpenInvoic
     }
   };
 
+  const handleOpenInvoice = async () => {
+    if (!onOpenInvoice || openingInvoice) return;
+    setOpeningInvoice(true);
+    setInvoiceError(null);
+    try {
+      const result = (await onOpenInvoice(order)) as { error?: { message: string } | null } | undefined;
+      setInvoiceError(result?.error?.message ?? null);
+    } finally {
+      setOpeningInvoice(false);
+    }
+  };
+
   return (
     <div className="order-card">
       <div className="order-card__header">
@@ -109,9 +123,10 @@ export function OrderCard({ order, onRetryProcess, onPay, onCancel, onOpenInvoic
             <button
               type="button"
               className="order-card__invoice-link"
-              onClick={() => void onOpenInvoice?.(order)}
+              onClick={() => void handleOpenInvoice()}
+              disabled={openingInvoice}
             >
-              <FileIcon className="icon--inline" /> Descargar Factura PDF
+              <FileIcon className="icon--inline" /> {openingInvoice ? "Abriendo factura..." : "Descargar Factura PDF"}
             </button>
           ) : order.status === "AWAITING_PAYMENT" ? (
             <button type="button" className="order-card__processing" onClick={handlePay} disabled={paying}>
@@ -138,6 +153,9 @@ export function OrderCard({ order, onRetryProcess, onPay, onCancel, onOpenInvoic
             !isCompleted && (
               <span className="order-card__processing">Generando factura... (se actualiza solo)</span>
             )
+          )}
+          {invoiceError && isCompleted && (
+            <p className="form-error" role="status">{invoiceError}</p>
           )}
           {payError && order.status === "AWAITING_PAYMENT" && (
             <p className="form-error" role="status">{payError}</p>

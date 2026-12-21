@@ -49,10 +49,13 @@ export function useOrders() {
   const [steps, setSteps] = useState<Record<string, OrderStep[]>>({});
   const [loading, setLoading] = useState(false);
   const isMounted = useRef(true);
+  const ordersSeqRef = useRef(0);
+  const stepsSeqRef = useRef(0);
   const { user, ensureAuth } = useAuth();
 
   const fetchOrders = useCallback(async () => {
     if (!user) return;
+    const seq = ++ordersSeqRef.current;
 
     const { data, error } = await supabase
       .from("orders")
@@ -60,18 +63,19 @@ export function useOrders() {
       .order("created_at", { ascending: false });
 
     // Cliente sin tipos generados: el esquema de `orders` está descrito en ../types.
-    if (data && isMounted.current) setOrders(data as Order[]);
+    if (data && isMounted.current && seq === ordersSeqRef.current) setOrders(data as Order[]);
     if (error) console.error(error);
   }, [user]);
 
   const fetchSteps = useCallback(async () => {
     if (!user) return;
+    const seq = ++stepsSeqRef.current;
     const { data, error } = await supabase.from("order_event_steps").select("order_id, step");
     if (error) {
       console.error(error);
       return;
     }
-    if (!isMounted.current) return;
+    if (!isMounted.current || seq !== stepsSeqRef.current) return;
     const grouped: Record<string, OrderStep[]> = {};
     for (const row of (data ?? []) as { order_id: string; step: OrderStep }[]) {
       (grouped[row.order_id] ??= []).push(row.step);
@@ -91,6 +95,11 @@ export function useOrders() {
         .on(
           "postgres_changes",
           { event: "*", schema: "public", table: "orders" },
+          () => void fetchOrders()
+        )
+        .on(
+          "postgres_changes",
+          { event: "UPDATE", schema: "public", table: "shipments" },
           () => void fetchOrders()
         )
         .on(
@@ -194,16 +203,24 @@ export function useOrders() {
   }, [fetchOrders]);
 
   /** Abre la factura con una URL firmada de corta duración. */
-  const openInvoice = useCallback(async (order: Order) => {
-    if (!order.invoice_path) return;
+  const openInvoice = useCallback(async (order: Order): Promise<{ error: { message: string } | null }> => {
+    if (!order.invoice_path) return { error: null };
+    const popup = window.open("", "_blank");
+    if (popup) popup.opener = null;
     const { data, error } = await supabase.storage
       .from("invoices")
       .createSignedUrl(order.invoice_path, INVOICE_URL_TTL_SECONDS);
     if (error || !data) {
+      popup?.close();
       console.error("No se pudo firmar la factura:", error);
-      return;
+      return { error: { message: "No se pudo abrir la factura. Inténtalo de nuevo." } };
     }
-    window.open(data.signedUrl, "_blank", "noopener,noreferrer");
+    if (popup) {
+      popup.location.replace(data.signedUrl);
+    } else {
+      window.open(data.signedUrl, "_blank", "noopener,noreferrer");
+    }
+    return { error: null };
   }, []);
 
   return { orders, steps, loading, fetchOrders, createOrder, retryProcessOrder, payOrder, cancelOrder, openInvoice };

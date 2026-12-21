@@ -60,4 +60,31 @@ describe("consumeSse", () => {
 
     expect(handlers.onDelta).not.toHaveBeenCalled();
   });
+
+  it("ignora payloads JSON primitivos o null sin lanzar TypeError", async () => {
+    const handlers = {
+      onMeta: vi.fn(),
+      onDelta: vi.fn(),
+      onProposal: vi.fn(),
+      onDone: vi.fn(),
+      onError: vi.fn(),
+    };
+    const controller = new AbortController();
+
+    await expect(
+      consumeSse(
+        streamFrom([
+          "event: meta\ndata: null\n\n",
+          "event: delta\ndata: 123\n\n",
+          'event: done\ndata: "texto"\n\n',
+          'event: delta\ndata: {"text":"ok"}\n\n',
+        ]),
+        controller.signal,
+        handlers,
+      ),
+    ).resolves.toBeUndefined();
+
+    expect(handlers.onDelta).toHaveBeenCalledTimes(1);
+    expect(handlers.onDelta).toHaveBeenCalledWith("ok");
+  });
 });

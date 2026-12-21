@@ -4,7 +4,7 @@
   position: fixed;
   right: max(var(--space-lg), env(safe-area-inset-right));
   bottom: max(var(--space-lg), env(safe-area-inset-bottom));
-  z-index: var(--z-toast);
+  z-index: calc(var(--z-sticky-nav) + 50);
   width: 60px;
   height: 60px;
   display: inline-flex;
@@ -52,7 +52,7 @@
   position: fixed;
   right: max(var(--space-lg), env(safe-area-inset-right));
   bottom: calc(max(var(--space-lg), env(safe-area-inset-bottom)) + 60px + var(--space-sm));
-  z-index: var(--z-toast);
+  z-index: calc(var(--z-sticky-nav) + 50);
   width: min(300px, calc(100vw - 2 * var(--space-lg)));
   display: flex;
   align-items: flex-start;
@@ -126,7 +126,7 @@
 .support-panel {
   position: fixed;
   inset: auto max(var(--space-lg), env(safe-area-inset-right)) calc(max(var(--space-lg), env(safe-area-inset-bottom)) + 60px + var(--space-md)) auto;
-  z-index: var(--z-toast);
+  z-index: calc(var(--z-sticky-nav) + 50);
   width: min(380px, calc(100dvw - 2 * var(--space-lg)));
   height: min(580px, calc(100dvh - 140px));
   margin: 0;
@@ -222,7 +222,7 @@
   transition: border-color var(--dur-micro) var(--ease-out), background-color var(--dur-micro) var(--ease-out);
 }
 .support__form:hover { border-color: var(--color-ink-2); }
-.support__form:focus-within { border-color: var(--color-ink); background: var(--color-paper); }
+.support__form:focus-within { border-color: var(--color-ink); background: var(--color-paper); outline: 2px solid var(--color-focus); outline-offset: 2px; }
 .support__input {
   flex: 1;
   min-width: 0;
@@ -234,7 +234,7 @@
   font: inherit;
 }
 .support__input::placeholder { color: var(--color-muted); }
-.support__input:focus-visible { outline: none; }
+.support__input:focus-visible { outline: 2px solid transparent; }
 .support__send {
   width: 40px;
   height: 40px;

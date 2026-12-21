@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { AGENT_LIMITS } from "@nexus/domain";
 import { useEscapeToClose } from "../../hooks/useDrawer";
 import type { ProposalCard, SupportChat } from "../../hooks/useSupportChat";
@@ -58,15 +58,23 @@ export function SupportChatPanel({ id, isOpen, onClose, chat }: SupportChatPanel
   const activeChatIdRef = useRef(chat.activeChatId);
   const isOpenRef = useRef(isOpen);
 
-  useEscapeToClose(isOpen, onClose);
+  const handleEscape = useCallback(() => {
+    if (document.querySelector('[aria-modal="true"]:not([inert])')) return;
+    onClose();
+  }, [onClose]);
+  useEscapeToClose(isOpen, handleEscape);
   useEffect(() => {
     isOpenRef.current = isOpen;
-    if (isOpen) {
-      input.current?.focus();
-    } else {
+    if (!isOpen) {
       generationRef.current += 1;
     }
   }, [isOpen]);
+
+  useEffect(() => {
+    if (isOpen && !showChats) {
+      input.current?.focus();
+    }
+  }, [isOpen, showChats]);
 
   useEffect(() => {
     activeChatIdRef.current = chat.activeChatId;
@@ -105,7 +113,6 @@ export function SupportChatPanel({ id, isOpen, onClose, chat }: SupportChatPanel
     setCaptchaError(null);
     chat.selectChat(id);
     setShowChats(false);
-    input.current?.focus();
   };
 
   return (
@@ -122,7 +129,7 @@ export function SupportChatPanel({ id, isOpen, onClose, chat }: SupportChatPanel
               className="support-icon-btn"
               aria-label="Nuevo chat"
               title="Nuevo chat"
-              onClick={() => { generationRef.current += 1; setCaptchaError(null); chat.newChat(); setShowChats(false); input.current?.focus(); }}
+              onClick={() => { generationRef.current += 1; setCaptchaError(null); chat.newChat(); setShowChats(false); }}
             >
               <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
                 <path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" />
