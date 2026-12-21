@@ -1,0 +1,130 @@
+// Lógica pura de consumo de cola para order-worker: validable con tests unitarios sin Supabase.
+
+import { z } from "zod";
+import { decideOnFailure, type ErrorClass } from "../../../packages/domain/src/events.ts";
+import { StepError } from "./errors.ts";
+
+export interface QueuePayload {
+  readonly event_id: string;
+  readonly type: string;
+  readonly order_id: string;
+  readonly correlation_id: string;
+  readonly refund_id?: string;
+  readonly traceparent?: string;
+}
+
+export interface QueueMessage {
+  readonly msg_id: number;
+  readonly read_ct: number;
+  readonly payload: QueuePayload;
+}
+
+const payloadSchema = z.object({
+  event_id: z.string().min(1),
+  type: z.enum(["order.created", "refund.requested"]),
+  order_id: z.uuid(),
+  correlation_id: z.string().min(1),
+  refund_id: z.uuid().optional(),
+  traceparent: z.string().optional(),
+});
+
+export interface RpcOutcome {
+  readonly error: { readonly message: string } | null;
+}
+
+export interface WorkerDeps {
+  readonly maxAttempts: number;
+  processOrder(orderId: string, correlationId: string): Promise<void>;
+  processRefund(msg: QueueMessage): Promise<void>;
+  ack(msgId: number): Promise<RpcOutcome>;
+  retry(msgId: number, delaySeconds: number): Promise<RpcOutcome>;
+  deadLetter(msgId: number, payload: QueuePayload, reason: string, error: string): Promise<RpcOutcome>;
+  log(level: "info" | "warn" | "error", msg: string, fields?: Record<string, unknown>): void;
+}
+
+export type MessageOutcome = "ack" | "retry" | "dead-letter" | "failed";
+
+export interface BatchTotals {
+  ack: number;
+  retry: number;
+  "dead-letter": number;
+  released: number;
+  failed: number;
+}
+
+export async function handleQueueMessage(msg: QueueMessage, deps: WorkerDeps): Promise<MessageOutcome> {
+  const { order_id: orderId, correlation_id: correlationId, type } = msg.payload;
+  const base = { msg_id: msg.msg_id, correlation_id: correlationId, order_id: orderId, attempt: msg.read_ct, type };
+
+  try {
+    const parsed = payloadSchema.safeParse(msg.payload);
+    if (!parsed.success) {
+      throw new StepError(`Payload de cola inválido (type=${String(type)})`, "permanent");
+    }
+
+    if (parsed.data.type === "refund.requested") {
+      await deps.processRefund(msg);
+    } else {
+      await deps.processOrder(parsed.data.order_id, parsed.data.correlation_id);
+    }
+
+    const { error } = await deps.ack(msg.msg_id);
+    if (error) {
+      deps.log("error", "queue.ack_failed", { ...base, error: error.message });
+      return "failed";
+    }
+    deps.log("info", parsed.data.type === "refund.requested" ? "refund.acked" : "order.completed", base);
+    return "ack";
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    const errorClass: ErrorClass = error instanceof StepError ? error.errorClass : "transient";
+    const decision = decideOnFailure({ readCount: msg.read_ct, maxAttempts: deps.maxAttempts, errorClass });
+
+    if (decision.action === "retry") {
+      const { error: retryError } = await deps.retry(msg.msg_id, decision.delaySeconds);
+      if (retryError) {
+        deps.log("error", "queue.retry_failed", { ...base, error: retryError.message });
+        return "failed";
+      }
+      deps.log("warn", "order.retry", { ...base, error: message, error_class: errorClass, delay_seconds: decision.delaySeconds });
+      return "retry";
+    }
+
+    const { error: dlqError } = await deps.deadLetter(msg.msg_id, msg.payload, decision.reason, message);
+    if (dlqError) {
+      deps.log("error", "queue.dead_letter_failed", { ...base, error: dlqError.message });
+      return "failed";
+    }
+    deps.log("error", "order.dead_letter", { ...base, error: message, error_class: errorClass, reason: decision.reason });
+    return "dead-letter";
+  }
+}
+
+export async function drainQueueBatch(
+  messages: readonly QueueMessage[],
+  deps: WorkerDeps,
+  budget: { readonly startedAt: number; readonly timeBudgetMs: number; now(): number },
+): Promise<BatchTotals> {
+  const totals: BatchTotals = { ack: 0, retry: 0, "dead-letter": 0, released: 0, failed: 0 };
+
+  for (let i = 0; i < messages.length; i++) {
+    const msg = messages[i];
+    if (!msg) continue;
+
+    if (budget.now() - budget.startedAt >= budget.timeBudgetMs) {
+      const { error } = await deps.retry(msg.msg_id, 0);
+      if (error) {
+        deps.log("error", "queue.release_failed", { msg_id: msg.msg_id, error: error.message });
+        totals.failed++;
+      } else {
+        totals.released++;
+      }
+      continue;
+    }
+
+    const outcome = await handleQueueMessage(msg, deps);
+    totals[outcome]++;
+  }
+
+  return totals;
+}

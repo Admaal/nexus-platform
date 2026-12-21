@@ -4,9 +4,9 @@
 
 import { createClient } from "npm:@supabase/supabase-js@2";
 import Stripe from "npm:stripe@23.3.0";
-import { z } from "npm:zod@4";
-import { PAYMENT_CURRENCY, paymentProvider, toMinorUnits } from "../../../packages/domain/src/payments.ts";
-import { corsHeaders, json, log } from "../_shared/http.ts";
+import { paymentProvider } from "../../../packages/domain/src/payments.ts";
+import { allowedOriginsFromEnv, log } from "../_shared/http.ts";
+import { handleCreateCheckout } from "./handler.ts";
 import { checkoutIdempotencyKey, checkoutSessionParams } from "./sessionParams.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL") ?? "";
@@ -17,62 +17,49 @@ const storeUrl = (Deno.env.get("STORE_URL") ?? "http://localhost:5173").replace(
 // Cliente de Stripe (test) con la tarjeta de prueba guardada; sin él, Checkout pide escribirla.
 const demoCustomerId = Deno.env.get("STRIPE_DEMO_CUSTOMER_ID");
 
+const envOrigins = allowedOriginsFromEnv((key) => Deno.env.get(key));
+const allowedOrigins = envOrigins.length > 0 ? envOrigins : [storeUrl];
+
 const admin = createClient(SUPABASE_URL, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "");
 const stripe = provider === "stripe" && secretKey
-  ? new Stripe(secretKey, { httpClient: Stripe.createFetchHttpClient() })
+  ? new Stripe(secretKey, {
+    httpClient: Stripe.createFetchHttpClient(),
+    timeout: 15_000,
+    maxNetworkRetries: 1,
+  })
   : null;
 
-const bodySchema = z.object({ order_id: z.uuid() });
-
-Deno.serve(async (req: Request) => {
-  if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: corsHeaders });
-  if (req.method !== "POST") return json({ error: "Method Not Allowed" }, 405);
-  if (provider === "disabled") {
-    log("error", "checkout.disabled", { reason: "STRIPE_SECRET_KEY de test o PAYMENTS_FAKE=true" });
-    return json({ error: "PAYMENTS_DISABLED" }, 503);
-  }
-
-  const authorization = req.headers.get("Authorization");
-  if (!authorization) return json({ error: "AUTH_REQUIRED" }, 401);
-
-  const parsed = bodySchema.safeParse(await req.json().catch(() => null));
-  if (!parsed.success) return json({ error: "INVALID_BODY" }, 400);
-  const orderId = parsed.data.order_id;
-
-  // Cliente con el JWT de la persona: la RLS solo le deja ver sus pedidos.
-  const asUser = createClient(SUPABASE_URL, ANON_KEY, { global: { headers: { Authorization: authorization } } });
-  const { data: order, error } = await asUser
-    .from("orders")
-    .select("id, status, total")
-    .eq("id", orderId)
-    .maybeSingle();
-  if (error) return json({ error: "ORDER_READ_FAILED" }, 502);
-  if (!order) return json({ error: "ORDER_NOT_FOUND" }, 404);
-  if (order.status !== "AWAITING_PAYMENT") return json({ error: "NOT_AWAITING_PAYMENT", status: order.status }, 409);
-
-  const amountMinor = toMinorUnits(Number(order.total));
-
-  if (provider === "fake") {
-    const { data: result, error: rpcError } = await admin.rpc("confirm_order_payment", {
-      p_event_id: `fake_${orderId}`,
-      p_order_id: orderId,
-      p_provider: "fake",
-      p_provider_ref: `fake_${orderId}`,
-      p_amount_minor: amountMinor,
-      p_currency: PAYMENT_CURRENCY,
-    });
-    if (rpcError) return json({ error: rpcError.message }, 502);
-    log("info", "payment.fake", { order_id: orderId, result });
-    return json({ mode: "fake", result });
-  }
-
-  if (!stripe) return json({ error: "PAYMENTS_DISABLED" }, 503);
-
-  // Misma clave de idempotencia y mismos parámetros: un doble clic devuelve la misma sesión.
-  const session = await stripe.checkout.sessions.create(
-    checkoutSessionParams({ orderId, amountMinor, storeUrl, demoCustomerId }),
-    { idempotencyKey: checkoutIdempotencyKey(orderId) },
-  );
-  log("info", "checkout.created", { order_id: orderId, session_id: session.id });
-  return json({ mode: "stripe", url: session.url });
-});
+Deno.serve((req: Request) =>
+  handleCreateCheckout(req, {
+    provider: provider === "stripe" && !stripe ? "disabled" : provider,
+    allowedOrigins,
+    async readOrder(authorization, orderId) {
+      // Cliente con el JWT de la persona: la RLS solo le deja ver sus pedidos.
+      const asUser = createClient(SUPABASE_URL, ANON_KEY, { global: { headers: { Authorization: authorization } } });
+      return await asUser
+        .from("orders")
+        .select("id, status, total")
+        .eq("id", orderId)
+        .maybeSingle();
+    },
+    async confirmFake(orderId, amountMinor, currency) {
+      return await admin.rpc("confirm_order_payment", {
+        p_event_id: `fake_${orderId}`,
+        p_order_id: orderId,
+        p_provider: "fake",
+        p_provider_ref: `fake_${orderId}`,
+        p_amount_minor: amountMinor,
+        p_currency: currency,
+      });
+    },
+    async createStripeSession(orderId, amountMinor) {
+      if (!stripe) throw new Error("Stripe no inicializado");
+      // Misma clave de idempotencia y mismos parámetros: un doble clic devuelve la misma sesión.
+      const session = await stripe.checkout.sessions.create(
+        checkoutSessionParams({ orderId, amountMinor, storeUrl, demoCustomerId }),
+        { idempotencyKey: checkoutIdempotencyKey(orderId) },
+      );
+      return { id: session.id, url: session.url };
+    },
+    log,
+  }));

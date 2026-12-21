@@ -7,7 +7,7 @@
 import { createGoogleGenerativeAI } from "@ai-sdk/google";
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { orderRef } from "../../../packages/domain/src/orderRef.ts";
-import { corsHeaders, json, log } from "../_shared/http.ts";
+import { allowedOriginsFromEnv, corsHeadersFor, json, log, preflight, readTextWithLimit } from "../_shared/http.ts";
 import {
   type AgentData,
   type OrderSummary,
@@ -17,9 +17,10 @@ import {
   streamAgentTurn,
 } from "./agent.ts";
 import { fakeAgentModel } from "./fakeModel.ts";
-import { clientIp, type HandlerDeps, handleAgentRequest, handleAgentStreamRequest } from "./handler.ts";
+import { clientIp, type HandlerDeps, handleAgentRequest, handleAgentStreamRequest, verifyTurnstileToken } from "./handler.ts";
 import { otlpConfig, sessionHash, startTelemetry } from "./telemetry.ts";
 
+const MAX_BODY_BYTES = 16_384;
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL") ?? "";
 const ANON_KEY = Deno.env.get("SUPABASE_ANON_KEY") ?? "";
 const apiKey = Deno.env.get("GOOGLE_GENERATIVE_AI_API_KEY");
@@ -29,27 +30,31 @@ const modelId = Deno.env.get("AGENT_MODEL") ?? "gemini-3.5-flash-lite";
 const fallbackModelId = Deno.env.get("AGENT_FALLBACK_MODEL") ?? "gemini-3.5-flash";
 const turnstileSecret = Deno.env.get("TURNSTILE_SECRET_KEY") ?? "";
 const ipSalt = Deno.env.get("AGENT_IP_SALT") ?? "";
+const storeUrl = (Deno.env.get("STORE_URL") ?? "http://localhost:5173").replace(/\/$/, "");
+const envOrigins = allowedOriginsFromEnv((key) => Deno.env.get(key));
+const allowedOrigins = envOrigins.length > 0 ? envOrigins : [storeUrl];
+const expectedTurnstileHostname = (() => {
+  try {
+    return new URL(storeUrl).hostname;
+  } catch {
+    return null;
+  }
+})();
 
 const otlp = otlpConfig((key) => Deno.env.get(key));
 const otel = otlp ? startTelemetry(otlp, (msg, fields) => log("warn", msg, fields)) : null;
 /** Supabase Edge Runtime: deja trabajo en marcha tras responder sin retrasar la respuesta. */
 const edgeRuntime = (globalThis as { EdgeRuntime?: { waitUntil(promise: Promise<unknown>): void } }).EdgeRuntime;
 
-async function verifyTurnstile(token: string, ip: string | null): Promise<boolean> {
-  try {
-    const res = await fetch("https://challenges.cloudflare.com/turnstile/v0/siteverify", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ secret: turnstileSecret, response: token, ...(ip ? { remoteip: ip } : {}) }),
-      signal: AbortSignal.timeout(5_000),
-    });
-    const result = (await res.json()) as { success?: boolean; "error-codes"?: string[] };
-    if (!result.success) log("warn", "agent.turnstile", { codes: result["error-codes"] ?? [] });
-    return result.success === true;
-  } catch (error) {
-    log("error", "agent.turnstile_unreachable", { error: error instanceof Error ? error.name : "unknown" });
-    return false;
-  }
+function verifyTurnstile(token: string, ip: string | null): Promise<boolean> {
+  return verifyTurnstileToken({
+    token,
+    ip,
+    secret: turnstileSecret,
+    fake,
+    expectedHostname: expectedTurnstileHostname,
+    log,
+  });
 }
 
 const admin = createClient(SUPABASE_URL, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "");
@@ -94,11 +99,12 @@ function dataFor(asUser: any): AgentData {
 }
 
 Deno.serve(async (req: Request) => {
-  if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: corsHeaders });
-  if (req.method !== "POST") return json({ error: "Method Not Allowed" }, 405);
+  const corsOpts = { req, allowedOrigins };
+  if (req.method === "OPTIONS") return preflight(req, allowedOrigins);
+  if (req.method !== "POST") return json({ error: "Method Not Allowed" }, 405, corsOpts);
 
   const authorization = req.headers.get("Authorization");
-  if (!authorization) return json({ error: "AUTH_REQUIRED" }, 401);
+  if (!authorization) return json({ error: "AUTH_REQUIRED" }, 401, corsOpts);
 
   // Cliente con el JWT de la persona: la RLS y auth.uid() deciden qué pedidos ve y puede proponer.
   const asUser = createClient(SUPABASE_URL, ANON_KEY, { global: { headers: { Authorization: authorization } } });
@@ -112,9 +118,16 @@ Deno.serve(async (req: Request) => {
   // deno-lint-ignore no-explicit-any
   const { data: who } = await (asUser.auth as any).getUser();
   const userId: string | undefined = who?.user?.id;
-  if (!userId) return json({ error: "AUTH_REQUIRED" }, 401);
+  if (!userId) return json({ error: "AUTH_REQUIRED" }, 401, corsOpts);
 
-  const rawBody = await req.json().catch(() => null);
+  const rawText = await readTextWithLimit(req, MAX_BODY_BYTES);
+  if (!rawText.ok) return json({ error: "PAYLOAD_TOO_LARGE" }, 413, corsOpts);
+  let rawBody: unknown = null;
+  try {
+    rawBody = JSON.parse(rawText.text);
+  } catch {
+    rawBody = null;
+  }
   const deps: HandlerDeps = {
     enabled: model !== null && turnstileSecret !== "" && ipSalt !== "",
     ip: clientIp(req.headers),
@@ -206,13 +219,14 @@ Deno.serve(async (req: Request) => {
       log("error", "agent.unexpected", { error: error instanceof Error ? error.name : "unknown" });
       return { kind: "json" as const, status: 502, body: { error: "AGENT_FAILED" } };
     });
-    if (res.kind === "json") return json(res.body, res.status);
+    if (res.kind === "json") return json(res.body, res.status, corsOpts);
     return new Response(res.stream, {
       status: 200,
       headers: {
-        ...corsHeaders,
+        ...corsHeadersFor(req, allowedOrigins),
         "Content-Type": "text/event-stream; charset=utf-8",
         "Cache-Control": "no-cache",
+        "X-Content-Type-Options": "nosniff",
       },
     });
   }
@@ -222,5 +236,5 @@ Deno.serve(async (req: Request) => {
     return { status: 502, body: { error: "AGENT_FAILED" } };
   });
 
-  return json(result.body, result.status);
+  return json(result.body, result.status, corsOpts);
 });
