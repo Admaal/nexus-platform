@@ -25,6 +25,7 @@ const checkoutSchema = z.object({
     .max(ORDER_LIMITS.name.max, "El nombre admite como máximo 80 caracteres"),
   email: z
     .string()
+    .trim()
     .email("Correo electrónico inválido")
     .max(ORDER_LIMITS.email.max, "El correo admite como máximo 254 caracteres"),
   address: z
@@ -39,6 +40,7 @@ type CheckoutFormData = z.infer<typeof checkoutSchema>;
 export function CheckoutPage({ cart, orders }: { cart: Cart; orders: Orders }) {
   const navigate = useNavigate();
   const [globalError, setGlobalError] = useState<string | null>(null);
+  const [redirecting, setRedirecting] = useState(false);
   const [cartOpen, setCartOpen] = useState(false);
   const [ordersOpen, setOrdersOpen] = useState(false);
   
@@ -64,10 +66,26 @@ export function CheckoutPage({ cart, orders }: { cart: Cart; orders: Orders }) {
       return;
     }
 
+    if (redirecting) {
+      setRedirecting(true);
+      cart.clearCart();
+      return;
+    }
+
     cart.clearCart();
-    if (redirecting) return;
     navigate("/", { state: { ordersOpen: true, checkoutWarning: warning } });
   };
+
+  if (redirecting) {
+    return (
+      <div className="page">
+        <Navbar itemCount={0} onCartOpen={() => setCartOpen(true)} onOrdersOpen={() => setOrdersOpen(true)} />
+        <main className="container checkout-empty" role="status" aria-live="polite">
+          <h1>Redirigiendo a la pasarela de pago…</h1>
+        </main>
+      </div>
+    );
+  }
 
   if (cart.items.length === 0) {
     return (
@@ -101,7 +119,7 @@ export function CheckoutPage({ cart, orders }: { cart: Cart; orders: Orders }) {
         <section className="checkout-form-section">
           <h1 className="checkout-title">Finalizar compra</h1>
           <form className="checkout-form" onSubmit={handleSubmit(onSubmit)} noValidate>
-            {globalError && <p className="form-error form-error--global">{globalError}</p>}
+            {globalError && <p className="form-error form-error--global" role="alert">{globalError}</p>}
 
             <div className="form-group">
               <label className="form-label" htmlFor="name">Nombre completo</label>
@@ -112,9 +130,11 @@ export function CheckoutPage({ cart, orders }: { cart: Cart; orders: Orders }) {
                 placeholder="Ada Lovelace"
                 autoComplete="name"
                 maxLength={ORDER_LIMITS.name.max}
+                aria-invalid={Boolean(errors.name)}
+                aria-describedby={errors.name ? "name-error" : undefined}
                 {...register("name")}
               />
-              {errors.name && <p className="form-error">{errors.name.message}</p>}
+              {errors.name && <p id="name-error" className="form-error">{errors.name.message}</p>}
             </div>
 
             <div className="form-group">
@@ -126,9 +146,11 @@ export function CheckoutPage({ cart, orders }: { cart: Cart; orders: Orders }) {
                 placeholder="ada@mail.com"
                 autoComplete="email"
                 maxLength={ORDER_LIMITS.email.max}
+                aria-invalid={Boolean(errors.email)}
+                aria-describedby={errors.email ? "email-error" : undefined}
                 {...register("email")}
               />
-              {errors.email && <p className="form-error">{errors.email.message}</p>}
+              {errors.email && <p id="email-error" className="form-error">{errors.email.message}</p>}
             </div>
 
             <div className="form-group">
@@ -140,9 +162,11 @@ export function CheckoutPage({ cart, orders }: { cart: Cart; orders: Orders }) {
                 placeholder="Calle Mayor 1, 28001 Madrid"
                 autoComplete="street-address"
                 maxLength={ORDER_LIMITS.address.max}
+                aria-invalid={Boolean(errors.address)}
+                aria-describedby={errors.address ? "address-error" : undefined}
                 {...register("address")}
               />
-              {errors.address && <p className="form-error">{errors.address.message}</p>}
+              {errors.address && <p id="address-error" className="form-error">{errors.address.message}</p>}
             </div>
 
             <div className="checkout__privacy-wrap">

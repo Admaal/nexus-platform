@@ -184,4 +184,76 @@ describe("CheckoutPage", () => {
     await userEvent.click(screen.getByRole("button", { name: "Sí, cancelar" }));
     expect(orders.cancelOrder).toHaveBeenCalledWith("fb1651f8-0000-0000-0000-000000000000");
   });
+
+  it("recorta espacios en el correo electrónico antes de validar y enviar", async () => {
+    const createOrder = vi.fn<Orders["createOrder"]>(() => Promise.resolve({ error: null }));
+    renderCheckout(makeCart([item]), makeOrders(createOrder));
+
+    await userEvent.type(screen.getByLabelText("Nombre completo"), "Ada Lovelace");
+    await userEvent.type(screen.getByLabelText("Correo electrónico"), "  ada@mail.com  ");
+    await userEvent.type(screen.getByLabelText("Dirección de envío"), "Calle Mayor 1, Madrid");
+    await userEvent.click(screen.getByRole("button", { name: /Confirmar Pedido/ }));
+
+    expect(await screen.findByText("Página de la tienda")).toBeInTheDocument();
+    expect(createOrder).toHaveBeenCalledWith([item], {
+      name: "Ada Lovelace",
+      email: "ada@mail.com",
+      address: "Calle Mayor 1, Madrid",
+    });
+  });
+
+  it("anuncia los errores de formulario con aria-invalid, aria-describedby y role=alert", async () => {
+    const createOrder = vi.fn<Orders["createOrder"]>(() =>
+      Promise.resolve<CreateOrderResult>({ error: { message: "FALLO_SERVIDOR" } }),
+    );
+    renderCheckout(makeCart([item]), makeOrders(createOrder));
+
+    await userEvent.click(screen.getByRole("button", { name: /Confirmar Pedido/ }));
+
+    const nameInput = screen.getByLabelText("Nombre completo");
+    const emailInput = screen.getByLabelText("Correo electrónico");
+    const addressInput = screen.getByLabelText("Dirección de envío");
+    expect(await screen.findByText("El nombre debe tener al menos 2 caracteres")).toBeInTheDocument();
+    expect(nameInput).toHaveAttribute("aria-invalid", "true");
+    expect(emailInput).toHaveAttribute("aria-invalid", "true");
+    expect(addressInput).toHaveAttribute("aria-invalid", "true");
+    expect(nameInput).toHaveAccessibleDescription("El nombre debe tener al menos 2 caracteres");
+    expect(emailInput).toHaveAccessibleDescription("Correo electrónico inválido");
+    expect(addressInput).toHaveAccessibleDescription("La dirección es obligatoria y debe ser real");
+
+    await fillForm();
+    await userEvent.click(screen.getByRole("button", { name: /Confirmar Pedido/ }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("FALLO_SERVIDOR");
+  });
+
+  it("cuando redirige a la pasarela no muestra el destello de carrito vacío aunque se vacíe el carrito", async () => {
+    const createOrder = vi.fn<Orders["createOrder"]>(() => Promise.resolve({ error: null, redirecting: true }));
+    let currentItems = [item];
+    const cart = makeCart(currentItems);
+    const orders = makeOrders(createOrder);
+    const { rerender } = render(
+      <MemoryRouter initialEntries={["/checkout"]}>
+        <Routes>
+          <Route path="/" element={<p>Página de la tienda</p>} />
+          <Route path="/checkout" element={<CheckoutPage cart={cart} orders={orders} />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    await fillForm();
+    await userEvent.click(screen.getByRole("button", { name: /Confirmar Pedido/ }));
+
+    expect(cart.clearCart).toHaveBeenCalledOnce();
+    currentItems = [];
+    rerender(
+      <MemoryRouter initialEntries={["/checkout"]}>
+        <Routes>
+          <Route path="/" element={<p>Página de la tienda</p>} />
+          <Route path="/checkout" element={<CheckoutPage cart={makeCart(currentItems)} orders={orders} />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    expect(screen.queryByRole("heading", { name: "Tu carrito está vacío" })).not.toBeInTheDocument();
+  });
 });

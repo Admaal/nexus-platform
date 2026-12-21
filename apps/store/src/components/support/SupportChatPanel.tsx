@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { AGENT_LIMITS } from "@nexus/domain";
 import { useEscapeToClose } from "../../hooks/useDrawer";
 import type { ProposalCard, SupportChat } from "../../hooks/useSupportChat";
+import { agentErrorMessage } from "../../lib/orderErrors";
 import { Button } from "../ui/Button";
 import { AssistantAvatar } from "./AssistantAvatar";
 import { GREETING } from "./GreetingBubble";
@@ -46,21 +47,39 @@ function Proposal({ proposal, onConfirm, onReject }: {
 
 /** Ventana de chat flotante y no modal: la tienda sigue usable mientras está abierta. */
 export function SupportChatPanel({ id, isOpen, onClose, chat }: SupportChatPanelProps) {
+  const siteKey = import.meta.env.VITE_TURNSTILE_SITE_KEY ?? "";
   const [draft, setDraft] = useState("");
   const [showChats, setShowChats] = useState(false);
   const [verifying, setVerifying] = useState(false);
+  const [captchaError, setCaptchaError] = useState<string | null>(null);
   const input = useRef<HTMLInputElement>(null);
   const turnstile = useRef<TurnstileHandle>(null);
+  const generationRef = useRef(0);
+  const activeChatIdRef = useRef(chat.activeChatId);
+  const isOpenRef = useRef(isOpen);
+
   useEscapeToClose(isOpen, onClose);
   useEffect(() => {
-    if (isOpen) input.current?.focus();
+    isOpenRef.current = isOpen;
+    if (isOpen) {
+      input.current?.focus();
+    } else {
+      generationRef.current += 1;
+    }
   }, [isOpen]);
+
+  useEffect(() => {
+    activeChatIdRef.current = chat.activeChatId;
+    generationRef.current += 1;
+  }, [chat.activeChatId]);
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     if (!draft.trim() || chat.pending || verifying) return;
     const text = draft;
-    setDraft("");
+    const startedGen = generationRef.current;
+    const startedChatId = chat.activeChatId;
+    setCaptchaError(null);
     let token: string | undefined;
     if (chat.needsCaptcha) {
       setVerifying(true);
@@ -69,11 +88,21 @@ export function SupportChatPanel({ id, isOpen, onClose, chat }: SupportChatPanel
       } finally {
         setVerifying(false);
       }
+      if (generationRef.current !== startedGen || activeChatIdRef.current !== startedChatId || !isOpenRef.current) {
+        return;
+      }
+      if (siteKey && !token) {
+        setCaptchaError(agentErrorMessage("CAPTCHA_FAILED"));
+        return;
+      }
     }
+    setDraft("");
     void chat.send(text, token);
   };
 
   const pick = (id: string) => {
+    generationRef.current += 1;
+    setCaptchaError(null);
     chat.selectChat(id);
     setShowChats(false);
     input.current?.focus();
@@ -93,7 +122,7 @@ export function SupportChatPanel({ id, isOpen, onClose, chat }: SupportChatPanel
               className="support-icon-btn"
               aria-label="Nuevo chat"
               title="Nuevo chat"
-              onClick={() => { chat.newChat(); setShowChats(false); input.current?.focus(); }}
+              onClick={() => { generationRef.current += 1; setCaptchaError(null); chat.newChat(); setShowChats(false); input.current?.focus(); }}
             >
               <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
                 <path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" />
@@ -171,10 +200,10 @@ export function SupportChatPanel({ id, isOpen, onClose, chat }: SupportChatPanel
               <span className="support__dots" aria-hidden="true"><span /><span /><span /></span>Comprobando que no eres un bot…
             </p>
           )}
-          {chat.error && <p className="form-error form-error--global" role="alert">{chat.error}</p>}
+          {(chat.error ?? captchaError) && <p className="form-error form-error--global" role="alert">{chat.error ?? captchaError}</p>}
         </div>
 
-        <TurnstileWidget ref={turnstile} siteKey={import.meta.env.VITE_TURNSTILE_SITE_KEY ?? ""} />
+        {isOpen && <TurnstileWidget ref={turnstile} siteKey={siteKey} />}
         <form className="support-panel__footer support__form" onSubmit={(e) => void submit(e)} hidden={showChats}>
           <label htmlFor="support-input" className="visually-hidden">Tu mensaje</label>
           <input

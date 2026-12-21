@@ -36,6 +36,39 @@ describe("CartDrawer (accesibilidad)", () => {
     await userEvent.keyboard("{Escape}");
     expect(onClose).not.toHaveBeenCalled();
   });
+
+  it("el botón de cierre tiene type=button, mueve el foco al abrir, atrapa Tab y lo restaura al cerrar", async () => {
+    function Harness({ open }: { open: boolean }) {
+      return (
+        <MemoryRouter>
+          <button type="button">Abrir carrito</button>
+          <CartDrawer isOpen={open} onClose={vi.fn()} items={[]} total={0} onRemove={vi.fn()} onUpdateQuantity={vi.fn()} />
+        </MemoryRouter>
+      );
+    }
+
+    const { rerender } = render(<Harness open={false} />);
+    const trigger = screen.getByRole("button", { name: "Abrir carrito" });
+    trigger.focus();
+    expect(trigger).toHaveFocus();
+
+    rerender(<Harness open />);
+    const closeBtn = screen.getByRole("button", { name: "Cerrar" });
+    const keepShoppingBtn = screen.getByRole("button", { name: "Seguir comprando" });
+    expect(closeBtn).toHaveAttribute("type", "button");
+    expect(closeBtn).toHaveFocus();
+
+    // Tab desde el último elemento vuelve al primero; Shift+Tab desde el primero vuelve al último.
+    keepShoppingBtn.focus();
+    await userEvent.tab();
+    expect(closeBtn).toHaveFocus();
+
+    await userEvent.tab({ shift: true });
+    expect(keepShoppingBtn).toHaveFocus();
+
+    rerender(<Harness open={false} />);
+    expect(trigger).toHaveFocus();
+  });
 });
 
 describe("CartDrawer (aviso del catálogo)", () => {

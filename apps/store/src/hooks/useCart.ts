@@ -11,14 +11,32 @@ import type { CartItem, Product } from "../types";
 
 export const CART_KEY = "nexus_cart";
 
+function isValidCartItem(value: unknown): value is CartItem {
+  if (typeof value !== "object" || value === null) return false;
+  const item = value as Record<string, unknown>;
+  return (
+    typeof item.id === "string" &&
+    item.id.trim().length > 0 &&
+    typeof item.name === "string" &&
+    item.name.trim().length > 0 &&
+    typeof item.price === "number" &&
+    Number.isFinite(item.price) &&
+    item.price > 0 &&
+    typeof item.quantity === "number" &&
+    Number.isInteger(item.quantity) &&
+    item.quantity >= 1 &&
+    (item.description === null || typeof item.description === "string")
+  );
+}
+
 function loadCart(): CartItem[] {
   try {
     const rawData = localStorage.getItem(CART_KEY);
     if (!rawData) return [];
 
     const parsed: unknown = JSON.parse(rawData);
-    // Si el JSON no es un array (p. ej. contenido manipulado) caemos al carrito vacío.
-    return Array.isArray(parsed) ? (parsed as CartItem[]) : [];
+    // Si el JSON no es un array o contiene ítems corruptos, filtramos solo los válidos.
+    return Array.isArray(parsed) ? parsed.filter(isValidCartItem) : [];
   } catch {
     return [];
   }
@@ -39,7 +57,11 @@ export function useCart() {
   const [{ items, notice }, setCart] = useState(() => ({ items: loadCart(), notice: null as string | null }));
 
   useEffect(() => {
-    localStorage.setItem(CART_KEY, JSON.stringify(items));
+    try {
+      localStorage.setItem(CART_KEY, JSON.stringify(items));
+    } catch {
+      // Modo privado o cuota agotada: el carrito sigue vivo en memoria.
+    }
   }, [items]);
 
   const setItems = useCallback((change: (prev: CartItem[]) => CartItem[]) => {

@@ -235,4 +235,28 @@ describe("SupportChatPanel", () => {
     expect(c.selectChat).toHaveBeenCalledWith("a");
     expect(screen.queryByRole("list", { name: "Tus chats" })).not.toBeInTheDocument();
   });
+
+  it("no monta TurnstileWidget mientras el panel está cerrado", () => {
+    const { rerender } = render(<SupportChatPanel isOpen={false} onClose={vi.fn()} chat={chat()} />);
+    expect(screen.queryByTestId("turnstile")).not.toBeInTheDocument();
+
+    rerender(<SupportChatPanel isOpen onClose={vi.fn()} chat={chat()} />);
+    expect(screen.getByTestId("turnstile")).toBeInTheDocument();
+  });
+
+  it("si se cambia de chat mientras verifica Turnstile, cancela el envío al chat anterior", async () => {
+    let finish: (token: string) => void = () => undefined;
+    getToken.mockImplementationOnce(() => new Promise<string>((resolve) => (finish = resolve)));
+    const c = chat({ needsCaptcha: true, activeChatId: "chat-1" });
+    render(<SupportChatPanel isOpen onClose={vi.fn()} chat={c} />);
+
+    await userEvent.type(screen.getByLabelText("Tu mensaje"), "mensaje original");
+    await userEvent.click(screen.getByRole("button", { name: "Enviar" }));
+
+    await userEvent.click(screen.getByRole("button", { name: "Nuevo chat" }));
+    finish("tok-tarde");
+
+    await vi.waitFor(() => expect(screen.queryByText("Comprobando que no eres un bot…")).not.toBeInTheDocument());
+    expect(c.send).not.toHaveBeenCalled();
+  });
 });

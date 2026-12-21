@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { AGENT_LIMITS } from "@nexus/domain";
 import { getSupabase } from "../lib/supabase";
 import { useOperatorSession } from "./useOperatorSession";
 
@@ -14,6 +15,12 @@ interface PendingApproval {
 
 const euros = new Intl.NumberFormat("es-ES", { style: "currency", currency: "EUR" });
 const since = new Intl.DateTimeFormat("es-ES", { dateStyle: "short", timeStyle: "short" });
+const APPROVAL_THRESHOLD_EUROS = AGENT_LIMITS.approvalThresholdMinor / 100;
+
+function formatSince(value: string): string {
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? "—" : since.format(date);
+}
 
 const ORDER_STATUS: Record<string, string> = {
   PENDING: "Pendiente",
@@ -43,8 +50,14 @@ function SignInForm({ onSignIn }: { onSignIn: (email: string, password: string) 
     event.preventDefault();
     setBusy(true);
     setError(null);
-    const ok = await onSignIn(email.trim(), password);
-    setBusy(false);
+    let ok = false;
+    try {
+      ok = await onSignIn(email.trim(), password);
+    } catch {
+      // ok permanece en false; mostramos el mismo mensaje de error abajo.
+    } finally {
+      setBusy(false);
+    }
     if (!ok) setError("Correo o contraseña incorrectos.");
   };
 
@@ -66,6 +79,7 @@ function SignInForm({ onSignIn }: { onSignIn: (email: string, password: string) 
 
 function PendingList() {
   const [rows, setRows] = useState<PendingApproval[] | null>(null);
+  const [reloading, setReloading] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -80,16 +94,26 @@ function PendingList() {
   }, []);
 
   const load = async () => {
-    const { data, error: rpcError } = await getSupabase().rpc("list_pending_approvals");
-    apply(data, rpcError !== null);
+    if (reloading) return;
+    setReloading(true);
+    try {
+      const { data, error: rpcError } = await getSupabase().rpc("list_pending_approvals");
+      apply(data, rpcError !== null);
+    } catch {
+      apply(null, true);
+    } finally {
+      setReloading(false);
+    }
   };
 
   useEffect(() => {
     let alive = true;
-    void getSupabase()
-      .rpc("list_pending_approvals")
+    void Promise.resolve(getSupabase().rpc("list_pending_approvals"))
       .then(({ data, error: rpcError }) => {
         if (alive) apply(data, rpcError !== null);
+      })
+      .catch(() => {
+        if (alive) apply(null, true);
       });
     return () => {
       alive = false;
@@ -99,17 +123,22 @@ function PendingList() {
   const decide = async (row: PendingApproval, approve: boolean) => {
     setBusyId(row.proposal_id);
     setError(null);
-    const { data, error: rpcError } = await getSupabase().rpc("decide_agent_approval", {
-      p_proposal_id: row.proposal_id,
-      p_approve: approve,
-    });
-    setBusyId(null);
-    if (rpcError || data === "forbidden") {
+    try {
+      const { data, error: rpcError } = await getSupabase().rpc("decide_agent_approval", {
+        p_proposal_id: row.proposal_id,
+        p_approve: approve,
+      });
+      if (rpcError || data === "forbidden") {
+        setError("No se pudo guardar la decisión. Inténtalo de nuevo.");
+        return;
+      }
+      setRows((current) => current?.filter((r) => r.proposal_id !== row.proposal_id) ?? null);
+      setNotice(decisionMessage(row.order_ref, String(data)));
+    } catch {
       setError("No se pudo guardar la decisión. Inténtalo de nuevo.");
-      return;
+    } finally {
+      setBusyId(null);
     }
-    setRows((current) => current?.filter((r) => r.proposal_id !== row.proposal_id) ?? null);
-    setNotice(decisionMessage(row.order_ref, String(data)));
   };
 
   return (
@@ -118,7 +147,7 @@ function PendingList() {
         <p className="approvals__count">
           {rows === null ? "Cargando…" : rows.length === 0 ? "No hay reembolsos esperando." : `${rows.length} esperando decisión`}
         </p>
-        <button type="button" className="btn-secondary enabled" onClick={() => void load()}>Recargar</button>
+        <button type="button" className="btn-secondary enabled" disabled={reloading} onClick={() => void load()}>Recargar</button>
       </div>
       <p role="status" className="approvals__notice">{notice}</p>
       {error && <p role="alert" className="approvals__error">{error}</p>}
@@ -140,7 +169,7 @@ function PendingList() {
                 <th scope="row" className="approvals__ref">{row.order_ref}</th>
                 <td className="approvals__amount">{euros.format(row.refund_minor / 100)}</td>
                 <td>{ORDER_STATUS[row.order_status] ?? row.order_status}</td>
-                <td>{since.format(new Date(row.awaiting_since))}</td>
+                <td>{formatSince(row.awaiting_since)}</td>
                 <td className="approvals__actions">
                   <div className="approvals__buttons">
                     <button
@@ -184,7 +213,7 @@ export function Approvals() {
           <button type="button" className="btn-secondary enabled" onClick={() => void signOut()}>Cerrar sesión</button>
         )}
       </header>
-      <p className="approvals__lead">Reembolsos de más de 200 € que el asistente propuso y la persona confirmó.</p>
+      <p className="approvals__lead">Reembolsos de más de {APPROVAL_THRESHOLD_EUROS} € que el asistente propuso y la persona confirmó.</p>
       {session.state === "loading" && <p className="approvals__count">Cargando…</p>}
       {session.state === "signed-out" && <SignInForm onSignIn={signIn} />}
       {session.state === "not-operator" && <p className="approvals__error">Esta cuenta no es de operador.</p>}

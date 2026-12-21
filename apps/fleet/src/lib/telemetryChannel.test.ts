@@ -27,6 +27,12 @@ describe("readPosition", () => {
     ["sin latitud", { ...message, lat: null }],
     ["longitud como texto", { ...message, lon: "-4.02" }],
     ["sin marca de desvío", { truck_id: TRUCK, lat: 1, lon: 1 }],
+    ["latitud NaN", { ...message, lat: Number.NaN }],
+    ["longitud Infinity", { ...message, lon: Number.POSITIVE_INFINITY }],
+    ["latitud fuera de rango (>90)", { ...message, lat: 91 }],
+    ["latitud fuera de rango (<-90)", { ...message, lat: -90.1 }],
+    ["longitud fuera de rango (>180)", { ...message, lon: 180.5 }],
+    ["longitud fuera de rango (<-180)", { ...message, lon: -181 }],
   ])("descarta un mensaje mal formado: %s", (_name, payload) => {
     expect(readPosition(payload, TRUCK)).toBeNull();
   });
