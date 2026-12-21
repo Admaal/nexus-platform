@@ -3,9 +3,14 @@ import { supabase } from "../lib/supabase";
 import type { Product } from "../types";
 
 /** Pone al día el carrito guardado al abrir la tienda y en cada cambio de página. */
-export function useCartCatalogSync(pathname: string, hasItems: boolean, syncWithCatalog: (catalog: Product[]) => void) {
+export function useCartCatalogSync(
+  pathname: string,
+  hasItems: boolean,
+  syncWithCatalog: (catalog: Product[]) => void,
+  skip = false,
+) {
   useEffect(() => {
-    if (!hasItems) return;
+    if (!hasItems || skip) return;
     let cancelled = false;
 
     void (async () => {
@@ -17,5 +22,5 @@ export function useCartCatalogSync(pathname: string, hasItems: boolean, syncWith
     return () => {
       cancelled = true;
     };
-  }, [pathname, hasItems, syncWithCatalog]);
+  }, [pathname, hasItems, syncWithCatalog, skip]);
 }

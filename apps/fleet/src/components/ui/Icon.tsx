@@ -118,24 +118,3 @@ export function SettingsIcon(props: IconProps) {
     </IconBase>
   );
 }
-
-export function RocketIcon(props: IconProps) {
-  return (
-    <IconBase {...props}>
-      <path d="M14.5 4.5c2.5-2.5 5.5-2 5.5-2s.5 3-2 5.5L13 13l-2-2 3.5-6.5Z" />
-      <path d="m11 13-3 3" />
-      <path d="m8 16-3 1 1-3" />
-      <path d="M13 7 8 6 5 9l6 2" />
-      <circle cx="16.5" cy="7.5" r="1" />
-    </IconBase>
-  );
-}
-
-export function FlagIcon(props: IconProps) {
-  return (
-    <IconBase {...props}>
-      <path d="M5 21V4" />
-      <path d="M5 5c4-3 6 3 14 0v9c-8 3-10-3-14 0" />
-    </IconBase>
-  );
-}

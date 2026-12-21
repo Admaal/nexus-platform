@@ -8,7 +8,7 @@ import { OTLPTraceExporter } from "@opentelemetry/exporter-trace-otlp-proto";
 import { BatchSpanProcessor, TracerProvider } from "@opentelemetry/sdk-trace";
 import type { Telemetry } from "ai";
 import { formatTraceparent } from "../../../packages/domain/src/traceparent.ts";
-import { type OtlpConfig, otlpConfig } from "../_shared/otel.ts";
+import { createOtlpFlush, type OtlpConfig, otlpConfig } from "../_shared/otel.ts";
 
 export { type OtlpConfig, otlpConfig };
 
@@ -27,8 +27,6 @@ export interface TurnTelemetry {
   readonly getTraceparent?: () => string | null;
   readonly recordTtft?: (ms: number) => void;
 }
-
-const FLUSH_TIMEOUT_MS = 3_000;
 
 export async function sessionHash(chatId: string, salt: string): Promise<string> {
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`${salt}:chat:${chatId}`));
@@ -112,18 +110,6 @@ export function startTelemetry(config: OtlpConfig, log: (msg: string, fields: Re
     forTurn(context: TraceContext): TurnTelemetry {
       return createTurnTelemetry(tracer, context);
     },
-    async flush(): Promise<void> {
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      const timeout = new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(new Error("timeout")), FLUSH_TIMEOUT_MS);
-      });
-      try {
-        await Promise.race([provider.forceFlush(), timeout]);
-      } catch (error) {
-        log("otel.export", { error: error instanceof Error ? error.message : "unknown" });
-      } finally {
-        clearTimeout(timer);
-      }
-    },
+    flush: createOtlpFlush(provider, log),
   };
 }

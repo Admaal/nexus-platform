@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { LatLon } from "../types";
-import { nextPointIndex } from "./route";
+import { getRoutePoints, nextPointIndex } from "./route";
 
 const points: LatLon[] = [
   [39.0, -4.0],
@@ -20,5 +20,14 @@ describe("nextPointIndex", () => {
 
   it("AC-10: si ya está en destino reenvía el último punto", () => {
     expect(nextPointIndex(points, { lat: 38.0, lon: -4.0 })).toBe(2);
+  });
+});
+
+describe("getRoutePoints", () => {
+  it("cachea los puntos de la ruta para no reconstruir el array en cada ping", () => {
+    const first = getRoutePoints();
+    const second = getRoutePoints();
+    expect(first.length).toBeGreaterThan(0);
+    expect(second).toBe(first);
   });
 });

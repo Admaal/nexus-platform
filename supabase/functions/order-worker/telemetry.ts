@@ -5,11 +5,9 @@ import { type Context, ROOT_CONTEXT, SpanKind, SpanStatusCode, trace, type Trace
 import { OTLPTraceExporter } from "@opentelemetry/exporter-trace-otlp-proto";
 import { BatchSpanProcessor, TracerProvider } from "@opentelemetry/sdk-trace";
 import { parseTraceparent } from "../../../packages/domain/src/traceparent.ts";
-import { type OtlpConfig, otlpConfig } from "../_shared/otel.ts";
+import { createOtlpFlush, type OtlpConfig, otlpConfig } from "../_shared/otel.ts";
 
 export { type OtlpConfig, otlpConfig };
-
-const FLUSH_TIMEOUT_MS = 3_000;
 
 export function parentContextFromTraceparent(traceparent: unknown): Context {
   const parsed = parseTraceparent(traceparent);
@@ -95,18 +93,6 @@ export function startWorkerTelemetry(
   });
   return {
     ...createWorkerTracer(provider.getTracer("order-worker")),
-    async flush(): Promise<void> {
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      const timeout = new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(new Error("timeout")), FLUSH_TIMEOUT_MS);
-      });
-      try {
-        await Promise.race([provider.forceFlush(), timeout]);
-      } catch (error) {
-        log("otel.export", { error: error instanceof Error ? error.message : "unknown" });
-      } finally {
-        clearTimeout(timer);
-      }
-    },
+    flush: createOtlpFlush(provider, log),
   };
 }

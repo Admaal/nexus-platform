@@ -14,7 +14,7 @@ PROJECT_REF=<project-ref> ORDER_WORKER_SECRET=... SENDER_EMAIL=... BREVO_API_KEY
 
 (En PowerShell: `scripts/setup-supabase-secrets.ps1` con los mismos valores como parámetros.)
 
-El script ejecuta `supabase secrets set`, despliega `order-worker` y `telemetry-ingest` con `--no-verify-jwt` y aplica las migraciones con `supabase db push --linked`.
+El script ejecuta `supabase secrets set`, despliega las Edge Functions (`order-worker`, `telemetry-ingest`, `stripe-webhook` con `--no-verify-jwt`; `create-checkout` y `support-agent` con JWT) y aplica las migraciones con `supabase db push --linked`.
 
 ### Vault: despertar al worker
 
@@ -141,7 +141,7 @@ Sin esas dos claves no hay trazas y el asistente funciona igual. Para apagarlas,
 
 - `supabase test db` contra una copia local de las mismas migraciones.
 - Hacer un pedido, pagarlo y comprobar que la línea temporal llega a «Envío en marcha».
-- `select * from cron.job` debe listar `order-worker-sweep`, `telemetry-rate-cleanup` y `data-retention`.
+- `select * from cron.job` debe listar `order-worker-sweep`, `telemetry-rate-cleanup`, `data-retention` y `agent-retention`.
 - Políticas de Storage del proyecto remoto: la consulta siguiente debe devolver solo `Leer facturas propias` (`SELECT`). Los tests locales no ven lo que exista solo en remoto.
 
 ```sql
@@ -178,6 +178,7 @@ La migración `20261130230000` va **antes** que el panel de flota nuevo: sin `ge
 | `VITE_SUPABASE_URL` | `https://<project-ref>.supabase.co` |
 | `VITE_SUPABASE_ANON_KEY` | Clave anónima del proyecto |
 | `VITE_FLEET_URL` | URL de producción de fleet |
+| `VITE_TURNSTILE_SITE_KEY` | Sitekey pública de Cloudflare Turnstile para el asistente (opcional en local) |
 
 ## 3. Fleet (Vercel)
 

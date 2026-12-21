@@ -17,10 +17,6 @@ export const PRODUCT_IMAGE_ASSETS: Record<string, { src: string; srcSet: string 
   default: productAsset("default"),
 };
 
-export const PRODUCT_IMAGES = Object.fromEntries(
-  Object.entries(PRODUCT_IMAGE_ASSETS).map(([key, asset]) => [key, asset.src]),
-);
-
 const PRODUCT_MATCHERS: readonly (readonly [string, string])[] = [
   ["teclado", "teclado"],
   ["monitor", "monitor"],
@@ -38,17 +34,6 @@ const PRODUCT_MATCHERS: readonly (readonly [string, string])[] = [
 
 const DEFAULT_ASSET = productAsset("default");
 
-export const ORDER_STATUS = {
-  AWAITING_PAYMENT: "AWAITING_PAYMENT",
-  PENDING: "PENDING",
-  PROCESSING: "PROCESSING",
-  COMPLETED: "COMPLETED",
-  FAILED: "FAILED",
-  CANCELLED: "CANCELLED",
-  REFUNDING: "REFUNDING",
-  REFUNDED: "REFUNDED",
-};
-
 export const getProductImageAsset = (name = "") => {
   const lower = name.toLowerCase();
   for (const [matcher, assetKey] of PRODUCT_MATCHERS) {
@@ -57,8 +42,6 @@ export const getProductImageAsset = (name = "") => {
   }
   return DEFAULT_ASSET;
 };
-
-export const getProductImage = (name = "") => getProductImageAsset(name).src;
 
 export const getProductImageSources = (name = "") => ({
   ...getProductImageAsset(name),

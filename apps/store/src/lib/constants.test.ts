@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import {
   PRODUCT_IMAGE_ASSETS,
-  getProductImage,
+  getProductImageAsset,
   getProductImageSources,
 } from "./constants";
 
@@ -15,10 +15,10 @@ const imageDirectory = fileURLToPath(
 
 describe("catálogo de imágenes / AC-05 y AC-06", () => {
   it("resuelve productos conocidos y desconocidos a assets locales WebP", () => {
-    expect(getProductImage("Monitor UltraWide")).toBe(
+    expect(getProductImageAsset("Monitor UltraWide").src).toBe(
       "/images/products/monitor-640.webp",
     );
-    expect(getProductImage("Producto no catalogado")).toBe(
+    expect(getProductImageAsset("Producto no catalogado").src).toBe(
       "/images/products/default-640.webp",
     );
 

@@ -14,11 +14,15 @@ export function nextPointIndex(points: LatLon[], last: { lat: number; lon: numbe
   return Math.min(nearest + 1, points.length - 1);
 }
 
-/** Puntos de la ruta Toledo → Peligros como [lat, lon]. */
+let cachedRoutePoints: LatLon[] | null = null;
+
+/** Puntos de la ruta Toledo → Peligros como [lat, lon] (cacheados tras la primera lectura). */
 export function getRoutePoints(): LatLon[] {
+  if (cachedRoutePoints) return cachedRoutePoints;
   const coordinates = rutaData.features[0]?.geometry.coordinates ?? [];
-  return coordinates.flatMap((point): LatLon[] => {
+  cachedRoutePoints = coordinates.flatMap((point): LatLon[] => {
     const [lon, lat] = point;
     return lon === undefined || lat === undefined ? [] : [[lat, lon]];
   });
+  return cachedRoutePoints;
 }

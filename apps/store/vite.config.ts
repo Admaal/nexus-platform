@@ -13,6 +13,10 @@ export default defineConfig({
       output: {
         manualChunks(id) {
           if (id.includes('node_modules')) {
+            // Dejamos zod y react-hook-form fuera del bundle inicial de "/".
+            if (id.includes('zod') || id.includes('react-hook-form') || id.includes('@hookform')) {
+              return 'checkout-forms';
+            }
             return 'vendor';
           }
         }
