@@ -71,6 +71,8 @@ jobs:
             VALUES ('00000000-0000-4000-8000-000000000099', '00000000-0000-4000-8000-000000000098', 'cancel_order', 'awaiting_approval', 34999, now() + interval '15 minutes', now(), '00-0123456789abcdef0123456789abcdef-0123456789abcdef-01');
           "
           # Bajada en orden inverso comprobando cada estado tras su reversión.
+          run_sql supabase/rollbacks/20261221160000_realtime_shipments.down.sql
+          run_sql supabase/rollbacks/20261221160000_realtime_shipments.verify.sql
           run_sql supabase/rollbacks/20261221140000_db_hardening_2.down.sql
           run_sql supabase/rollbacks/20261221140000_db_hardening_2.verify.sql
           run_sql supabase/rollbacks/20261221100000_db_hardening.down.sql
@@ -105,6 +107,7 @@ jobs:
           run_sql supabase/migrations/20261218120000_traceparent_propagation.sql
           run_sql supabase/migrations/20261221100000_db_hardening.sql
           run_sql supabase/migrations/20261221140000_db_hardening_2.sql
+          run_sql supabase/migrations/20261221160000_realtime_shipments.sql
           supabase test db
 
   e2e:

@@ -99,19 +99,24 @@ export function useOrders() {
         )
         .on(
           "postgres_changes",
-          { event: "UPDATE", schema: "public", table: "shipments" },
-          () => void fetchOrders()
-        )
-        .on(
-          "postgres_changes",
           { event: "INSERT", schema: "public", table: "order_event_steps" },
           () => void fetchSteps()
+        )
+        .subscribe();
+
+      const shipmentsChannel = supabase
+        .channel("public:shipments")
+        .on(
+          "postgres_changes",
+          { event: "UPDATE", schema: "public", table: "shipments" },
+          () => void fetchOrders()
         )
         .subscribe();
 
       return () => {
         isMounted.current = false;
         void supabase.removeChannel(channel);
+        void supabase.removeChannel(shipmentsChannel);
       };
     }
 
