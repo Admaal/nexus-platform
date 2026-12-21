@@ -30,4 +30,10 @@ describe("Navbar", () => {
     expect(screen.queryByRole("button", { name: "Ayuda" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /asistente/i })).not.toBeInTheDocument();
   });
+
+  it("el botón de pedidos mantiene aria-label para pantallas estrechas donde se oculta el texto", () => {
+    renderNavbar();
+    const button = screen.getByRole("button", { name: "Pedidos" });
+    expect(button).toHaveAttribute("aria-label", "Pedidos");
+  });
 });

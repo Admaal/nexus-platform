@@ -259,4 +259,31 @@ describe("SupportChatPanel", () => {
     await vi.waitFor(() => expect(screen.queryByText("Comprobando que no eres un bot…")).not.toBeInTheDocument());
     expect(c.send).not.toHaveBeenCalled();
   });
+
+  it("no cierra el panel con Escape si hay un cajón modal abierto encima", async () => {
+    const onClose = vi.fn();
+    render(
+      <>
+        <aside role="dialog" aria-modal="true" aria-label="Tu carrito">Carrito</aside>
+        <SupportChatPanel isOpen onClose={onClose} chat={chat()} />
+      </>,
+    );
+
+    await userEvent.keyboard("{Escape}");
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it("al salir de «Tus chats» devuelve el foco al campo de texto", async () => {
+    const c = chat({
+      activeChatId: "a",
+      chats: [{ id: "a", title: "Consulta", createdAt: "2026-12-14T10:00:00Z" }],
+    });
+    render(<SupportChatPanel isOpen onClose={vi.fn()} chat={c} />);
+
+    const toggle = screen.getByRole("button", { name: "Tus chats" });
+    await userEvent.click(toggle);
+    await userEvent.click(toggle);
+
+    expect(screen.getByLabelText("Tu mensaje")).toHaveFocus();
+  });
 });

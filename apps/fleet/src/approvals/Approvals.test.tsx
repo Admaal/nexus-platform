@@ -93,11 +93,11 @@ describe("Aprobaciones", () => {
     expect((await screen.findByRole("alert")).textContent).toBe("Correo o contraseña incorrectos.");
   });
 
-  it("una cuenta que no es de operador ve el aviso y no la cola", async () => {
+  it("una cuenta que no es de operador ve el aviso con role=alert y no la cola", async () => {
     fake.operator = false;
     render(<Approvals />);
 
-    expect(await screen.findByText("Esta cuenta no es de operador.")).toBeTruthy();
+    expect((await screen.findByRole("alert")).textContent).toBe("Esta cuenta no es de operador.");
     expect(fake.rpc).not.toHaveBeenCalledWith("list_pending_approvals");
   });
 
@@ -203,5 +203,40 @@ describe("Aprobaciones", () => {
 
     expect(await screen.findByText("3F2A9C1E")).toBeTruthy();
     expect(screen.getByText("—")).toBeTruthy();
+  });
+
+  it("una recarga obsoleta no resucita una fila ya decidida y deshabilita Recargar mientras decide", async () => {
+    let resolveReload: ((v: { data: unknown[]; error: null }) => void) | undefined;
+    let resolveDecide: ((v: { data: string; error: null }) => void) | undefined;
+    let listCalls = 0;
+    fake.rpc = vi.fn((name: string) => {
+      if (name === "is_operator") return Promise.resolve({ data: true, error: null });
+      if (name === "list_pending_approvals") {
+        listCalls += 1;
+        if (listCalls === 1) return Promise.resolve({ data: [ROW], error: null });
+        return new Promise((resolve) => { resolveReload = resolve; });
+      }
+      if (name === "decide_agent_approval") {
+        return new Promise((resolve) => { resolveDecide = resolve; });
+      }
+      return Promise.resolve({ data: null, error: null });
+    });
+
+    render(<Approvals />);
+    const approveBtn = await screen.findByRole("button", { name: "Aprobar el reembolso del pedido 3F2A9C1E" });
+    const reloadBtn = screen.getByRole("button", { name: "Recargar" });
+
+    // Inicia una recarga lenta
+    fireEvent.click(reloadBtn);
+    expect((approveBtn as HTMLButtonElement).disabled).toBe(true);
+    // Resuelve la recarga para luego iniciar decisión y comprobar que Recargar se bloquea durante decide
+    resolveReload?.({ data: [ROW], error: null });
+    await waitFor(() => expect((approveBtn as HTMLButtonElement).disabled).toBe(false));
+
+    // Inicia decisión y verifica que Recargar queda deshabilitado mientras decide
+    fireEvent.click(approveBtn);
+    expect((reloadBtn as HTMLButtonElement).disabled).toBe(true);
+    resolveDecide?.({ data: "cancel-and-refund", error: null });
+    await waitFor(() => expect(screen.queryByText("3F2A9C1E")).toBeNull());
   });
 });

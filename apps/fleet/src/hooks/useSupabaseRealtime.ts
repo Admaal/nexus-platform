@@ -42,6 +42,7 @@ export function useSupabaseRealtime(addLog: AddLog, trackingId: string | null) {
   // Posición guardada en el servidor: se aplica al abrir y al entregarse, por si en vivo no llegó.
   const showPosition = useCallback(({ lat, lon }: { lat: number; lon: number }) => {
     setLastPosition({ lat, lon, isDeviated: false });
+    setIsDeviated(false);
   }, []);
 
   const resetPosition = () => {

@@ -170,12 +170,15 @@ export function useSupportChat({ onOrdersChanged }: { onOrdersChanged?: () => un
       });
       if (controller.signal.aborted) return;
       if (invokeError || !data) {
-        setError(agentErrorMessage(invokeError ? await errorCode(invokeError) : "AGENT_FAILED"));
+        const code = invokeError ? await errorCode(invokeError) : "AGENT_FAILED";
+        if (controller.signal.aborted) return;
+        setError(agentErrorMessage(code));
         return;
       }
 
       if (data instanceof Response && data.body) {
         let contentAcc = "";
+        let settled = false;
         const proposalCards: ProposalCard[] = [];
         const addProposal = (p: AgentProposal) => {
           if (!proposalCards.some((existing) => existing.id === p.id)) {
@@ -201,18 +204,28 @@ export function useSupportChat({ onOrdersChanged }: { onOrdersChanged?: () => un
             upsertAssistant(snapshot());
           },
           onDone(donePayload) {
+            settled = true;
             contentAcc = donePayload.reply;
             for (const p of donePayload.proposals) addProposal(p);
             upsertAssistant(snapshot());
           },
           onError(code) {
+            settled = true;
             setError(agentErrorMessage(code));
           },
         });
+        if (!settled && !controller.signal.aborted) {
+          setError(agentErrorMessage("AGENT_FAILED"));
+        }
         return;
       }
 
-      const reply = data as { chatId?: string; reply: string; proposals?: AgentProposal[] };
+      const reply = data as { chatId?: string; reply?: unknown; proposals?: AgentProposal[] };
+      if (typeof reply.reply !== "string") {
+        setError(agentErrorMessage("AGENT_FAILED"));
+        return;
+      }
+      const replyText = reply.reply;
       const proposals = Array.isArray(reply.proposals) ? reply.proposals : [];
       patchChat(chatId, (c) => {
         const serverId = reply.chatId ?? c.serverId;
@@ -223,7 +236,7 @@ export function useSupportChat({ onOrdersChanged }: { onOrdersChanged?: () => un
             ...c.messages,
             {
               role: "assistant",
-              content: reply.reply,
+              content: replyText,
               ...(proposals.length ? { proposals: proposals.map((p) => ({ ...p, state: "open" as const })) } : {}),
             },
           ],

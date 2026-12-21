@@ -171,4 +171,20 @@ describe("OrderCard", () => {
     expect(link).toHaveAttribute("rel", "noopener noreferrer");
     expect(link.getAttribute("href")).toContain("tracking_id=id%26evil%3D1");
   });
+
+  it("muestra estado de carga y error si falla al abrir la factura", async () => {
+    let finish: (value: { error: { message: string } }) => void = () => undefined;
+    const onOpenInvoice = vi.fn(
+      () => new Promise<{ error: { message: string } }>((resolve) => { finish = resolve; }),
+    );
+    const order: Order = { ...baseOrder, status: "COMPLETED", invoice_path: "u1/o.pdf" };
+    render(<OrderCard order={order} onOpenInvoice={onOpenInvoice} />);
+
+    await userEvent.click(screen.getByRole("button", { name: /Descargar Factura PDF/ }));
+    expect(screen.getByRole("button", { name: /Abriendo factura/ })).toBeDisabled();
+
+    finish({ error: { message: "No se pudo abrir la factura. Inténtalo de nuevo." } });
+    expect(await screen.findByText("No se pudo abrir la factura. Inténtalo de nuevo.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Descargar Factura PDF/ })).toBeEnabled();
+  });
 });

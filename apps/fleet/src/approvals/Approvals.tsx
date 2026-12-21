@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { AGENT_LIMITS } from "@nexus/domain";
 import { getSupabase } from "../lib/supabase";
 import { useOperatorSession } from "./useOperatorSession";
@@ -83,6 +83,7 @@ function PendingList() {
   const [busyId, setBusyId] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const requestSeqRef = useRef(0);
 
   const apply = useCallback((data: unknown, failed: boolean) => {
     if (failed) {
@@ -94,13 +95,14 @@ function PendingList() {
   }, []);
 
   const load = async () => {
-    if (reloading) return;
+    if (reloading || busyId !== null) return;
+    const seq = ++requestSeqRef.current;
     setReloading(true);
     try {
       const { data, error: rpcError } = await getSupabase().rpc("list_pending_approvals");
-      apply(data, rpcError !== null);
+      if (seq === requestSeqRef.current) apply(data, rpcError !== null);
     } catch {
-      apply(null, true);
+      if (seq === requestSeqRef.current) apply(null, true);
     } finally {
       setReloading(false);
     }
@@ -108,12 +110,13 @@ function PendingList() {
 
   useEffect(() => {
     let alive = true;
+    const seq = ++requestSeqRef.current;
     void Promise.resolve(getSupabase().rpc("list_pending_approvals"))
       .then(({ data, error: rpcError }) => {
-        if (alive) apply(data, rpcError !== null);
+        if (alive && seq === requestSeqRef.current) apply(data, rpcError !== null);
       })
       .catch(() => {
-        if (alive) apply(null, true);
+        if (alive && seq === requestSeqRef.current) apply(null, true);
       });
     return () => {
       alive = false;
@@ -121,6 +124,8 @@ function PendingList() {
   }, [apply]);
 
   const decide = async (row: PendingApproval, approve: boolean) => {
+    if (busyId !== null || reloading) return;
+    requestSeqRef.current += 1;
     setBusyId(row.proposal_id);
     setError(null);
     try {
@@ -132,6 +137,7 @@ function PendingList() {
         setError("No se pudo guardar la decisión. Inténtalo de nuevo.");
         return;
       }
+      requestSeqRef.current += 1;
       setRows((current) => current?.filter((r) => r.proposal_id !== row.proposal_id) ?? null);
       setNotice(decisionMessage(row.order_ref, String(data)));
     } catch {
@@ -147,7 +153,7 @@ function PendingList() {
         <p className="approvals__count">
           {rows === null ? "Cargando…" : rows.length === 0 ? "No hay reembolsos esperando." : `${rows.length} esperando decisión`}
         </p>
-        <button type="button" className="btn-secondary enabled" disabled={reloading} onClick={() => void load()}>Recargar</button>
+        <button type="button" className="btn-secondary enabled" disabled={reloading || busyId !== null} onClick={() => void load()}>Recargar</button>
       </div>
       <p role="status" className="approvals__notice">{notice}</p>
       {error && <p role="alert" className="approvals__error">{error}</p>}
@@ -175,7 +181,7 @@ function PendingList() {
                     <button
                       type="button"
                       className="btn-primary btn-start"
-                      disabled={busyId !== null}
+                      disabled={busyId !== null || reloading}
                       aria-label={`Aprobar el reembolso del pedido ${row.order_ref}`}
                       onClick={() => void decide(row, true)}
                     >
@@ -184,7 +190,7 @@ function PendingList() {
                     <button
                       type="button"
                       className="btn-secondary enabled"
-                      disabled={busyId !== null}
+                      disabled={busyId !== null || reloading}
                       aria-label={`Rechazar el reembolso del pedido ${row.order_ref}`}
                       onClick={() => void decide(row, false)}
                     >
@@ -216,7 +222,7 @@ export function Approvals() {
       <p className="approvals__lead">Reembolsos de más de {APPROVAL_THRESHOLD_EUROS} € que el asistente propuso y la persona confirmó.</p>
       {session.state === "loading" && <p className="approvals__count">Cargando…</p>}
       {session.state === "signed-out" && <SignInForm onSignIn={signIn} />}
-      {session.state === "not-operator" && <p className="approvals__error">Esta cuenta no es de operador.</p>}
+      {session.state === "not-operator" && <p role="alert" className="approvals__error">Esta cuenta no es de operador.</p>}
       {session.state === "operator" && <PendingList />}
     </main>
   );

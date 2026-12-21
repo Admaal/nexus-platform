@@ -91,12 +91,12 @@ export function CheckoutPage({ cart, orders }: { cart: Cart; orders: Orders }) {
     return (
       <div className="page">
         <Navbar itemCount={0} onCartOpen={() => setCartOpen(true)} onOrdersOpen={() => setOrdersOpen(true)} />
-        <div className="container checkout-empty">
+        <main className="container checkout-empty">
           <CartIcon className="checkout-empty__icon" />
-          <h2>Tu carrito está vacío</h2>
+          <h1>Tu carrito está vacío</h1>
           {cart.notice && <p className="cart-notice" role="status">{cart.notice}</p>}
           <Button variant="primary" onClick={() => navigate("/")}>Volver a la tienda</Button>
-        </div>
+        </main>
         <CartDrawer
           isOpen={cartOpen}
           onClose={() => setCartOpen(false)}

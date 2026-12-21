@@ -207,4 +207,35 @@ describe("useSimulation: un solo bucle de envío", () => {
     expect(result.current.isFinished).toBe(true);
     expect(result.current.isSimulating).toBe(false);
   });
+
+  it("no reintenta errores permanentes HTTP 404 (solo 1 intento por punto)", async () => {
+    respond = () => new Response("Not Found", { status: 404 });
+    const { result } = setup();
+    act(() => void result.current.startSimulation(route.length - 1));
+    await advance(5000);
+
+    expect(sent).toEqual([route.at(-1)]);
+  });
+
+  it("stopSimulation aborta inmediatamente una petición colgada en vuelo", async () => {
+    let aborted = false;
+    vi.stubGlobal("fetch", (_url: string, init: RequestInit) => {
+      const { location } = JSON.parse(String(init.body)) as { location: { lat: number; lon: number } };
+      sent.push([location.lat, location.lon]);
+      return new Promise<Response>((_resolve, reject) => {
+        init.signal?.addEventListener("abort", () => {
+          aborted = true;
+          reject(new DOMException("Aborted", "AbortError"));
+        });
+      });
+    });
+
+    const { result } = setup();
+    act(() => void result.current.toggleSimulation());
+    await advance(100);
+    expect(aborted).toBe(false);
+
+    act(() => void result.current.stopSimulation());
+    expect(aborted).toBe(true);
+  });
 });

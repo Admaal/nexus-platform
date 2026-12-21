@@ -170,4 +170,24 @@ describe("seguimiento de un pedido", () => {
     expect(total).toBeGreaterThan(0);
     expect(sent.length).toBe(total);
   });
+
+  it("expone landmark <main> y atributos accesibles en el menú de administrador (Escape cierra el cajón)", async () => {
+    window.history.replaceState({}, "", "/");
+    render(<App />);
+
+    expect(screen.getByRole("main")).toBeTruthy();
+    const toggle = screen.getByRole("button", { name: "Abrir menú" });
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(toggle.getAttribute("aria-controls")).toBe("fleet-sidebar");
+
+    await act(async () => {
+      toggle.click();
+    });
+    expect(document.getElementById("fleet-sidebar")?.className).toContain("open");
+
+    await act(async () => {
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    });
+    expect(document.getElementById("fleet-sidebar")?.className).not.toContain("open");
+  });
 });

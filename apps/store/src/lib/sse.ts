@@ -35,12 +35,14 @@ export async function consumeSse<P = SseProposal>(
       else if (line.startsWith("data:")) dataLines.push(line.slice(5).trim());
     }
     if (dataLines.length === 0) return;
-    let payload: Record<string, unknown>;
+    let parsed: unknown;
     try {
-      payload = JSON.parse(dataLines.join("\n")) as Record<string, unknown>;
+      parsed = JSON.parse(dataLines.join("\n"));
     } catch {
       return;
     }
+    if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) return;
+    const payload = parsed as Record<string, unknown>;
     if (event === "meta" && typeof payload.chatId === "string") handlers.onMeta(payload.chatId);
     else if (event === "delta" && typeof payload.text === "string") handlers.onDelta(payload.text);
     else if (event === "proposal" && payload.proposal && typeof payload.proposal === "object") {
