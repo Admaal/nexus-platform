@@ -39,10 +39,17 @@
     "@opentelemetry/exporter-trace-otlp-proto": "0.223.2",
     "@opentelemetry/sdk-trace": "2.12.1",
     "@playwright/test": "^1.65.2",
+    "@stryker-mutator/core": "^10.2.0",
+    "@stryker-mutator/typescript-checker": "^10.2.0",
+    "@stryker-mutator/vitest-runner": "^10.2.0",
     "@supabase/supabase-js": "^2.120.0",
     "ai": "^7.1.5",
     "pdf-lib": "^1.17.1",
     "stripe": "^23.3.0",
     "zod": "^4.6.7"
+  },
+  "overrides": {
+    "minimatch": "^11.0.8",
+    "qs": "^6.16.1"
   }
 }

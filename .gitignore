@@ -6,6 +6,8 @@ docs/specs/
 docs/performance/
 # Kit de trabajo privado: no se publica.
 .cursor/
+.claude/
+.hallmark/
 AGENTS.md
 scripts/gates*.ps1
 scripts/run-gate-tests.ps1
