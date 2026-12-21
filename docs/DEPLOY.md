@@ -18,14 +18,14 @@ El script ejecuta `supabase secrets set`, despliega las Edge Functions (`order-w
 
 ### Vault: despertar al worker
 
-`place_order` avisa al worker con `pg_net` y un barrido de `pg_cron` lo recoge cada minuto. Ambos leen estos secretos de Vault; créalos **una vez** en el SQL Editor:
+`confirm_order_payment`, `request_order_processing` y `request_refund` avisan al worker con `pg_net`, y el barrido condicional de `pg_cron` (`order-worker-sweep` → `sweep_order_worker()`) lo recoge cada minuto si hay eventos pendientes. Ambos leen estos secretos de Vault; créalos **una vez** en el SQL Editor:
 
 ```sql
 SELECT vault.create_secret('<mismo valor que ORDER_WORKER_SECRET>', 'ORDER_WORKER_SECRET', 'API key del order-worker');
 SELECT vault.create_secret('https://<project-ref>.supabase.co/functions/v1/order-worker', 'ORDER_WORKER_URL', 'URL del order-worker');
 ```
 
-Sin ellos el sistema sigue funcionando, pero la latencia pasa a ser la del barrido (hasta un minuto) y la base de datos solo emite un aviso.
+Sin ellos el worker **no despierta automáticamente** (ni al confirmar pagos ni en el barrido de `pg_cron`); habría que invocar `order-worker` a mano con `X-API-Key`.
 
 ### Correo en la demo pública
 

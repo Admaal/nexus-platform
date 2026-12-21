@@ -3,10 +3,10 @@
 
 import { z } from "zod";
 import { type AgentMessage, checkAgentInput } from "../../../packages/domain/src/agent.ts";
-import { clientIp, sha256Hex } from "../_shared/http.ts";
+import { clientIp, redact, sha256Hex } from "../_shared/http.ts";
 import { AgentBusyError, type AgentTurn, type Proposal, type ToolTrace } from "./agent.ts";
 
-export { clientIp };
+export { clientIp, redact };
 
 export interface AuditRow {
   turnId: string;
@@ -72,16 +72,6 @@ export function formatSseEvent(event: string, data: unknown): Uint8Array {
 /** Clave de pruebas de Cloudflare Turnstile que siempre aprueba: prohibida fuera de modo fake. */
 const DUMMY_TURNSTILE_SECRET = "1x0000000000000000000000000000000AA";
 
-/** Redacta secretos y credenciales que nunca deben llegar a logs ni a la auditoría. */
-export function redact(text: string): string {
-  return text
-    .replace(/AIza[0-9A-Za-z_-]{10,}/g, "[redacted]")
-    .replace(/\b(sk|rk)_(test|live)_[0-9A-Za-z]{8,}/g, "[redacted]")
-    .replace(/\beyJ[0-9A-Za-z_-]{10,}\.[0-9A-Za-z_-]{10,}\.[0-9A-Za-z_-]{10,}\b/g, "[redacted]")
-    .replace(/\bBearer\s+[0-9A-Za-z._~+/=-]{8,}/gi, "Bearer [redacted]")
-    .replace(/\bBasic\s+[0-9A-Za-z+/=]{8,}/gi, "Basic [redacted]");
-}
-
 export interface TurnstileVerifyParams {
   readonly token: string;
   readonly ip: string | null;
@@ -101,15 +91,22 @@ export async function verifyTurnstileToken({
   fetcher = fetch,
   log,
 }: TurnstileVerifyParams): Promise<boolean> {
-  if (!fake && secret === DUMMY_TURNSTILE_SECRET) {
+  const trimmedSecret = secret.trim();
+  const trimmedHost = expectedHostname?.trim().toLowerCase() ?? "";
+  if (!trimmedSecret || (!fake && trimmedSecret === DUMMY_TURNSTILE_SECRET)) {
     log("error", "agent.turnstile_dummy_secret");
+    return false;
+  }
+  // En producción (!fake) exigimos un hostname público configurado (fail-closed, nunca localhost/null).
+  if (!fake && (!trimmedHost || trimmedHost === "localhost" || trimmedHost === "127.0.0.1")) {
+    log("error", "agent.turnstile_missing_hostname");
     return false;
   }
   try {
     const res = await fetcher("https://challenges.cloudflare.com/turnstile/v0/siteverify", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ secret, response: token, ...(ip ? { remoteip: ip } : {}) }),
+      body: JSON.stringify({ secret: trimmedSecret, response: token, ...(ip ? { remoteip: ip } : {}) }),
       signal: AbortSignal.timeout(5_000),
     });
     if (!res.ok) {
@@ -121,13 +118,7 @@ export async function verifyTurnstileToken({
       log("warn", "agent.turnstile", { codes: result["error-codes"] ?? [] });
       return false;
     }
-    if (
-      !fake &&
-      expectedHostname &&
-      expectedHostname !== "localhost" &&
-      expectedHostname !== "127.0.0.1" &&
-      result.hostname?.toLowerCase() !== expectedHostname.toLowerCase()
-    ) {
+    if (!fake && result.hostname?.toLowerCase() !== trimmedHost) {
       log("warn", "agent.turnstile_hostname_mismatch", { got: result.hostname ?? null });
       return false;
     }
@@ -268,14 +259,17 @@ export async function handleAgentStreamRequest(
           inputTokens: turn.usage.inputTokens,
           outputTokens: turn.usage.outputTokens,
           durationMs: deps.now() - prep.started,
+        }).catch((auditErr: unknown) => {
+          deps.log("error", "agent.audit_failed", {
+            turnId: prep.turnId,
+            error: redact(auditErr instanceof Error ? auditErr.message : String(auditErr)),
+          });
         });
         deps.log("info", "agent.turn", { turnId: prep.turnId, tools: turn.toolCalls.map((t) => t.name), stream: true });
         push("done", { reply: turn.reply, proposals: turn.proposals });
       } catch (error) {
-        const isAbort = streamAbort.signal.aborted
-          || (error instanceof DOMException && error.name === "AbortError")
-          || (error instanceof Error && error.name === "AbortError");
-        if (isAbort) {
+        const isClientAbort = streamAbort.signal.aborted;
+        if (isClientAbort) {
           deps.log("info", "agent.aborted", { turnId: prep.turnId, stream: true });
         } else {
           const message = redact(error instanceof Error ? error.message : String(error));
@@ -292,7 +286,7 @@ export async function handleAgentStreamRequest(
           outputTokens: null,
           durationMs: deps.now() - prep.started,
         }).catch(() => undefined);
-        if (!isAbort) {
+        if (!isClientAbort) {
           push("error", { error: error instanceof AgentBusyError ? "AGENT_BUSY" : "AGENT_FAILED" });
         }
       } finally {
@@ -338,6 +332,11 @@ async function runAndAudit(
       inputTokens: turn.usage.inputTokens,
       outputTokens: turn.usage.outputTokens,
       durationMs: deps.now() - started,
+    }).catch((auditErr: unknown) => {
+      deps.log("error", "agent.audit_failed", {
+        turnId: quota.turnId,
+        error: redact(auditErr instanceof Error ? auditErr.message : String(auditErr)),
+      });
     });
     deps.log("info", "agent.turn", { turnId: quota.turnId, tools: turn.toolCalls.map((t) => t.name) });
     return { status: 200, body: { chatId, reply: turn.reply, proposals: turn.proposals } };

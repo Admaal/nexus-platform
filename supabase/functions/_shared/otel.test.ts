@@ -40,4 +40,30 @@ describe("createOtlpFlush", () => {
       vi.useRealTimers();
     }
   });
+
+  it("no genera unhandledrejection si forceFlush rechaza después de vencer el timeout", async () => {
+    vi.useFakeTimers();
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown) => unhandled.push(reason);
+    process.on("unhandledRejection", onUnhandled);
+    try {
+      let rejectLater!: (err: Error) => void;
+      const forceFlush = vi.fn(() => new Promise<void>((_res, rej) => { rejectLater = rej; }));
+      const log = vi.fn();
+      const flush = createOtlpFlush({ forceFlush }, log, 50);
+
+      const pending = flush();
+      await vi.advanceTimersByTimeAsync(50);
+      await pending;
+
+      rejectLater(new Error("late backend failure"));
+      await Promise.resolve();
+      await Promise.resolve();
+
+      expect(unhandled).toEqual([]);
+    } finally {
+      process.off("unhandledRejection", onUnhandled);
+      vi.useRealTimers();
+    }
+  });
 });

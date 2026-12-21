@@ -100,4 +100,55 @@ describe("order-worker/worker", () => {
     });
     fetchSpy.mockRestore();
   });
+
+  it("un payload nulo/corrupto no lanza fuera de try y pasa a DLQ con mensaje seguro", async () => {
+    const deadLetter = vi.fn(async () => ({ error: null }));
+    const deps = makeDeps({ deadLetter });
+
+    const res = await handleQueueMessage({ msg_id: 99, read_ct: 1, payload: null as unknown as QueueMessage["payload"] }, deps);
+    expect(res).toBe("dead-letter");
+    expect(deadLetter).toHaveBeenCalledWith(99, expect.any(Object), "PERMANENT_ERROR", expect.any(String));
+  });
+
+  it("sanitiza el error enviado a worker_dead_letter para no filtrar detalles internos/Brevo al cliente", async () => {
+    const deadLetter = vi.fn<WorkerDeps["deadLetter"]>(async () => ({ error: null }));
+    const deps = makeDeps({
+      processOrder: vi.fn(async () => {
+        throw new StepError("Brevo: HTTP 401 {\"message\":\"Key xkeysib-secret123456 invalid\"}", "permanent");
+      }),
+      deadLetter,
+    });
+
+    const res = await handleQueueMessage(msg(), deps);
+    expect(res).toBe("dead-letter");
+    const dlqErrorText = String(deadLetter.mock.calls[0]?.[3] ?? "");
+    expect(dlqErrorText).not.toContain("xkeysib-secret123456");
+    expect(dlqErrorText).not.toContain("{\"message\"");
+  });
+
+  it("reintenta errores transitorios con backoff exponencial y procesa refund.requested", async () => {
+    const retry = vi.fn(async () => ({ error: null }));
+    const depsRetry = makeDeps({
+      processOrder: vi.fn(async () => {
+        throw new StepError("timeout temporal", "transient");
+      }),
+      retry,
+    });
+    expect(await handleQueueMessage(msg({ read_ct: 2 }), depsRetry)).toBe("retry");
+    expect(retry).toHaveBeenCalledWith(1, 10);
+
+    const processRefund = vi.fn(async () => undefined);
+    const depsRefund = makeDeps({ processRefund });
+    const refundMsg = msg({
+      payload: {
+        event_id: "e2",
+        type: "refund.requested",
+        order_id: ORDER_ID,
+        refund_id: "22222222-2222-4333-8444-555555555555",
+        correlation_id: "c2",
+      },
+    });
+    expect(await handleQueueMessage(refundMsg, depsRefund)).toBe("ack");
+    expect(processRefund).toHaveBeenCalledOnce();
+  });
 });

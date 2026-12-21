@@ -59,4 +59,54 @@ describe("telemetry-ingest/handler", () => {
     const res = await handleTelemetryIngest(req("x".repeat(5_000)), deps);
     expect(res.status).toBe(413);
   });
+
+  it("sin cabecera IP aplica rate limit fail-closed en bucket ip:unknown antes de consultar orders", async () => {
+    const checkOrderExists = vi.fn(async () => ({ exists: true, error: null }));
+    const checkRate = vi.fn(async (key: string) => ({ allowed: key !== "ip:unknown", error: null }));
+    const deps = makeDeps({ checkOrderExists, checkRate });
+
+    const res = await handleTelemetryIngest(req(), deps);
+    expect(res.status).toBe(429);
+    expect(checkRate).toHaveBeenCalledWith("ip:unknown", expect.any(Number));
+    expect(checkOrderExists).not.toHaveBeenCalled();
+  });
+
+  it("captura excepciones de red en dependencias devolviendo 503 con CORS y acepta happy path 200", async () => {
+    const throwingDeps = makeDeps({
+      checkOrderExists: vi.fn(async () => {
+        throw new Error("socket hang up");
+      }),
+    });
+    const res503 = await handleTelemetryIngest(req(VALID, { Origin: "https://flota.example.com" }), throwingDeps);
+    expect(res503.status).toBe(503);
+    expect(res503.headers.get("Access-Control-Allow-Origin")).toBe("https://flota.example.com");
+
+    const okDeps = makeDeps();
+    const res200 = await handleTelemetryIngest(req(VALID, { Origin: "https://flota.example.com", "cf-connecting-ip": "198.51.100.1" }), okDeps);
+    expect(res200.status).toBe(200);
+    expect(await res200.json()).toEqual({ success: true });
+  });
+
+  it("cubre OPTIONS, 405, JSON inválido, demoTruckId y rate limit por camión", async () => {
+    const deps = makeDeps();
+    const opt = await handleTelemetryIngest(new Request("https://api.test/telemetry-ingest", { method: "OPTIONS", headers: { Origin: "https://flota.example.com" } }), deps);
+    expect(opt.status).toBe(204);
+
+    const getRes = await handleTelemetryIngest(new Request("https://api.test/telemetry-ingest", { method: "GET" }), deps);
+    expect(getRes.status).toBe(405);
+
+    const badJson = await handleTelemetryIngest(req("{roto"), deps);
+    expect(badJson.status).toBe(400);
+
+    const demo = await handleTelemetryIngest(req(JSON.stringify({ truck_id: "demo-truck-1", location: { lat: 40, lon: -3 } })), deps);
+    expect(demo.status).toBe(200);
+    expect(deps.checkOrderExists).not.toHaveBeenCalled();
+
+    const truckLimited = makeDeps({
+      checkRate: vi.fn(async (key: string) => ({ allowed: key.startsWith("ip:"), error: null })),
+    });
+    const res429 = await handleTelemetryIngest(req(), truckLimited);
+    expect(res429.status).toBe(429);
+    expect(res429.headers.get("Retry-After")).toBe("60");
+  });
 });

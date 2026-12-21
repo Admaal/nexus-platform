@@ -89,7 +89,7 @@ export function startWorkerTelemetry(
   log: (msg: string, fields: Record<string, unknown>) => void,
 ) {
   const provider = new TracerProvider({
-    spanProcessors: [new BatchSpanProcessor({ exporter: new OTLPTraceExporter({ url: config.url, headers: config.headers }) })],
+    spanProcessors: [new BatchSpanProcessor({ exporter: new OTLPTraceExporter({ url: config.url, headers: config.headers, timeoutMillis: 3_000 }) })],
   });
   return {
     ...createWorkerTracer(provider.getTracer("order-worker")),

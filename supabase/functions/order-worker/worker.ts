@@ -2,6 +2,7 @@
 
 import { z } from "zod";
 import { decideOnFailure, type ErrorClass } from "../../../packages/domain/src/events.ts";
+import { redact } from "../_shared/http.ts";
 import { StepError } from "./errors.ts";
 
 export interface QueuePayload {
@@ -52,8 +53,20 @@ export interface BatchTotals {
   failed: number;
 }
 
+/** Resume un error para persistirlo en orders.failure_reason sin filtrar cuerpos HTTP ni secretos. */
+function sanitizeDlqError(message: string): string {
+  const clean = redact(message);
+  const httpMatch = clean.match(/^([^:]+:\s*HTTP\s+\d{3})\b/);
+  if (httpMatch?.[1]) return httpMatch[1];
+  const withoutJson = clean.replace(/\{[\s\S]*$/, "").trim();
+  return (withoutJson || "PROCESSING_ERROR").slice(0, 140);
+}
+
 export async function handleQueueMessage(msg: QueueMessage, deps: WorkerDeps): Promise<MessageOutcome> {
-  const { order_id: orderId, correlation_id: correlationId, type } = msg.payload;
+  const safePayload = msg.payload && typeof msg.payload === "object"
+    ? msg.payload
+    : ({ event_id: "", type: "invalid", order_id: "", correlation_id: "" } as QueuePayload);
+  const { order_id: orderId, correlation_id: correlationId, type } = safePayload;
   const base = { msg_id: msg.msg_id, correlation_id: correlationId, order_id: orderId, attempt: msg.read_ct, type };
 
   try {
@@ -70,32 +83,34 @@ export async function handleQueueMessage(msg: QueueMessage, deps: WorkerDeps): P
 
     const { error } = await deps.ack(msg.msg_id);
     if (error) {
-      deps.log("error", "queue.ack_failed", { ...base, error: error.message });
+      deps.log("error", "queue.ack_failed", { ...base, error: redact(error.message) });
       return "failed";
     }
     deps.log("info", parsed.data.type === "refund.requested" ? "refund.acked" : "order.completed", base);
     return "ack";
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
+    const rawMessage = error instanceof Error ? error.message : String(error);
+    const loggedMessage = redact(rawMessage);
+    const clientSafeMessage = sanitizeDlqError(rawMessage);
     const errorClass: ErrorClass = error instanceof StepError ? error.errorClass : "transient";
     const decision = decideOnFailure({ readCount: msg.read_ct, maxAttempts: deps.maxAttempts, errorClass });
 
     if (decision.action === "retry") {
       const { error: retryError } = await deps.retry(msg.msg_id, decision.delaySeconds);
       if (retryError) {
-        deps.log("error", "queue.retry_failed", { ...base, error: retryError.message });
+        deps.log("error", "queue.retry_failed", { ...base, error: redact(retryError.message) });
         return "failed";
       }
-      deps.log("warn", "order.retry", { ...base, error: message, error_class: errorClass, delay_seconds: decision.delaySeconds });
+      deps.log("warn", "order.retry", { ...base, error: loggedMessage, error_class: errorClass, delay_seconds: decision.delaySeconds });
       return "retry";
     }
 
-    const { error: dlqError } = await deps.deadLetter(msg.msg_id, msg.payload, decision.reason, message);
+    const { error: dlqError } = await deps.deadLetter(msg.msg_id, safePayload, decision.reason, clientSafeMessage);
     if (dlqError) {
-      deps.log("error", "queue.dead_letter_failed", { ...base, error: dlqError.message });
+      deps.log("error", "queue.dead_letter_failed", { ...base, error: redact(dlqError.message) });
       return "failed";
     }
-    deps.log("error", "order.dead_letter", { ...base, error: message, error_class: errorClass, reason: decision.reason });
+    deps.log("error", "order.dead_letter", { ...base, error: loggedMessage, error_class: errorClass, reason: decision.reason });
     return "dead-letter";
   }
 }

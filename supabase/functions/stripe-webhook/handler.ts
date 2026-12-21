@@ -1,7 +1,7 @@
 // Handler puro de stripe-webhook: sin CORS (S2S), rechaza livemode y usa schema mínimo en expired.
 
 import { z } from "zod";
-import { json, readTextWithLimit } from "../_shared/http.ts";
+import { json, readTextWithLimit, redact } from "../_shared/http.ts";
 
 const MAX_BODY_BYTES = 262_144; // 256 KB
 
@@ -51,14 +51,19 @@ export async function handleStripeWebhook(req: Request, deps: StripeWebhookDeps)
   const signature = req.headers.get("Stripe-Signature");
   if (!signature) return s2s({ error: "MISSING_SIGNATURE" }, 400);
 
-  const raw = await readTextWithLimit(req, MAX_BODY_BYTES);
+  let raw: Awaited<ReturnType<typeof readTextWithLimit>>;
+  try {
+    raw = await readTextWithLimit(req, MAX_BODY_BYTES);
+  } catch {
+    return s2s({ error: "INVALID_BODY" }, 400);
+  }
   if (!raw.ok) return s2s({ error: "PAYLOAD_TOO_LARGE" }, 413);
 
   let event: VerifiedStripeEvent;
   try {
     event = await deps.verifySignature(raw.text, signature);
   } catch (error) {
-    deps.log("warn", "webhook.bad_signature", { error: error instanceof Error ? error.message : String(error) });
+    deps.log("warn", "webhook.bad_signature", { error: redact(error instanceof Error ? error.message : String(error)) });
     return s2s({ error: "INVALID_SIGNATURE" }, 400);
   }
 

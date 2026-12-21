@@ -101,7 +101,7 @@ export function createTurnTelemetry(tracer: Tracer, context: TraceContext): Turn
 /** Exportador por lotes. flush() nunca lanza ni espera más de 3 s: un backend caído no frena nada. */
 export function startTelemetry(config: OtlpConfig, log: (msg: string, fields: Record<string, unknown>) => void) {
   const provider = new TracerProvider({
-    spanProcessors: [new BatchSpanProcessor({ exporter: new OTLPTraceExporter({ url: config.url, headers: config.headers }) })],
+    spanProcessors: [new BatchSpanProcessor({ exporter: new OTLPTraceExporter({ url: config.url, headers: config.headers, timeoutMillis: 3_000 }) })],
   });
   const tracer = provider.getTracer("support-agent");
   return {

@@ -3,9 +3,11 @@ import {
   allowedOriginsFromEnv,
   clientIp,
   corsHeadersFor,
+  createTimedFetch,
   json,
   parsePositiveIntEnv,
   readTextWithLimit,
+  redact,
   sha256Hex,
   timingSafeEqualStrings,
 } from "./http.ts";
@@ -78,11 +80,38 @@ describe("_shared/http", () => {
     expect(s2s.headers.get("X-Content-Type-Options")).toBe("nosniff");
   });
 
-  it("clientIp valida formato IPv4/IPv6 y descarta valores falsos", () => {
+  it("clientIp valida formato IPv4/IPv6 estricto, acepta IPv4-mapeadas y normaliza minúsculas", () => {
     expect(clientIp(new Headers({ "cf-connecting-ip": "198.51.100.4" }))).toBe("198.51.100.4");
-    expect(clientIp(new Headers({ "cf-connecting-ip": "2001:db8::1" }))).toBe("2001:db8::1");
+    expect(clientIp(new Headers({ "cf-connecting-ip": "2001:DB8::1" }))).toBe("2001:db8::1");
+    expect(clientIp(new Headers({ "cf-connecting-ip": "::ffff:203.0.113.5" }))).toBe("::ffff:203.0.113.5");
     expect(clientIp(new Headers({ "cf-connecting-ip": "not-an-ip", "x-forwarded-for": "203.0.113.9" }))).toBe("203.0.113.9");
     expect(clientIp(new Headers({ "cf-connecting-ip": "999.999.999.999" }))).toBeNull();
+    expect(clientIp(new Headers({ "cf-connecting-ip": ":" }))).toBeNull();
+    expect(clientIp(new Headers({ "cf-connecting-ip": ":::" }))).toBeNull();
+    expect(clientIp(new Headers({ "cf-connecting-ip": "deadbeef:deadbeef" }))).toBeNull();
     expect(clientIp(new Headers({ "x-forwarded-for": "spoof; drop table" }))).toBeNull();
+  });
+
+  it("redact oculta secretos de Stripe, Langfuse, Brevo, Gemini, JWT y parámetros ?key=", () => {
+    const raw = "whsec_abcdef123456 pk-lf-1234567890 sk-lf-1234567890 xkeysib-abcdef123456 https://api.test?key=secret12345&ok=1";
+    const out = redact(raw);
+    expect(out).not.toContain("whsec_abcdef");
+    expect(out).not.toContain("pk-lf-123456");
+    expect(out).not.toContain("sk-lf-123456");
+    expect(out).not.toContain("xkeysib-abcdef");
+    expect(out).not.toContain("secret12345");
+    expect(out).toContain("ok=1");
+  });
+
+  it("createTimedFetch inyecta AbortSignal cuando la llamada no aporta uno", async () => {
+    let seenSignal: AbortSignal | undefined;
+    const baseFetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+      seenSignal = init?.signal ?? undefined;
+      return new Response("ok");
+    }) as typeof fetch;
+
+    const timed = createTimedFetch(5_000, baseFetch);
+    await timed("https://example.test");
+    expect(seenSignal).toBeInstanceOf(AbortSignal);
   });
 });

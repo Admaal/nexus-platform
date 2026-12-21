@@ -2,9 +2,10 @@
 
 import { z } from "zod";
 import { PAYMENT_CURRENCY, type paymentProvider, toMinorUnits } from "../../../packages/domain/src/payments.ts";
-import { json, preflight, readTextWithLimit } from "../_shared/http.ts";
+import { clientIp, json, preflight, readTextWithLimit, redact, sha256Hex } from "../_shared/http.ts";
 
 const MAX_BODY_BYTES = 4_096;
+const CHECKOUT_RATE_LIMIT_PER_MINUTE = 30;
 const bodySchema = z.object({ order_id: z.uuid() });
 
 export interface OrderSummaryRow {
@@ -16,6 +17,8 @@ export interface OrderSummaryRow {
 export interface CreateCheckoutDeps {
   readonly provider: ReturnType<typeof paymentProvider>;
   readonly allowedOrigins: readonly string[];
+  readonly ipSalt?: string;
+  checkRate?(key: string, limit: number): Promise<{ allowed: boolean; error: { message: string } | null }>;
   readOrder(authorization: string, orderId: string): Promise<{ data: OrderSummaryRow | null; error: { message: string } | null }>;
   confirmFake(orderId: string, amountMinor: number, currency: string): Promise<{ data: unknown; error: { message: string } | null }>;
   createStripeSession(orderId: string, amountMinor: number): Promise<{ id: string; url: string | null }>;
@@ -35,7 +38,12 @@ export async function handleCreateCheckout(req: Request, deps: CreateCheckoutDep
   const authorization = req.headers.get("Authorization");
   if (!authorization) return json({ error: "AUTH_REQUIRED" }, 401, corsOpts);
 
-  const raw = await readTextWithLimit(req, MAX_BODY_BYTES);
+  let raw: Awaited<ReturnType<typeof readTextWithLimit>>;
+  try {
+    raw = await readTextWithLimit(req, MAX_BODY_BYTES);
+  } catch {
+    return json({ error: "INVALID_BODY" }, 400, corsOpts);
+  }
   if (!raw.ok) return json({ error: "PAYLOAD_TOO_LARGE" }, 413, corsOpts);
 
   let parsedJson: unknown = null;
@@ -49,11 +57,38 @@ export async function handleCreateCheckout(req: Request, deps: CreateCheckoutDep
   if (!parsed.success) return json({ error: "INVALID_BODY" }, 400, corsOpts);
   const orderId = parsed.data.order_id;
 
-  const { data: order, error } = await deps.readOrder(authorization, orderId);
-  if (error) {
-    deps.log("error", "checkout.order_read_failed", { order_id: orderId, error: error.message });
+  if (deps.checkRate) {
+    try {
+      const ip = clientIp(req.headers);
+      const salt = deps.ipSalt?.trim() ?? "";
+      const key = ip ? `checkout:${await sha256Hex(salt ? `${salt}:${ip}` : ip)}` : "checkout:unknown";
+      const { allowed, error: rateErr } = await deps.checkRate(key, CHECKOUT_RATE_LIMIT_PER_MINUTE);
+      if (rateErr) {
+        deps.log("warn", "checkout.rate_check_failed", { error: redact(rateErr.message) });
+      } else if (!allowed) {
+        return json({ error: "RATE_LIMITED" }, 429, { ...corsOpts, headers: { "Retry-After": "60" } });
+      }
+    } catch (err) {
+      deps.log("warn", "checkout.rate_check_failed", { error: redact(err instanceof Error ? err.message : String(err)) });
+    }
+  }
+
+  let order: OrderSummaryRow | null;
+  try {
+    const res = await deps.readOrder(authorization, orderId);
+    if (res.error) {
+      deps.log("error", "checkout.order_read_failed", { order_id: orderId, error: redact(res.error.message) });
+      return json({ error: "ORDER_READ_FAILED" }, 502, corsOpts);
+    }
+    order = res.data;
+  } catch (err) {
+    deps.log("error", "checkout.order_read_failed", {
+      order_id: orderId,
+      error: redact(err instanceof Error ? err.message : String(err)),
+    });
     return json({ error: "ORDER_READ_FAILED" }, 502, corsOpts);
   }
+
   if (!order) return json({ error: "ORDER_NOT_FOUND" }, 404, corsOpts);
   if (order.status !== "AWAITING_PAYMENT") {
     return json({ error: "NOT_AWAITING_PAYMENT", status: order.status }, 409, corsOpts);
@@ -65,19 +100,27 @@ export async function handleCreateCheckout(req: Request, deps: CreateCheckoutDep
   } catch (err) {
     deps.log("error", "checkout.invalid_total", {
       order_id: orderId,
-      error: err instanceof Error ? err.message : String(err),
+      error: redact(err instanceof Error ? err.message : String(err)),
     });
     return json({ error: "CHECKOUT_FAILED" }, 502, corsOpts);
   }
 
   if (deps.provider === "fake") {
-    const { data: result, error: rpcError } = await deps.confirmFake(orderId, amountMinor, PAYMENT_CURRENCY);
-    if (rpcError) {
-      deps.log("error", "payment.fake_failed", { order_id: orderId, error: rpcError.message });
+    try {
+      const { data: result, error: rpcError } = await deps.confirmFake(orderId, amountMinor, PAYMENT_CURRENCY);
+      if (rpcError) {
+        deps.log("error", "payment.fake_failed", { order_id: orderId, error: redact(rpcError.message) });
+        return json({ error: "PAYMENT_FAILED" }, 502, corsOpts);
+      }
+      deps.log("info", "payment.fake", { order_id: orderId, result });
+      return json({ mode: "fake", result }, 200, corsOpts);
+    } catch (err) {
+      deps.log("error", "payment.fake_failed", {
+        order_id: orderId,
+        error: redact(err instanceof Error ? err.message : String(err)),
+      });
       return json({ error: "PAYMENT_FAILED" }, 502, corsOpts);
     }
-    deps.log("info", "payment.fake", { order_id: orderId, result });
-    return json({ mode: "fake", result }, 200, corsOpts);
   }
 
   try {
@@ -91,7 +134,7 @@ export async function handleCreateCheckout(req: Request, deps: CreateCheckoutDep
   } catch (err) {
     deps.log("error", "checkout.stripe_failed", {
       order_id: orderId,
-      error: err instanceof Error ? err.message : String(err),
+      error: redact(err instanceof Error ? err.message : String(err)),
     });
     return json({ error: "CHECKOUT_FAILED" }, 502, corsOpts);
   }

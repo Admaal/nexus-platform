@@ -35,7 +35,10 @@ export function createOtlpFlush(
       timer = setTimeout(() => reject(new Error("timeout")), timeoutMs);
     });
     try {
-      await Promise.race([provider.forceFlush(), timeout]);
+      const flush = provider.forceFlush();
+      // Absorbe un rechazo tardío si vence antes el timeout para evitar unhandledrejection.
+      flush.catch(() => undefined);
+      await Promise.race([flush, timeout]);
     } catch (error) {
       log("otel.export", { error: error instanceof Error ? error.message : "unknown" });
     } finally {
