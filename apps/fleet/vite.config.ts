@@ -7,4 +7,17 @@ export default defineConfig({
   test: {
     environment: 'jsdom',
   },
+  build: {
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          if (id.includes('node_modules')) {
+            if (id.includes('leaflet')) return 'map'
+            if (id.includes('@supabase')) return 'supabase'
+            return 'vendor'
+          }
+        },
+      },
+    },
+  },
 })
