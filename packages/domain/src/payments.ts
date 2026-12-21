@@ -5,7 +5,7 @@
 export const PAYMENT_CURRENCY = 'eur'
 
 /** Estados del pedido desde los que ya se cobró: el mismo cobro es un duplicado y otro distinto sobra. */
-const PAID_STATUSES: readonly string[] = ['PENDING', 'PROCESSING', 'COMPLETED']
+const PAID_STATUSES: readonly string[] = ['PENDING', 'PROCESSING', 'COMPLETED', 'FAILED']
 
 export type PaymentDecision =
   | 'mark-paid'

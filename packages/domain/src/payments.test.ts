@@ -29,10 +29,16 @@ describe('decidePayment', () => {
     expect(decidePayment(order, { amountMinor: 1999, currency: 'EUR' })).toBe('mark-paid')
   })
 
-  it('un pedido que ya avanzó es un duplicado', () => {
-    for (const status of ['PENDING', 'PROCESSING', 'COMPLETED']) {
+  it('un pedido que ya avanzó (incluido FAILED tras el pago) es un duplicado', () => {
+    for (const status of ['PENDING', 'PROCESSING', 'COMPLETED', 'FAILED']) {
       expect(decidePayment({ status, total: 19.99 }, paid)).toBe('duplicate')
     }
+    expect(
+      decidePayment(
+        { status: 'FAILED', total: 19.99, paidProviderRef: 'cs_1' },
+        { amountMinor: 1999, currency: 'eur', providerRef: 'cs_2' },
+      ),
+    ).toBe('already-paid')
   })
 
   it('no marca como pagado si el importe no cuadra', () => {
@@ -61,10 +67,8 @@ describe('decidePayment', () => {
     }
   })
 
-  it('un pedido cancelado o fallido no se puede pagar', () => {
-    for (const status of ['CANCELLED', 'FAILED']) {
-      expect(decidePayment({ status, total: 19.99 }, paid)).toBe('not-payable')
-    }
+  it('un pedido cancelado no se puede pagar', () => {
+    expect(decidePayment({ status: 'CANCELLED', total: 19.99 }, paid)).toBe('not-payable')
   })
 })
 
