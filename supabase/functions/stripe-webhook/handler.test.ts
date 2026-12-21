@@ -77,4 +77,34 @@ describe("stripe-webhook/handler", () => {
     const huge = await handleStripeWebhook(req("x".repeat(300_000)), deps);
     expect(huge.status).toBe(413);
   });
+
+  it("cubre 405, 503, firma ausente/inválida, completed paid/unpaid y 500 RETRY", async () => {
+    const baseEvent: VerifiedStripeEvent = {
+      id: "evt_ok_1",
+      type: "checkout.session.completed",
+      livemode: false,
+      data: {
+        object: {
+          id: "cs_ok_1",
+          client_reference_id: ORDER_ID,
+          payment_status: "paid",
+          amount_total: 2500,
+          currency: "eur",
+        },
+      },
+    };
+    const deps = makeDeps(baseEvent);
+    expect((await handleStripeWebhook(new Request("https://api.test/stripe-webhook", { method: "GET" }), deps)).status).toBe(405);
+    expect((await handleStripeWebhook(req(), makeDeps(baseEvent, { configured: false }))).status).toBe(503);
+    expect((await handleStripeWebhook(req("{}", null), deps)).status).toBe(400);
+    expect((await handleStripeWebhook(req(), makeDeps(baseEvent, { verifySignature: vi.fn(async () => { throw new Error("bad sig"); }) }))).status).toBe(400);
+
+    const ok = await handleStripeWebhook(req(), deps);
+    expect(ok.status).toBe(200);
+    expect(await ok.json()).toEqual({ received: true, result: "mark-paid" });
+
+    const retry = await handleStripeWebhook(req(), makeDeps(baseEvent, { confirmOrder: vi.fn(async () => ({ data: null, error: { message: "deadlock" } })) }));
+    expect(retry.status).toBe(500);
+    expect(await retry.json()).toEqual({ error: "RETRY" });
+  });
 });

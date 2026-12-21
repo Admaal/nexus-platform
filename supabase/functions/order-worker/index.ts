@@ -7,7 +7,7 @@ import type { Context } from "@opentelemetry/api";
 import { type ErrorClass, type OrderStep, pendingSteps } from "../../../packages/domain/src/events.ts";
 import { paymentProvider } from "../../../packages/domain/src/payments.ts";
 import { refundRoute } from "../../../packages/domain/src/refunds.ts";
-import { json, log, parsePositiveIntEnv, timingSafeEqualStrings } from "../_shared/http.ts";
+import { createTimedFetch, json, log, parsePositiveIntEnv, redact, timingSafeEqualStrings } from "../_shared/http.ts";
 import {
   buildOrderEmail,
   createMailer,
@@ -36,6 +36,7 @@ const fleetTrackingUrl = (Deno.env.get("FLEET_TRACKING_URL") ?? "http://localhos
 const supabase: SupabaseClient = createClient(
   Deno.env.get("SUPABASE_URL") ?? "",
   Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "",
+  { global: { fetch: createTimedFetch(10_000) } },
 );
 const mailer: Mailer = createMailer((key) => Deno.env.get(key));
 
@@ -286,36 +287,41 @@ Deno.serve(async (req: Request) => {
   const started = Date.now();
   const totals = { ack: 0, retry: 0, "dead-letter": 0, released: 0, failed: 0 };
 
-  while (Date.now() - started < TIME_BUDGET_MS) {
-    const { data, error } = await supabase.rpc("worker_read_events", {
-      p_qty: BATCH_SIZE,
-      p_visibility_seconds: VISIBILITY_SECONDS,
-    });
-    if (error) {
-      log("error", "queue.read_failed", { error: error.message });
-      return json({ error: "QUEUE_READ_FAILED", ...totals }, 502, { cors: false });
+  try {
+    while (Date.now() - started < TIME_BUDGET_MS) {
+      const { data, error } = await supabase.rpc("worker_read_events", {
+        p_qty: BATCH_SIZE,
+        p_visibility_seconds: VISIBILITY_SECONDS,
+      });
+      if (error) {
+        log("error", "queue.read_failed", { error: redact(error.message) });
+        return json({ error: "QUEUE_READ_FAILED", ...totals }, 502, { cors: false });
+      }
+
+      const messages = (data ?? []) as QueueMessage[];
+      if (messages.length === 0) break;
+
+      const batch = await drainQueueBatch(messages, workerDeps, {
+        startedAt: started,
+        timeBudgetMs: TIME_BUDGET_MS,
+        now: () => Date.now(),
+      });
+      totals.ack += batch.ack;
+      totals.retry += batch.retry;
+      totals["dead-letter"] += batch["dead-letter"];
+      totals.released += batch.released;
+      totals.failed += batch.failed;
     }
 
-    const messages = (data ?? []) as QueueMessage[];
-    if (messages.length === 0) break;
-
-    const batch = await drainQueueBatch(messages, workerDeps, {
-      startedAt: started,
-      timeBudgetMs: TIME_BUDGET_MS,
-      now: () => Date.now(),
-    });
-    totals.ack += batch.ack;
-    totals.retry += batch.retry;
-    totals["dead-letter"] += batch["dead-letter"];
-    totals.released += batch.released;
-    totals.failed += batch.failed;
+    const purged = await purgeInvoices();
+    return json({ success: true, ...totals, purged }, 200, { cors: false });
+  } catch (err) {
+    log("error", "worker.unexpected", { error: redact(err instanceof Error ? err.message : String(err)) });
+    return json({ error: "WORKER_FAILED", ...totals }, 502, { cors: false });
+  } finally {
+    if (otel) {
+      const flush = otel.flush();
+      if (edgeRuntime) edgeRuntime.waitUntil(flush);
+    }
   }
-
-  const purged = await purgeInvoices();
-  if (otel) {
-    const flush = otel.flush();
-    if (edgeRuntime) edgeRuntime.waitUntil(flush);
-  }
-
-  return json({ success: true, ...totals, purged }, 200, { cors: false });
 });

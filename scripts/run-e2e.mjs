@@ -16,8 +16,8 @@ if (!env.ANON_KEY || !env.SERVICE_ROLE_KEY) {
     shell: process.platform === "win32",
     stdio: ["ignore", "pipe", "ignore"],
   });
-  for (const line of status.split("\n")) {
-    const match = line.match(/^([A-Z_]+)="(.*)"$/);
+  for (const line of status.split(/\r?\n/)) {
+    const match = line.trim().match(/^([A-Z_]+)="(.*)"$/);
     if (match) env[match[1] === "API_URL" ? "SUPABASE_URL" : match[1]] = match[2];
   }
 }

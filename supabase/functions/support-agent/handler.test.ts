@@ -390,6 +390,41 @@ describe("handleAgentStreamRequest (SSE)", () => {
     await readSse(res.stream);
     expect(log).not.toHaveBeenCalledWith("error", "agent.failed", expect.anything());
   });
+
+  it("un AbortError interno (sin aborto del cliente) emite event:error y log de error", async () => {
+    const controller = new AbortController();
+    const log = vi.fn();
+    const { deps: d } = deps({
+      log,
+      runStreamTurn: async () => {
+        throw new DOMException("Internal timeout", "AbortError");
+      },
+    });
+
+    const res = await handleAgentStreamRequest(body(ask), d, controller.signal);
+    expect(res.kind).toBe("stream");
+    if (res.kind !== "stream") return;
+    const events = await readSse(res.stream);
+    expect(events).toContainEqual({ event: "error", data: { error: "AGENT_FAILED" } });
+    expect(log).toHaveBeenCalledWith("error", "agent.failed", expect.objectContaining({ stream: true }));
+  });
+
+  it("si audit() falla en la rama exitosa, la respuesta 200/done del turno no se pierde", async () => {
+    const failingAudit = vi.fn(async () => {
+      throw new Error("audit db timeout");
+    });
+    const { deps: dJson } = deps({ audit: failingAudit });
+    const resJson = await handleAgentRequest(body(ask), dJson);
+    expect(resJson.status).toBe(200);
+    expect(resJson.body.reply).toBe("Hecho");
+
+    const { deps: dStream } = deps({ audit: failingAudit });
+    const resStream = await handleAgentStreamRequest(body(ask), dStream);
+    expect(resStream.kind).toBe("stream");
+    if (resStream.kind !== "stream") return;
+    const events = await readSse(resStream.stream);
+    expect(events).toContainEqual({ event: "done", data: { reply: "Hecho", proposals: [] } });
+  });
 });
 
 describe("redact y verifyTurnstileToken", () => {
@@ -404,17 +439,37 @@ describe("redact y verifyTurnstileToken", () => {
 
   it("verifyTurnstileToken rechaza respuestas !ok, hostname distinto y clave dummy fuera de modo fake", async () => {
     const fetcher = vi.fn(async () => new Response(JSON.stringify({ success: true, hostname: "evil.test" }), { status: 200 }));
-    // Clave dummy de Cloudflare prohibida en producción (!fake)
+    // Clave dummy de Cloudflare prohibida en producción (!fake), incluso con espacios alrededor
     expect(await verifyTurnstileToken({
       token: "tok",
       ip: "203.0.113.1",
-      secret: "1x0000000000000000000000000000000AA",
+      secret: " 1x0000000000000000000000000000000AA ",
       fake: false,
       expectedHostname: "tienda.example.com",
       fetcher,
       log: vi.fn(),
     })).toBe(false);
     expect(fetcher).not.toHaveBeenCalled();
+
+    // Fail-closed: en producción (!fake), sin hostname esperado o con localhost, rechaza
+    expect(await verifyTurnstileToken({
+      token: "tok",
+      ip: "203.0.113.1",
+      secret: "0x4real",
+      fake: false,
+      expectedHostname: null,
+      fetcher,
+      log: vi.fn(),
+    })).toBe(false);
+    expect(await verifyTurnstileToken({
+      token: "tok",
+      ip: "203.0.113.1",
+      secret: "0x4real",
+      fake: false,
+      expectedHostname: "localhost",
+      fetcher,
+      log: vi.fn(),
+    })).toBe(false);
 
     // Hostname distinto en producción
     expect(await verifyTurnstileToken({

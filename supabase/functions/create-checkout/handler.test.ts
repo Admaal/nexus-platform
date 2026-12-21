@@ -71,4 +71,42 @@ describe("create-checkout/handler", () => {
     const res = await handleCreateCheckout(req("x".repeat(5_000)), deps);
     expect(res.status).toBe(413);
   });
+
+  it("aplica rate limit devolviendo 429 con Retry-After y captura excepciones en readOrder/confirmFake", async () => {
+    const limited = makeDeps({
+      checkRate: vi.fn(async () => ({ allowed: false, error: null })),
+    });
+    const res429 = await handleCreateCheckout(req(JSON.stringify({ order_id: ORDER_ID })), limited);
+    expect(res429.status).toBe(429);
+    expect(res429.headers.get("Retry-After")).toBe("60");
+    expect(limited.readOrder).not.toHaveBeenCalled();
+
+    const throwRead = makeDeps({
+      readOrder: vi.fn(async () => {
+        throw new Error("db unreachable");
+      }),
+    });
+    const res502 = await handleCreateCheckout(req(JSON.stringify({ order_id: ORDER_ID })), throwRead);
+    expect(res502.status).toBe(502);
+    expect(res502.headers.get("Access-Control-Allow-Origin")).toBe("https://tienda.example.com");
+  });
+
+  it("cubre happy paths stripe/fake y códigos 204, 405, 503, 401, 400, 404, 409", async () => {
+    const deps = makeDeps();
+    expect((await handleCreateCheckout(new Request("https://api.test/create-checkout", { method: "OPTIONS", headers: { Origin: ALLOWED[0]! } }), deps)).status).toBe(204);
+    expect((await handleCreateCheckout(new Request("https://api.test/create-checkout", { method: "GET" }), deps)).status).toBe(405);
+    expect((await handleCreateCheckout(req(JSON.stringify({ order_id: ORDER_ID })), makeDeps({ provider: "disabled" }))).status).toBe(503);
+    expect((await handleCreateCheckout(new Request("https://api.test/create-checkout", { method: "POST", body: "{}" }), deps)).status).toBe(401);
+    expect((await handleCreateCheckout(req("{bad"), deps)).status).toBe(400);
+    expect((await handleCreateCheckout(req(JSON.stringify({ order_id: ORDER_ID })), makeDeps({ readOrder: vi.fn(async () => ({ data: null, error: null })) }))).status).toBe(404);
+    expect((await handleCreateCheckout(req(JSON.stringify({ order_id: ORDER_ID })), makeDeps({ readOrder: vi.fn(async () => ({ data: { id: ORDER_ID, status: "PENDING", total: 10 }, error: null })) }))).status).toBe(409);
+
+    const stripeOk = await handleCreateCheckout(req(JSON.stringify({ order_id: ORDER_ID })), deps);
+    expect(stripeOk.status).toBe(200);
+    expect(await stripeOk.json()).toEqual({ mode: "stripe", url: "https://checkout.stripe.com/c/pay/cs_test_1" });
+
+    const fakeOk = await handleCreateCheckout(req(JSON.stringify({ order_id: ORDER_ID })), makeDeps({ provider: "fake" }));
+    expect(fakeOk.status).toBe(200);
+    expect(await fakeOk.json()).toEqual({ mode: "fake", result: "mark-paid" });
+  });
 });

@@ -7,7 +7,7 @@
 import { createGoogleGenerativeAI } from "@ai-sdk/google";
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { orderRef } from "../../../packages/domain/src/orderRef.ts";
-import { allowedOriginsFromEnv, corsHeadersFor, json, log, preflight, readTextWithLimit } from "../_shared/http.ts";
+import { allowedOriginsFromEnv, corsHeadersFor, createTimedFetch, json, log, preflight, readTextWithLimit, redact } from "../_shared/http.ts";
 import {
   type AgentData,
   type OrderSummary,
@@ -28,14 +28,16 @@ const fake = Deno.env.get("AGENT_FAKE") === "true";
 const modelId = Deno.env.get("AGENT_MODEL") ?? "gemini-3.5-flash-lite";
 // Respaldo si el principal está saturado (503 «high demand»); igual al principal = sin respaldo.
 const fallbackModelId = Deno.env.get("AGENT_FALLBACK_MODEL") ?? "gemini-3.5-flash";
-const turnstileSecret = Deno.env.get("TURNSTILE_SECRET_KEY") ?? "";
-const ipSalt = Deno.env.get("AGENT_IP_SALT") ?? "";
-const storeUrl = (Deno.env.get("STORE_URL") ?? "http://localhost:5173").replace(/\/$/, "");
+const turnstileSecret = (Deno.env.get("TURNSTILE_SECRET_KEY") ?? "").trim();
+const ipSalt = (Deno.env.get("AGENT_IP_SALT") ?? "").trim();
+const rawStoreUrl = (Deno.env.get("STORE_URL") ?? "").trim().replace(/\/$/, "");
+const storeUrl = rawStoreUrl || "http://localhost:5173";
 const envOrigins = allowedOriginsFromEnv((key) => Deno.env.get(key));
 const allowedOrigins = envOrigins.length > 0 ? envOrigins : [storeUrl];
 const expectedTurnstileHostname = (() => {
+  if (!rawStoreUrl) return null;
   try {
-    return new URL(storeUrl).hostname;
+    return new URL(rawStoreUrl).hostname;
   } catch {
     return null;
   }
@@ -57,7 +59,10 @@ function verifyTurnstile(token: string, ip: string | null): Promise<boolean> {
   });
 }
 
-const admin = createClient(SUPABASE_URL, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "");
+const timedFetch = createTimedFetch(10_000);
+const admin = createClient(SUPABASE_URL, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "", {
+  global: { fetch: timedFetch },
+});
 const google = apiKey ? createGoogleGenerativeAI({ apiKey }) : null;
 
 // deno-lint-ignore no-explicit-any
@@ -107,7 +112,9 @@ Deno.serve(async (req: Request) => {
   if (!authorization) return json({ error: "AUTH_REQUIRED" }, 401, corsOpts);
 
   // Cliente con el JWT de la persona: la RLS y auth.uid() deciden qué pedidos ve y puede proponer.
-  const asUser = createClient(SUPABASE_URL, ANON_KEY, { global: { headers: { Authorization: authorization } } });
+  const asUser = createClient(SUPABASE_URL, ANON_KEY, {
+    global: { headers: { Authorization: authorization }, fetch: timedFetch },
+  });
   const models = fake
     ? [{ id: "fake-agent", model: fakeAgentModel() }]
     : google
@@ -115,12 +122,30 @@ Deno.serve(async (req: Request) => {
       : [];
   const model = models[0]?.model ?? null;
 
-  // deno-lint-ignore no-explicit-any
-  const { data: who } = await (asUser.auth as any).getUser();
-  const userId: string | undefined = who?.user?.id;
+  let userId: string | undefined;
+  try {
+    // deno-lint-ignore no-explicit-any
+    const { data: who, error: authError } = await (asUser.auth as any).getUser();
+    if (authError && !who?.user) {
+      const status = Number((authError as { status?: unknown }).status);
+      if (status >= 500) {
+        log("error", "agent.auth_unavailable", { error: redact(String(authError.message ?? "auth")) });
+        return json({ error: "AGENT_FAILED" }, 503, corsOpts);
+      }
+    }
+    userId = who?.user?.id;
+  } catch (err) {
+    log("error", "agent.auth_failed", { error: redact(err instanceof Error ? err.message : String(err)) });
+    return json({ error: "AGENT_FAILED" }, 503, corsOpts);
+  }
   if (!userId) return json({ error: "AUTH_REQUIRED" }, 401, corsOpts);
 
-  const rawText = await readTextWithLimit(req, MAX_BODY_BYTES);
+  let rawText: Awaited<ReturnType<typeof readTextWithLimit>>;
+  try {
+    rawText = await readTextWithLimit(req, MAX_BODY_BYTES);
+  } catch {
+    return json({ error: "INVALID_BODY" }, 400, corsOpts);
+  }
   if (!rawText.ok) return json({ error: "PAYLOAD_TOO_LARGE" }, 413, corsOpts);
   let rawBody: unknown = null;
   try {
@@ -135,7 +160,7 @@ Deno.serve(async (req: Request) => {
     verifyCaptcha: verifyTurnstile,
     async startChat(ipHash) {
       const { data, error } = await admin.rpc("start_agent_chat", { p_user: userId, p_ip_hash: ipHash });
-      if (error) throw new Error(`start_agent_chat: ${error.message}`);
+      if (error || !data) throw new Error(`start_agent_chat: ${error?.message ?? "empty response"}`);
       return { decision: data.decision, chatId: data.chat_id };
     },
     model: fake ? "fake-agent" : modelId,
@@ -143,7 +168,7 @@ Deno.serve(async (req: Request) => {
     log,
     async startTurn(chatId, ipHash) {
       const { data, error } = await admin.rpc("start_agent_turn", { p_user: userId, p_chat: chatId, p_ip_hash: ipHash });
-      if (error) throw new Error(`start_agent_turn: ${error.message}`);
+      if (error || !data) throw new Error(`start_agent_turn: ${error?.message ?? "empty response"}`);
       return { decision: data.decision, turnId: data.turn_id };
     },
     runTurn: async (messages, chatId) => {
@@ -225,7 +250,7 @@ Deno.serve(async (req: Request) => {
       headers: {
         ...corsHeadersFor(req, allowedOrigins),
         "Content-Type": "text/event-stream; charset=utf-8",
-        "Cache-Control": "no-cache",
+        "Cache-Control": "no-cache, no-store, no-transform",
         "X-Content-Type-Options": "nosniff",
       },
     });

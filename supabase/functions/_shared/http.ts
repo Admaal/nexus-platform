@@ -150,15 +150,44 @@ function isValidIpv4(value: string): boolean {
 }
 
 function isValidIpv6(value: string): boolean {
-  if (value.length > 45 || !value.includes(":")) return false;
-  if (value.split("::").length > 2) return false;
-  return /^[0-9a-fA-F:]+$/.test(value);
+  if (value.length < 2 || value.length > 45 || !value.includes(":")) return false;
+  if (value.includes(":::")) return false;
+  const doubleColon = value.split("::");
+  if (doubleColon.length > 2) return false;
+  const hasCompression = doubleColon.length === 2;
+
+  const parseSide = (side: string, allowIpv4Tail: boolean): number | null => {
+    if (side === "") return 0;
+    const parts = side.split(":");
+    let groups = 0;
+    for (let i = 0; i < parts.length; i++) {
+      const part = parts[i] ?? "";
+      if (allowIpv4Tail && i === parts.length - 1 && part.includes(".")) {
+        if (!isValidIpv4(part)) return null;
+        groups += 2;
+      } else if (/^[0-9a-fA-F]{1,4}$/.test(part)) {
+        groups += 1;
+      } else {
+        return null;
+      }
+    }
+    return groups;
+  };
+
+  const left = parseSide(doubleColon[0] ?? "", !hasCompression);
+  if (left === null) return false;
+  if (!hasCompression) return left === 8;
+  const right = parseSide(doubleColon[1] ?? "", true);
+  if (right === null) return false;
+  return left + right < 8;
 }
 
 function validIp(value: string | undefined): string | null {
   const trimmed = value?.trim() ?? "";
   if (!trimmed) return null;
-  return isValidIpv4(trimmed) || isValidIpv6(trimmed) ? trimmed : null;
+  if (isValidIpv4(trimmed)) return trimmed;
+  if (isValidIpv6(trimmed)) return trimmed.toLowerCase();
+  return null;
 }
 
 /**
@@ -170,6 +199,29 @@ export function clientIp(headers: Headers): string | null {
   if (cf) return cf;
   const forwarded = (headers.get("x-forwarded-for") ?? "").split(",").map((part) => part.trim()).filter(Boolean);
   return validIp(forwarded.at(-1));
+}
+
+/** Redacta secretos y credenciales que nunca deben llegar a logs ni a errores persistidos. */
+export function redact(text: string): string {
+  return text
+    .replace(/AIza[0-9A-Za-z_-]{10,}/g, "[redacted]")
+    .replace(/\b(sk|rk)_(test|live)_[0-9A-Za-z]{8,}/g, "[redacted]")
+    .replace(/\bwhsec_[0-9A-Za-z]{8,}/g, "[redacted]")
+    .replace(/\b(pk|sk)[-_]lf[-_][0-9A-Za-z_-]{8,}/g, "[redacted]")
+    .replace(/\bxkeysib-[0-9A-Za-z_-]{8,}/g, "[redacted]")
+    .replace(/\beyJ[0-9A-Za-z_-]{10,}\.[0-9A-Za-z_-]{10,}\.[0-9A-Za-z_-]{10,}\b/g, "[redacted]")
+    .replace(/\bBearer\s+[0-9A-Za-z._~+/=-]{8,}/gi, "Bearer [redacted]")
+    .replace(/\bBasic\s+[0-9A-Za-z+/=]{8,}/gi, "Basic [redacted]")
+    .replace(/([?&](?:api_?)?key=)[^&\s"']+/gi, "$1[redacted]");
+}
+
+/** Envuelve fetch con un timeout máximo cuando el llamador no pasa su propio AbortSignal. */
+export function createTimedFetch(timeoutMs = 10_000, baseFetch: typeof fetch = fetch): typeof fetch {
+  return (input: RequestInfo | URL, init?: RequestInit) =>
+    baseFetch(input, {
+      ...init,
+      signal: init?.signal ?? AbortSignal.timeout(timeoutMs),
+    });
 }
 
 export function log(level: "info" | "warn" | "error", msg: string, fields: Record<string, unknown> = {}): void {

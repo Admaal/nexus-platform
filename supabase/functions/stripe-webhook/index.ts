@@ -4,11 +4,11 @@
 
 import { createClient } from "npm:@supabase/supabase-js@2";
 import Stripe from "npm:stripe@23.3.0";
-import { log } from "../_shared/http.ts";
+import { createTimedFetch, log } from "../_shared/http.ts";
 import { handleStripeWebhook } from "./handler.ts";
 
 const WEBHOOK_TOLERANCE_SECONDS = 300;
-const webhookSecret = Deno.env.get("STRIPE_WEBHOOK_SECRET") ?? "";
+const webhookSecret = (Deno.env.get("STRIPE_WEBHOOK_SECRET") ?? "").trim();
 // Para verificar firmas no se llama a la API: no hace falta leer STRIPE_SECRET_KEY.
 const stripe = new Stripe("sk_test_verify_only", {
   httpClient: Stripe.createFetchHttpClient(),
@@ -18,6 +18,7 @@ const cryptoProvider = Stripe.createSubtleCryptoProvider();
 const admin = createClient(
   Deno.env.get("SUPABASE_URL") ?? "",
   Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "",
+  { global: { fetch: createTimedFetch(10_000) } },
 );
 
 Deno.serve((req: Request) =>
