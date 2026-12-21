@@ -1,5 +1,5 @@
 import { act, renderHook } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { CART_KEY, useCart } from "./useCart";
 import type { Product } from "../types";
 
@@ -104,5 +104,37 @@ describe("useCart", () => {
 
     expect(result.current.items).toHaveLength(1);
     expect(result.current.notice).toBeNull();
+  });
+
+  it("descarta ítems corruptos dentro de un array guardado en localStorage y conserva los válidos", () => {
+    localStorage.setItem(
+      CART_KEY,
+      JSON.stringify([
+        { id: "k", name: "Teclado", price: 189.5, description: null, quantity: 2 },
+        null,
+        { id: "", name: "Vacío", price: 10, description: null, quantity: 1 },
+        { id: "bad-price", name: "Malo", price: -5, description: null, quantity: 1 },
+        { id: "bad-qty", name: "Decimal", price: 10, description: null, quantity: 1.5 },
+        { id: "bad-name", name: 123, price: 10, description: null, quantity: 1 },
+      ]),
+    );
+
+    const { result } = renderHook(() => useCart());
+    expect(result.current.items).toEqual([
+      { id: "k", name: "Teclado", price: 189.5, description: null, quantity: 2 },
+    ]);
+  });
+
+  it("no rompe si localStorage.setItem lanza QuotaExceededError", () => {
+    const spy = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new DOMException("QuotaExceededError", "QuotaExceededError");
+    });
+    try {
+      const { result } = renderHook(() => useCart());
+      expect(() => act(() => result.current.addItem(keyboard))).not.toThrow();
+      expect(result.current.items).toHaveLength(1);
+    } finally {
+      spy.mockRestore();
+    }
   });
 });

@@ -291,4 +291,69 @@ describe("useSupportChat", () => {
     expect(result.current.pending).toBe(false);
     unmount();
   });
+
+  it("en fallback JSON sin array proposals no falla al añadir la respuesta", async () => {
+    invoke.mockResolvedValue({ data: { chatId: "c-no-prop", reply: "Todo bien." }, error: null });
+    const { result } = renderHook(() => useSupportChat());
+
+    await act(() => result.current.send("hola", "tok-1"));
+
+    expect(result.current.error).toBeNull();
+    expect(result.current.messages[1]).toEqual({ role: "assistant", content: "Todo bien." });
+  });
+
+  it("al rechazar una propuesta, un error de red muestra un mensaje reintentable y no «ya se decidió»", async () => {
+    invoke.mockResolvedValue({ data: { chatId: "c1", reply: "Confirma.", proposals: [proposal] }, error: null });
+    rpc.mockResolvedValue({ data: null, error: { message: "Failed to fetch" } });
+    const { result } = renderHook(() => useSupportChat());
+
+    await act(() => result.current.send("cancela", "tok-1"));
+    await act(() => result.current.reject("p1"));
+
+    expect(result.current.messages[1]?.proposals?.[0]).toMatchObject({
+      state: "failed",
+      note: "No se pudo rechazar. Inténtalo de nuevo.",
+    });
+  });
+
+  it("no despacha eventos SSE pendientes en el búfer tras abortar el stream", async () => {
+    const encoder = new TextEncoder();
+    let pushChunk: ((text: string) => void) | undefined;
+    let closeStream: (() => void) | undefined;
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        pushChunk = (text) => controller.enqueue(encoder.encode(text));
+        closeStream = () => controller.close();
+      },
+    });
+    invoke.mockResolvedValue({
+      data: new Response(stream, { status: 200, headers: { "Content-Type": "text/event-stream" } }),
+      error: null,
+    });
+    const { result } = renderHook(() => useSupportChat());
+
+    let done!: Promise<void>;
+    await act(async () => {
+      done = result.current.send("hola", "tok-1");
+      await Promise.resolve();
+    });
+
+    await act(async () => {
+      pushChunk?.('event: delta\ndata: {"text":"parcial"}');
+      await Promise.resolve();
+      result.current.newChat();
+      try {
+        closeStream?.();
+      } catch {
+        // reader.cancel() ya cerró el controlador al abortar.
+      }
+      await done;
+    });
+
+    // El chat anterior no recibe el evento del tail porque ya estaba abortado.
+    const previousChatId = result.current.chats[1]?.id;
+    expect(previousChatId).toBeDefined();
+    act(() => result.current.selectChat(previousChatId!));
+    expect(result.current.messages).toEqual([{ role: "user", content: "hola" }]);
+  });
 });

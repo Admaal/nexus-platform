@@ -40,20 +40,42 @@ declare global {
 }
 
 const SCRIPT_SRC = "https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit";
+let scriptPromise: Promise<TurnstileApi> | null = null;
 
 function loadTurnstile(): Promise<TurnstileApi> {
   if (window.turnstile) return Promise.resolve(window.turnstile);
-  return new Promise((resolve, reject) => {
+  if (scriptPromise) return scriptPromise;
+  scriptPromise = new Promise<TurnstileApi>((resolve, reject) => {
     let script = document.querySelector<HTMLScriptElement>(`script[src="${SCRIPT_SRC}"]`);
+    if (script && script.dataset.turnstileError === "true") {
+      script.remove();
+      script = null;
+    }
     if (!script) {
       script = document.createElement("script");
       script.src = SCRIPT_SRC;
       script.async = true;
       document.head.appendChild(script);
     }
-    script.addEventListener("load", () => (window.turnstile ? resolve(window.turnstile) : reject(new Error("turnstile"))));
-    script.addEventListener("error", () => reject(new Error("turnstile")));
+    const target = script;
+    const onLoad = () => {
+      if (window.turnstile) resolve(window.turnstile);
+      else {
+        target.dataset.turnstileError = "true";
+        reject(new Error("turnstile"));
+      }
+    };
+    const onError = () => {
+      target.dataset.turnstileError = "true";
+      reject(new Error("turnstile"));
+    };
+    target.addEventListener("load", onLoad, { once: true });
+    target.addEventListener("error", onError, { once: true });
+  }).catch((err) => {
+    scriptPromise = null;
+    throw err;
   });
+  return scriptPromise;
 }
 
 export interface TurnstileHandle {
@@ -65,6 +87,7 @@ export const TurnstileWidget = forwardRef<TurnstileHandle, { siteKey: string }>(
   const container = useRef<HTMLDivElement>(null);
   const widget = useRef<{ api: TurnstileApi; id: string } | null>(null);
   const waiting = useRef<((token: string | null) => void) | null>(null);
+  const inFlight = useRef<Promise<string | null> | null>(null);
   const ready = useRef<Promise<void> | null>(null);
 
   useEffect(() => {
@@ -97,30 +120,41 @@ export const TurnstileWidget = forwardRef<TurnstileHandle, { siteKey: string }>(
       .catch(() => undefined);
     return () => {
       cancelled = true;
-      if (widget.current) widget.current.api.remove(widget.current.id);
+      settle(null);
+      const current = widget.current;
       widget.current = null;
+      if (current) current.api.remove(current.id);
     };
   }, [siteKey]);
 
   useImperativeHandle(ref, () => ({
-    async getToken() {
-      if (!siteKey) return null;
-      await ready.current;
-      const current = widget.current;
-      if (!current) return null;
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      const token = await new Promise<string | null>((resolve) => {
-        waiting.current = resolve;
-        timer = setTimeout(() => {
-          if (waiting.current === resolve) waiting.current = null;
-          resolve(null);
-        }, TURNSTILE_TIMEOUT_MS);
-        current.api.execute(current.id);
+    getToken() {
+      if (!siteKey) return Promise.resolve(null);
+      if (inFlight.current) return inFlight.current;
+
+      const request = (async () => {
+        await ready.current;
+        const current = widget.current;
+        if (!current) return null;
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const token = await new Promise<string | null>((resolve) => {
+          waiting.current = resolve;
+          timer = setTimeout(() => {
+            if (waiting.current === resolve) waiting.current = null;
+            resolve(null);
+          }, TURNSTILE_TIMEOUT_MS);
+          current.api.execute(current.id);
+        });
+        clearTimeout(timer);
+        // Un token vale una vez: se prepara el siguiente solo si el widget sigue montado.
+        if (widget.current === current) current.api.reset(current.id);
+        return token;
+      })().finally(() => {
+        inFlight.current = null;
       });
-      clearTimeout(timer);
-      // Un token vale una vez: se prepara el siguiente.
-      current.api.reset(current.id);
-      return token;
+
+      inFlight.current = request;
+      return request;
     },
   }), [siteKey]);
 

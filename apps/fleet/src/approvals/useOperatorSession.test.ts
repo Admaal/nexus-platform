@@ -1,0 +1,95 @@
+// @vitest-environment jsdom
+import { act, renderHook, waitFor } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { useOperatorSession } from "./useOperatorSession";
+
+const mocks = vi.hoisted(() => ({
+  getSession: vi.fn(),
+  onAuthStateChange: vi.fn(),
+  signInWithPassword: vi.fn(),
+  signOut: vi.fn(),
+  rpc: vi.fn(),
+  authListener: null as ((event: string, session: unknown) => void) | null,
+}));
+
+vi.mock("../lib/supabase", () => ({
+  getSupabase: () => ({
+    auth: {
+      getSession: mocks.getSession,
+      onAuthStateChange: (cb: (event: string, session: unknown) => void) => {
+        mocks.authListener = cb;
+        return mocks.onAuthStateChange(cb);
+      },
+      signInWithPassword: mocks.signInWithPassword,
+      signOut: mocks.signOut,
+    },
+    rpc: mocks.rpc,
+  }),
+}));
+
+describe("useOperatorSession", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.authListener = null;
+    mocks.getSession.mockResolvedValue({ data: { session: null } });
+    mocks.onAuthStateChange.mockReturnValue({
+      data: { subscription: { unsubscribe: vi.fn() } },
+    });
+    mocks.signOut.mockResolvedValue({ error: null });
+  });
+
+  it("una respuesta tardía de is_operator no sobrescribe un cierre de sesión reciente", async () => {
+    let resolveOperator!: (value: { data: boolean; error: null }) => void;
+    mocks.getSession.mockResolvedValue({ data: { session: { user: { id: "op" } } } });
+    mocks.rpc.mockImplementation(
+      () => new Promise((resolve) => { resolveOperator = resolve; }),
+    );
+
+    const { result } = renderHook(() => useOperatorSession());
+
+    await waitFor(() => expect(mocks.rpc).toHaveBeenCalledWith("is_operator"));
+    expect(result.current.session.state).toBe("loading");
+
+    // El usuario cierra sesión mientras is_operator sigue en vuelo.
+    await act(async () => {
+      await result.current.signOut();
+    });
+    expect(result.current.session.state).toBe("signed-out");
+
+    // Llega la respuesta tardía de is_operator: NO debe volver a "operator".
+    await act(async () => {
+      resolveOperator({ data: true, error: null });
+      await Promise.resolve();
+    });
+    expect(result.current.session.state).toBe("signed-out");
+  });
+
+  it("deduplica is_operator cuando signIn y SIGNED_IN coinciden", async () => {
+    let resolveOperator!: (value: { data: boolean; error: null }) => void;
+    mocks.signInWithPassword.mockImplementation(async () => {
+      const session = { user: { id: "op" } };
+      mocks.authListener?.("SIGNED_IN", session);
+      return { data: { session }, error: null };
+    });
+    mocks.rpc.mockImplementation(
+      () => new Promise((resolve) => { resolveOperator = resolve; }),
+    );
+
+    const { result } = renderHook(() => useOperatorSession());
+    await waitFor(() => expect(result.current.session.state).toBe("signed-out"));
+
+    let signInPromise!: Promise<boolean>;
+    act(() => {
+      signInPromise = result.current.signIn("op@nexus.test", "secret");
+    });
+
+    await waitFor(() => expect(mocks.rpc).toHaveBeenCalledTimes(1));
+    await act(async () => {
+      resolveOperator({ data: true, error: null });
+      await signInPromise;
+    });
+
+    expect(mocks.rpc).toHaveBeenCalledTimes(1);
+    expect(result.current.session.state).toBe("operator");
+  });
+});

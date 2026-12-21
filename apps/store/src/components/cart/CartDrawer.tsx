@@ -1,5 +1,6 @@
+import { useRef } from "react";
 import { useNavigate } from "react-router-dom";
-import { useEscapeToClose } from "../../hooks/useDrawer";
+import { useDrawerFocus, useEscapeToClose } from "../../hooks/useDrawer";
 import { CartItem } from "./CartItem";
 import { Button } from "../ui/Button";
 import { ArrowRightIcon, CartIcon } from "../ui/Icon";
@@ -17,7 +18,9 @@ interface CartDrawerProps {
 
 export function CartDrawer({ isOpen, onClose, items, total, onRemove, onUpdateQuantity, notice }: CartDrawerProps) {
   const navigate = useNavigate();
+  const drawerRef = useRef<HTMLElement>(null);
   useEscapeToClose(isOpen, onClose);
+  useDrawerFocus(isOpen, drawerRef);
 
   const handleCheckout = () => {
     onClose();
@@ -28,6 +31,8 @@ export function CartDrawer({ isOpen, onClose, items, total, onRemove, onUpdateQu
     <>
       {isOpen && <div className="overlay" onClick={onClose} />}
       <aside
+        ref={drawerRef}
+        tabIndex={-1}
         className={`drawer drawer--right ${isOpen ? "drawer--open" : ""}`}
         role="dialog"
         aria-modal="true"
@@ -36,7 +41,7 @@ export function CartDrawer({ isOpen, onClose, items, total, onRemove, onUpdateQu
       >
         <div className="drawer__header">
           <h2 className="drawer__title">Tu Carrito</h2>
-          <button className="drawer__close" onClick={onClose} aria-label="Cerrar">×</button>
+          <button type="button" className="drawer__close" onClick={onClose} aria-label="Cerrar">×</button>
         </div>
 
         <div className="drawer__body">

@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 import { getSupabase } from "../lib/supabase";
 import { getRoutePoints, nextPointIndex } from "../lib/route";
+import { isValidCoordinates } from "../lib/telemetryChannel";
 
 const RETRY_MS = 5000;
 
@@ -26,16 +27,21 @@ export function useTrackedTrip(trackingId: string | null, status: string | null,
     let retry: ReturnType<typeof setTimeout> | undefined;
 
     async function open() {
-      const { data, error } = await getSupabase().rpc("get_last_position", { p_tracking_id: trackingId });
-      if (cancelled) return;
-      // Sin saber dónde iba no se arranca: volver a Toledo sería inventar otro viaje.
-      if (error) {
-        retry = setTimeout(() => void open(), RETRY_MS);
-        return;
+      try {
+        const { data, error } = await getSupabase().rpc("get_last_position", { p_tracking_id: trackingId });
+        if (cancelled) return;
+        // Sin saber dónde iba no se arranca: volver a Toledo sería inventar otro viaje.
+        if (error) {
+          retry = setTimeout(() => void open(), RETRY_MS);
+          return;
+        }
+        const raw = (data as LatLonPosition[] | null)?.[0] ?? null;
+        const position = raw && isValidCoordinates(raw.lat, raw.lon) ? raw : null;
+        if (position) showPosition(position);
+        if (status === "IN_TRANSIT") start(nextPointIndex(getRoutePoints(), position));
+      } catch {
+        if (!cancelled) retry = setTimeout(() => void open(), RETRY_MS);
       }
-      const position = (data as LatLonPosition[] | null)?.[0] ?? null;
-      if (position) showPosition(position);
-      if (status === "IN_TRANSIT") start(nextPointIndex(getRoutePoints(), position));
     }
 
     void open();

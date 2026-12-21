@@ -112,4 +112,38 @@ describe("TurnstileWidget", () => {
       vi.useRealTimers();
     }
   });
+
+  it("al desmontar mientras espera token resuelve a null y no llama a reset sobre un widget eliminado", async () => {
+    const { api } = fakeTurnstile(() => undefined);
+    (window as { turnstile?: unknown }).turnstile = api;
+    const ref = createRef<TurnstileHandle>();
+    const { unmount } = render(<TurnstileWidget ref={ref} siteKey="0x4AAA" />);
+
+    const pending = ref.current!.getToken();
+    await vi.waitFor(() => expect(api.execute).toHaveBeenCalledTimes(1));
+    unmount();
+
+    await expect(pending).resolves.toBeNull();
+    expect(api.remove).toHaveBeenCalledWith("w1");
+    expect(api.reset).not.toHaveBeenCalled();
+  });
+
+  it("deduplica llamadas concurrentes a getToken ejecutando el reto una sola vez", async () => {
+    let finish!: (token: string) => void;
+    const { api } = fakeTurnstile((o) => {
+      finish = o.callback;
+    });
+    (window as { turnstile?: unknown }).turnstile = api;
+    const ref = createRef<TurnstileHandle>();
+    render(<TurnstileWidget ref={ref} siteKey="0x4AAA" />);
+
+    const p1 = ref.current!.getToken();
+    const p2 = ref.current!.getToken();
+    await vi.waitFor(() => expect(api.execute).toHaveBeenCalledTimes(1));
+
+    finish("tok-unico");
+    await expect(p1).resolves.toBe("tok-unico");
+    await expect(p2).resolves.toBe("tok-unico");
+    expect(api.execute).toHaveBeenCalledTimes(1);
+  });
 });

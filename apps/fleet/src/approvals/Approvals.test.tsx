@@ -164,4 +164,44 @@ describe("Aprobaciones", () => {
     expect(fake.signOut).toHaveBeenCalled();
     expect(await screen.findByLabelText("Correo")).toBeTruthy();
   });
+
+  it("si decide_agent_approval rechaza la promesa, rehabilita los botones y muestra alerta", async () => {
+    fake.rpc = vi.fn(async (name: string) => {
+      if (name === "is_operator") return { data: true, error: null };
+      if (name === "list_pending_approvals") return { data: [ROW], error: null };
+      if (name === "decide_agent_approval") throw new Error("network down");
+      return { data: null, error: null };
+    });
+    render(<Approvals />);
+
+    const approveBtn = await screen.findByRole("button", { name: "Aprobar el reembolso del pedido 3F2A9C1E" });
+    fireEvent.click(approveBtn);
+
+    expect((await screen.findByRole("alert")).textContent).toBe("No se pudo guardar la decisión. Inténtalo de nuevo.");
+    expect((approveBtn as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it("si signInWithPassword rechaza la promesa, rehabilita el botón Entrar y muestra alerta", async () => {
+    fake.session = null;
+    fake.signIn = vi.fn(async () => {
+      throw new Error("network down");
+    });
+    render(<Approvals />);
+
+    fireEvent.change(await screen.findByLabelText("Correo"), { target: { value: "op@nexus.test" } });
+    fireEvent.change(screen.getByLabelText("Contraseña"), { target: { value: "secreta" } });
+    const submitBtn = screen.getByRole("button", { name: "Entrar" });
+    fireEvent.click(submitBtn);
+
+    expect((await screen.findByRole("alert")).textContent).toBe("Correo o contraseña incorrectos.");
+    expect((submitBtn as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it("una fecha awaiting_since inválida muestra un valor de respaldo en vez de romper el render", async () => {
+    fake.rows = [{ ...ROW, awaiting_since: "fecha-corrupta" }];
+    render(<Approvals />);
+
+    expect(await screen.findByText("3F2A9C1E")).toBeTruthy();
+    expect(screen.getByText("—")).toBeTruthy();
+  });
 });

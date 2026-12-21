@@ -182,9 +182,9 @@ export function OrderCard({ order, onRetryProcess, onPay, onCancel, onOpenInvoic
           {cancelError && <p className="form-error" role="status">{cancelError}</p>}
         </div>
         <a
-          href={`${(import.meta.env.VITE_FLEET_URL || "http://localhost:5174").replace(/\/$/, "")}/?tracking_id=${order.id}`}
+          href={fleetTrackingUrl(order.id)}
           target="_blank"
-          rel="noreferrer"
+          rel="noopener noreferrer"
           className="order-card__track-link"
         >
           <TruckIcon className="icon--inline" /> Rastrear Envío
@@ -192,4 +192,20 @@ export function OrderCard({ order, onRetryProcess, onPay, onCancel, onOpenInvoic
       </div>
     </div>
   );
+}
+
+const DEFAULT_FLEET_URL = "http://localhost:5174";
+
+function fleetTrackingUrl(orderId: string): string {
+  const raw = import.meta.env.VITE_FLEET_URL || DEFAULT_FLEET_URL;
+  let base = DEFAULT_FLEET_URL;
+  try {
+    const parsed = new URL(raw);
+    if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+      base = raw.replace(/\/$/, "");
+    }
+  } catch {
+    base = DEFAULT_FLEET_URL;
+  }
+  return `${base}/?tracking_id=${encodeURIComponent(orderId)}`;
 }

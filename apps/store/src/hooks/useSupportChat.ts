@@ -88,6 +88,7 @@ async function consumeSse(stream: ReadableStream<Uint8Array>, signal: AbortSigna
   let buffer = "";
 
   const dispatch = (block: string) => {
+    if (signal.aborted) return;
     const lines = block.split(/\r?\n/);
     let event = "message";
     const dataLines: string[] = [];
@@ -121,14 +122,18 @@ async function consumeSse(stream: ReadableStream<Uint8Array>, signal: AbortSigna
   };
   signal.addEventListener("abort", onAbort, { once: true });
   try {
-    while (true) {
+    while (!signal.aborted) {
       const { value, done } = await reader.read();
-      if (done) break;
+      if (done || signal.aborted) break;
       buffer += decoder.decode(value, { stream: true });
       const blocks = buffer.split(/\r?\n\r?\n/);
       buffer = blocks.pop() ?? "";
-      for (const block of blocks) if (block.trim() !== "") dispatch(block);
+      for (const block of blocks) {
+        if (signal.aborted) return;
+        if (block.trim() !== "") dispatch(block);
+      }
     }
+    if (signal.aborted) return;
     const tail = buffer + decoder.decode();
     if (tail.trim() !== "") dispatch(tail);
   } finally {
@@ -274,19 +279,23 @@ export function useSupportChat({ onOrdersChanged }: { onOrdersChanged?: () => un
         return;
       }
 
-      const reply = data as { chatId: string; reply: string; proposals: AgentProposal[] };
-      patchChat(chatId, (c) => ({
-        ...c,
-        serverId: reply.chatId ?? c.serverId,
-        messages: [
-          ...c.messages,
-          {
-            role: "assistant",
-            content: reply.reply,
-            ...(reply.proposals.length ? { proposals: reply.proposals.map((p) => ({ ...p, state: "open" as const })) } : {}),
-          },
-        ],
-      }));
+      const reply = data as { chatId?: string; reply: string; proposals?: AgentProposal[] };
+      const proposals = Array.isArray(reply.proposals) ? reply.proposals : [];
+      patchChat(chatId, (c) => {
+        const serverId = reply.chatId ?? c.serverId;
+        return {
+          ...c,
+          ...(serverId !== undefined ? { serverId } : {}),
+          messages: [
+            ...c.messages,
+            {
+              role: "assistant",
+              content: reply.reply,
+              ...(proposals.length ? { proposals: proposals.map((p) => ({ ...p, state: "open" as const })) } : {}),
+            },
+          ],
+        };
+      });
     } catch (err) {
       if (controller.signal.aborted || isAbortError(err)) return;
       setError(agentErrorMessage("AGENT_FAILED"));
@@ -313,9 +322,13 @@ export function useSupportChat({ onOrdersChanged }: { onOrdersChanged?: () => un
   const reject = useCallback(async (proposalId: string) => {
     updateProposal(proposalId, { state: "working" });
     const { data, error: rpcError } = await supabase.rpc("reject_agent_proposal", { p_proposal_id: proposalId });
+    if (rpcError) {
+      updateProposal(proposalId, { state: "failed", note: "No se pudo rechazar. Inténtalo de nuevo." });
+      return;
+    }
     updateProposal(
       proposalId,
-      !rpcError && data === "rejected"
+      data === "rejected"
         ? { state: "rejected", note: "Vale, no se cancela." }
         : { state: "failed", note: "Esta propuesta ya se decidió." },
     );

@@ -163,4 +163,12 @@ describe("OrderCard", () => {
 
     expect(screen.getByText("Pedido cancelado.")).toBeInTheDocument();
   });
+
+  it("codifica el ID del pedido en el enlace de seguimiento y usa rel=noopener noreferrer", () => {
+    render(<OrderCard order={{ ...baseOrder, id: "id&evil=1" }} />);
+
+    const link = screen.getByRole("link", { name: /Rastrear Envío/ });
+    expect(link).toHaveAttribute("rel", "noopener noreferrer");
+    expect(link.getAttribute("href")).toContain("tracking_id=id%26evil%3D1");
+  });
 });

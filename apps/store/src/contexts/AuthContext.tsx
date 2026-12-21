@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import type { User } from "@supabase/supabase-js";
 import { supabase } from "../lib/supabase";
 
@@ -13,21 +13,33 @@ const AuthContext = createContext<AuthContextValue | null>(null);
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [loadingAuth, setLoadingAuth] = useState(true);
+  const inFlightRef = useRef<Promise<User | null> | null>(null);
+  const mountedRef = useRef(true);
 
-  const ensureAuth = useCallback(async () => {
-    const { data: { session } } = await supabase.auth.getSession();
-    if (session?.user) {
-      setUser(session.user);
-      return session.user;
-    }
+  const ensureAuth = useCallback((): Promise<User | null> => {
+    if (inFlightRef.current) return inFlightRef.current;
 
-    const { data, error } = await supabase.auth.signInAnonymously();
-    if (error) throw error;
-    if (data.user) setUser(data.user);
-    return data.user;
+    const request = (async () => {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (session?.user) {
+        if (mountedRef.current) setUser(session.user);
+        return session.user;
+      }
+
+      const { data, error } = await supabase.auth.signInAnonymously();
+      if (error) throw error;
+      if (data.user && mountedRef.current) setUser(data.user);
+      return data.user;
+    })().finally(() => {
+      inFlightRef.current = null;
+    });
+
+    inFlightRef.current = request;
+    return request;
   }, []);
 
   useEffect(() => {
+    mountedRef.current = true;
     let cancelled = false;
 
     (async () => {
@@ -41,11 +53,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     })();
 
     const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
-      setUser(session?.user || null);
+      if (!cancelled) setUser(session?.user || null);
     });
 
     return () => {
       cancelled = true;
+      mountedRef.current = false;
       subscription.unsubscribe();
     };
   }, [ensureAuth]);
