@@ -8,6 +8,7 @@ import { OTLPTraceExporter } from "@opentelemetry/exporter-trace-otlp-proto";
 import { BatchSpanProcessor, TracerProvider } from "@opentelemetry/sdk-trace";
 import type { Telemetry } from "ai";
 import { formatTraceparent } from "../../../packages/domain/src/traceparent.ts";
+import { sha256Hex } from "../_shared/http.ts";
 import { createOtlpFlush, type OtlpConfig, otlpConfig } from "../_shared/otel.ts";
 
 export { type OtlpConfig, otlpConfig };
@@ -28,9 +29,8 @@ export interface TurnTelemetry {
   readonly recordTtft?: (ms: number) => void;
 }
 
-export async function sessionHash(chatId: string, salt: string): Promise<string> {
-  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`${salt}:chat:${chatId}`));
-  return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
+export function sessionHash(chatId: string, salt: string): Promise<string> {
+  return sha256Hex(`${salt}:chat:${chatId}`);
 }
 
 /** Integración del AI SDK: spans GenAI con la sesión y el respaldo como atributos propios. */
@@ -56,15 +56,16 @@ export function agentTelemetry(tracer: Tracer): Telemetry {
  */
 export function createTurnTelemetry(tracer: Tracer, context: TraceContext): TurnTelemetry {
   let rootSpan: Span | null = null;
-  let activeToolSpan: Span | null = null;
+  const toolSpans: Span[] = [];
 
   const trackSpan = (name: string, span: Span): Span => {
     if (!rootSpan) rootSpan = span;
     if (name.includes("proponer_cancelacion")) {
-      activeToolSpan = span;
+      toolSpans.push(span);
       const originalEnd = span.end.bind(span);
       span.end = (...args) => {
-        if (activeToolSpan === span) activeToolSpan = null;
+        const idx = toolSpans.lastIndexOf(span);
+        if (idx !== -1) toolSpans.splice(idx, 1);
         return originalEnd(...args);
       };
     }
@@ -87,7 +88,7 @@ export function createTurnTelemetry(tracer: Tracer, context: TraceContext): Turn
     integration: agentTelemetry(scopedTracer),
     context,
     getTraceparent() {
-      const span = activeToolSpan ?? rootSpan;
+      const span = toolSpans.at(-1) ?? rootSpan;
       if (!span) return null;
       return formatTraceparent(span.spanContext());
     },

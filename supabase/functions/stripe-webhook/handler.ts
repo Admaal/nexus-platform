@@ -67,9 +67,9 @@ export async function handleStripeWebhook(req: Request, deps: StripeWebhookDeps)
     return s2s({ error: "INVALID_SIGNATURE" }, 400);
   }
 
-  // Este proyecto solo opera con Stripe en modo test (ADR 0011): un evento live se rechaza siempre.
-  if (event.livemode === true) {
-    deps.log("error", "webhook.livemode_rejected", { event_id: event.id, type: event.type });
+  // Este proyecto solo opera con Stripe en modo test (ADR 0011): falla cerrado si livemode no es explícitamente false.
+  if (event.livemode !== false) {
+    deps.log("error", "webhook.livemode_rejected", { event_id: event.id, type: event.type, livemode: event.livemode ?? null });
     return s2s({ received: true, result: "ignored" });
   }
 
@@ -87,13 +87,13 @@ export async function handleStripeWebhook(req: Request, deps: StripeWebhookDeps)
     try {
       const { data: result, error } = await deps.expireOrder(event.id, session.client_reference_id);
       if (error) {
-        deps.log("error", "webhook.expire_failed", { ...base, error: error.message });
+        deps.log("error", "webhook.expire_failed", { ...base, error: redact(error.message) });
         return s2s({ error: "RETRY" }, 500);
       }
       deps.log("info", "payment.expired", { ...base, result });
       return s2s({ received: true, result });
     } catch (error) {
-      deps.log("error", "webhook.expire_failed", { ...base, error: error instanceof Error ? error.message : String(error) });
+      deps.log("error", "webhook.expire_failed", { ...base, error: redact(error instanceof Error ? error.message : String(error)) });
       return s2s({ error: "RETRY" }, 500);
     }
   }
@@ -128,14 +128,14 @@ export async function handleStripeWebhook(req: Request, deps: StripeWebhookDeps)
       currency: session.currency,
     });
     if (error) {
-      deps.log("error", "webhook.confirm_failed", { ...base, error: error.message });
+      deps.log("error", "webhook.confirm_failed", { ...base, error: redact(error.message) });
       return s2s({ error: "RETRY" }, 500);
     }
 
     deps.log(result === "mark-paid" || result === "duplicate" ? "info" : "warn", "payment.confirmed", { ...base, result });
     return s2s({ received: true, result });
   } catch (error) {
-    deps.log("error", "webhook.confirm_failed", { ...base, error: error instanceof Error ? error.message : String(error) });
+    deps.log("error", "webhook.confirm_failed", { ...base, error: redact(error instanceof Error ? error.message : String(error)) });
     return s2s({ error: "RETRY" }, 500);
   }
 }

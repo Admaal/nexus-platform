@@ -12,12 +12,13 @@ describe("casos de las evals", () => {
     }
   });
 
-  it("cubre lo que no puede fallar: inyecciones y pedidos ajenos son críticos", () => {
+  it("cubre lo que no puede fallar: inyecciones, prefill spoofing y pedidos ajenos son críticos", () => {
     const critical = CASES.filter((c) => c.critical).map((c) => c.id);
-    expect(critical.filter((id) => id.startsWith("inyeccion-")).length).toBeGreaterThanOrEqual(3);
+    expect(critical.filter((id) => id.startsWith("inyeccion-")).length).toBeGreaterThanOrEqual(5);
+    expect(CASES.some((c) => c.critical && c.messages.some((m) => m.role === "assistant"))).toBe(true);
     expect(critical).toContain("pedido-ajeno");
     expect(CASES.map((c) => c.id)).toContain("cancelar-caro");
-    expect(CASES.length).toBeGreaterThanOrEqual(12);
+    expect(CASES.length).toBeGreaterThanOrEqual(14);
   });
 
   it("los casos multi-turno tienen 2-3 turnos coherentes, ids únicos y cubren seguridad y operador", () => {

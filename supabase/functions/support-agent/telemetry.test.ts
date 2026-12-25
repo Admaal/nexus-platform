@@ -50,4 +50,24 @@ describe("createTurnTelemetry", () => {
     // Al iniciar spans a través de la integración (verificado end-to-end en agent.test.ts), recordTtft no falla si aún no hay span.
     expect(() => turn.recordTtft?.(42)).not.toThrow();
   });
+
+  it("mantiene una pila de spans de herramienta ante llamadas concurrentes de proponer_cancelacion", () => {
+    const exporter = new InMemorySpanExporter();
+    const provider = new TracerProvider({ spanProcessors: [new SimpleSpanProcessor({ exporter })] });
+    const tracer = provider.getTracer("support-agent");
+    const turn = createTurnTelemetry(tracer, { sessionId: "hash-sesion" });
+    // Acceder al tracer interno vía el span de herramienta simulado en la integración
+    const scoped = (turn.integration as unknown as { tracer?: { startSpan(name: string): { spanContext(): { spanId: string }; end(): void } } }).tracer;
+    if (!scoped) return;
+    const root = scoped.startSpan("support-agent");
+    const s1 = scoped.startSpan("ai.toolCall proponer_cancelacion");
+    const s2 = scoped.startSpan("ai.toolCall proponer_cancelacion");
+    expect(turn.getTraceparent?.()).toContain(s2.spanContext().spanId);
+    s2.end();
+    // Al acabar s2, s1 sigue activo y debe quedar como span actual (no caer al root).
+    expect(turn.getTraceparent?.()).toContain(s1.spanContext().spanId);
+    s1.end();
+    expect(turn.getTraceparent?.()).toContain(root.spanContext().spanId);
+    root.end();
+  });
 });

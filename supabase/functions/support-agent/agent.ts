@@ -73,9 +73,12 @@ export class AgentBusyError extends Error {
 
 const BUSY_STATUS = new Set([429, 500, 502, 503, 504]);
 
-/** Saturación del proveedor (429 o 5xx), también tras agotar los reintentos del SDK. */
+/** Saturación del proveedor (429/5xx) o timeout antes de comprometer el turno, también envuelto en RetryError. */
 export function isModelBusy(error: unknown): boolean {
   const last = RetryError.isInstance(error) ? error.lastError : error;
+  if ((last instanceof Error || (typeof DOMException !== "undefined" && last instanceof DOMException)) && last.name === "TimeoutError") {
+    return true;
+  }
   return APICallError.isInstance(last) && last.statusCode !== undefined && BUSY_STATUS.has(last.statusCode);
 }
 
@@ -84,6 +87,19 @@ const turnCommitted = new WeakSet<object>();
 
 function markCommitted(error: unknown): void {
   if (typeof error === "object" && error !== null) turnCommitted.add(error);
+}
+
+function attachToolCalls(error: unknown, toolCalls: readonly ToolTrace[]): void {
+  if (typeof error === "object" && error !== null && toolCalls.length > 0) {
+    (error as { toolCalls?: ToolTrace[] }).toolCalls = [...toolCalls];
+  }
+}
+
+/** Extrae las herramientas ya ejecutadas de un error de turno para no perder su rastro en auditoría. */
+export function getPartialToolCalls(error: unknown): ToolTrace[] {
+  if (typeof error !== "object" || error === null) return [];
+  const raw = (error as { toolCalls?: unknown }).toolCalls;
+  return Array.isArray(raw) ? (raw as ToolTrace[]) : [];
 }
 
 /**
@@ -251,7 +267,10 @@ export async function runAgentTurn({ model, data, messages, timeoutMs = AGENT_TU
     };
   } catch (error: unknown) {
     // Si ya se ejecutaron herramientas, otro modelo repetiría sus efectos: runWithFallback no reintenta.
-    if (toolCalls.length > 0) markCommitted(error);
+    if (toolCalls.length > 0) {
+      markCommitted(error);
+      attachToolCalls(error, toolCalls);
+    }
     throw error;
   } finally {
     cleanup();
@@ -330,6 +349,7 @@ export async function streamAgentTurn({
     };
   } catch (error: unknown) {
     if (toolCalls.length > 0 || reply.length > 0) markCommitted(error);
+    if (toolCalls.length > 0) attachToolCalls(error, toolCalls);
     throw error;
   } finally {
     cleanup();

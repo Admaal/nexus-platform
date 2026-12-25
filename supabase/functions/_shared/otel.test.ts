@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { createOtlpFlush } from "./otel.ts";
+import { createOtlpFlush, otlpConfig } from "./otel.ts";
 
 describe("createOtlpFlush", () => {
   it("ejecuta forceFlush y no registra error cuando tiene éxito", async () => {
@@ -65,5 +65,22 @@ describe("createOtlpFlush", () => {
       process.off("unhandledRejection", onUnhandled);
       vi.useRealTimers();
     }
+  });
+
+  it("otlpConfig rechaza LANGFUSE_BASE_URL no-HTTPS y createOtlpFlush redacta credenciales en error.message", async () => {
+    expect(
+      otlpConfig((k) => ({
+        LANGFUSE_PUBLIC_KEY: "pk-lf-1",
+        LANGFUSE_SECRET_KEY: "sk-lf-2",
+        LANGFUSE_BASE_URL: "http://insecure.example.com",
+      }[k])),
+    ).toBeNull();
+
+    const forceFlush = vi.fn(async () => {
+      throw new Error("401 Authorization: Basic cGstbGY6c2stbGY=");
+    });
+    const log = vi.fn();
+    await createOtlpFlush({ forceFlush }, log, 50)();
+    expect(log).toHaveBeenCalledWith("otel.export", { error: "401 Authorization: Basic [redacted]" });
   });
 });

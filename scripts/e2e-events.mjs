@@ -130,6 +130,7 @@ const { data: hookOrder } = await admin.from("orders").select("total").eq("id", 
 const completedEvent = JSON.stringify({
   id: `evt_e2e_${Date.now()}`,
   object: "event",
+  livemode: false,
   type: "checkout.session.completed",
   data: {
     object: {
@@ -172,6 +173,7 @@ const sessionEvent = (type, id, amount, suffix, session = `cs_e2e_${suffix}_${Da
   JSON.stringify({
     id: `evt_e2e_${suffix}_${Date.now()}`,
     object: "event",
+    livemode: false,
     type,
     data: {
       object: {

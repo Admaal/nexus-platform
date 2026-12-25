@@ -74,10 +74,16 @@ describe("refundWithStripe", () => {
     expect((await failure(refundWithStripe(stripe.client, refund))).errorClass).toBe("transient");
   });
 
-  it.each(["failed", "canceled"])("un reembolso %s en Stripe va a la DLQ", async (status) => {
+  it.each(["failed", "canceled", "requires_action"])("un reembolso %s en Stripe va a la DLQ", async (status) => {
     const stripe = fakeStripe({ create: () => Promise.resolve({ id: "re_x", status }) });
 
     expect((await failure(refundWithStripe(stripe.client, refund))).errorClass).toBe("permanent");
+  });
+
+  it("un reembolso pending en Stripe se trata como transitorio hasta resolverse", async () => {
+    const stripe = fakeStripe({ create: () => Promise.resolve({ id: "re_p", status: "pending" }) });
+
+    expect((await failure(refundWithStripe(stripe.client, refund))).errorClass).toBe("transient");
   });
 
   it("si llega traceparent válido, añade trace_id a metadata y mantiene idempotencyKey en reintentos", async () => {

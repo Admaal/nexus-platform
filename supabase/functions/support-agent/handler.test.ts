@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { AgentBusyError } from "./agent.ts";
 import {
+  type AuditRow,
   clientIp,
   type HandlerDeps,
   handleAgentRequest,
@@ -14,7 +15,7 @@ const GEMINI_KEY = "AIzaSyFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE12";
 
 function deps(overrides: Partial<HandlerDeps> = {}) {
   const logs: string[] = [];
-  const audits: unknown[] = [];
+  const audits: AuditRow[] = [];
   const base: HandlerDeps = {
     enabled: true,
     ip: "203.0.113.7",
@@ -493,5 +494,19 @@ describe("redact y verifyTurnstileToken", () => {
       fetcher: failFetch,
       log: vi.fn(),
     })).toBe(false);
+  });
+
+  it("conserva los toolCalls parciales en agent_turns si el turno falla tras ejecutar herramientas", async () => {
+    const partial = [{ name: "proponer_cancelacion", input: { ref: "3F2A9C1E" }, output: { decision: "cancel-and-refund" } }];
+    const { deps: d, audits } = deps({
+      runTurn: async () => {
+        const err = new Error("model crashed after tool");
+        (err as Error & { toolCalls?: unknown }).toolCalls = partial;
+        throw err;
+      },
+    });
+    const res = await handleAgentRequest(body(ask), d);
+    expect(res.status).toBe(502);
+    expect(audits[0]?.toolCalls).toEqual(partial);
   });
 });

@@ -1,9 +1,12 @@
 import { PDFDocument, rgb, StandardFonts } from "pdf-lib";
+import { z } from "zod";
 import { emailProvider } from "../../../packages/domain/src/events.ts";
 import { toPrintable, wrapText } from "../../../packages/domain/src/invoiceText.ts";
+import { orderRef } from "../../../packages/domain/src/orderRef.ts";
 import { errorFromStatus, StepError } from "./errors.ts";
 
 export { errorFromStatus, StepError } from "./errors.ts";
+export { orderRef as shortRef } from "../../../packages/domain/src/orderRef.ts";
 export { refundWithStripe, stripeError, type RefundToExecute, type StripeRefundClient } from "./stripeRefund.ts";
 
 export interface OrderItem {
@@ -21,7 +24,24 @@ export interface OrderRecord {
   customer_name: string | null;
   customer_email: string;
   shipping_address: string | null;
+  created_at?: string | null;
 }
+
+export const orderRecordSchema = z.object({
+  id: z.uuid(),
+  user_id: z.uuid(),
+  status: z.string().min(1),
+  total: z.coerce.number().finite().nonnegative(),
+  items: z.array(z.object({
+    name: z.string(),
+    price: z.coerce.number().finite().nonnegative(),
+    quantity: z.coerce.number().int().positive(),
+  })),
+  customer_name: z.string().nullable(),
+  customer_email: z.string(),
+  shipping_address: z.string().nullable(),
+  created_at: z.string().nullable().optional(),
+});
 
 export function escapeHtml(value: unknown): string {
   return String(value ?? "")
@@ -30,10 +50,6 @@ export function escapeHtml(value: unknown): string {
     .replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;")
     .replace(/'/g, "&#39;");
-}
-
-export function shortRef(orderId: string): string {
-  return (orderId.split("-")[0] ?? orderId).toUpperCase();
 }
 
 // ---------- PDF ----------
@@ -57,8 +73,10 @@ export async function renderInvoicePdf(order: OrderRecord): Promise<Uint8Array> 
   page.drawText("NEXUS COMMERCE", { x: 50, y: height - 60, size: 24, font: bold, color: rgb(0.1, 0.1, 0.1) });
   page.drawText("FACTURA OFICIAL", { x: 50, y: height - 85, size: 12, font, color: rgb(0.4, 0.4, 0.4) });
 
-  page.drawText(`Ref Pedido: ${shortRef(order.id)}`, { x: 50, y: height - 130, size: 10, font: bold });
-  page.drawText(`Fecha: ${new Date().toLocaleDateString("es-ES")}`, { x: 50, y: height - 145, size: 10, font });
+  const parsedDate = order.created_at ? new Date(order.created_at) : new Date();
+  const invoiceDate = Number.isNaN(parsedDate.getTime()) ? new Date() : parsedDate;
+  page.drawText(`Ref Pedido: ${orderRef(order.id)}`, { x: 50, y: height - 130, size: 10, font: bold });
+  page.drawText(`Fecha: ${invoiceDate.toLocaleDateString("es-ES")}`, { x: 50, y: height - 145, size: 10, font });
 
   page.drawText("FACTURAR A:", { x: BILLING_X, y: height - 130, size: 10, font: bold });
   let billingY = height - 145;
@@ -78,6 +96,7 @@ export async function renderInvoicePdf(order: OrderRecord): Promise<Uint8Array> 
     page = pdfDoc.addPage(PAGE_SIZE);
     y = height - 60;
   };
+  ensureRoom(25);
   page.drawRectangle({ x: 50, y: y - 5, width: 495, height: 20, color: rgb(0.95, 0.95, 0.95) });
   page.drawText("CANT.", { x: 60, y, size: 9, font: bold });
   page.drawText("CONCEPTO", { x: 120, y, size: 9, font: bold });
@@ -87,7 +106,7 @@ export async function renderInvoicePdf(order: OrderRecord): Promise<Uint8Array> 
 
   for (const item of order.items) {
     const lineTotal = (item.quantity * item.price).toFixed(2);
-    ensureRoom(0);
+    ensureRoom(25);
     page.drawText(`${item.quantity}`, { x: 65, y, size: 10, font });
     page.drawText(printable(item.name).substring(0, 40), { x: 120, y, size: 10, font });
     page.drawText(`${item.price} €`, { x: 420, y, size: 10, font });

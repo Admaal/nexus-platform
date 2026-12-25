@@ -109,4 +109,22 @@ describe("telemetry-ingest/handler", () => {
     expect(res429.status).toBe(429);
     expect(res429.headers.get("Retry-After")).toBe("60");
   });
+
+  it("rechaza timestamps futuros o demasiado antiguos fuera de la ventana de ±5 min", async () => {
+    const deps = makeDeps();
+    const future = JSON.stringify({
+      truck_id: ORDER_ID,
+      location: { lat: 39.86, lon: -4.02 },
+      timestamp: new Date(Date.now() + 10 * 60_000).toISOString(),
+    });
+    expect((await handleTelemetryIngest(req(future), deps)).status).toBe(400);
+
+    const past = JSON.stringify({
+      truck_id: ORDER_ID,
+      location: { lat: 39.86, lon: -4.02 },
+      timestamp: new Date(Date.now() - 10 * 60_000).toISOString(),
+    });
+    expect((await handleTelemetryIngest(req(past), deps)).status).toBe(400);
+    expect(deps.insertTelemetry).not.toHaveBeenCalled();
+  });
 });
