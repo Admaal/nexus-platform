@@ -1,43 +1,47 @@
 // Agente de postventa (ADR 0013). Lee y propone con el JWT de la persona; nunca ejecuta acciones.
-// Modelo: Gemini con GOOGLE_GENERATIVE_AI_API_KEY, o el modelo fake con AGENT_FAKE=true (solo local y CI).
-// Sin ninguno de los dos responde 503. Un chat nuevo exige Cloudflare Turnstile (TURNSTILE_SECRET_KEY) y los
-// límites por IP usan sha256(ip + AGENT_IP_SALT); sin esos dos secretos también responde 503 (ADR 0014).
+// Modelo: Gemini con GOOGLE_GENERATIVE_AI_API_KEY (tiene precedencia), o el modelo fake con AGENT_FAKE=true
+// (solo permitido en local/CI). Sin ninguno de los dos responde 503. Un chat nuevo exige Cloudflare Turnstile
+// (TURNSTILE_SECRET_KEY) y los límites por IP usan sha256(ip + AGENT_IP_SALT); sin ambos también responde 503.
 // Trazas OTel a Langfuse con LANGFUSE_PUBLIC_KEY y LANGFUSE_SECRET_KEY; sin ellas no hay trazas (ADR 0015).
 
 import { createGoogleGenerativeAI } from "@ai-sdk/google";
-import { createClient } from "npm:@supabase/supabase-js@2";
+import type { SupabaseClient } from "@supabase/supabase-js";
+import type { LanguageModel } from "ai";
 import { orderRef } from "../../../packages/domain/src/orderRef.ts";
+import { isFakeAllowed, requireHttpsOrLocalUrl } from "../_shared/env.ts";
 import { allowedOriginsFromEnv, corsHeadersFor, createTimedFetch, json, log, preflight, readTextWithLimit, redact } from "../_shared/http.ts";
+import { createAdminClient, createUserClient, verifyBearerUser } from "../_shared/supabase.ts";
 import {
   type AgentData,
+  type AgentTurn,
   type OrderSummary,
   type ProposalResult,
   runAgentTurn,
   runWithFallback,
   streamAgentTurn,
 } from "./agent.ts";
-import { fakeAgentModel } from "./fakeModel.ts";
 import { clientIp, type HandlerDeps, handleAgentRequest, handleAgentStreamRequest, verifyTurnstileToken } from "./handler.ts";
-import { otlpConfig, sessionHash, startTelemetry } from "./telemetry.ts";
+import { otlpConfig, sessionHash, startTelemetry, type TurnTelemetry } from "./telemetry.ts";
 
 const MAX_BODY_BYTES = 16_384;
-const SUPABASE_URL = Deno.env.get("SUPABASE_URL") ?? "";
-const ANON_KEY = Deno.env.get("SUPABASE_ANON_KEY") ?? "";
-const apiKey = Deno.env.get("GOOGLE_GENERATIVE_AI_API_KEY");
-const fake = Deno.env.get("AGENT_FAKE") === "true";
-const modelId = Deno.env.get("AGENT_MODEL") ?? "gemini-3.5-flash-lite";
+const SUPABASE_URL = (Deno.env.get("SUPABASE_URL") ?? "").trim();
+const ANON_KEY = (Deno.env.get("SUPABASE_ANON_KEY") ?? "").trim();
+const apiKey = (Deno.env.get("GOOGLE_GENERATIVE_AI_API_KEY") ?? "").trim();
+const google = apiKey ? createGoogleGenerativeAI({ apiKey }) : null;
+// Gemini real tiene siempre precedencia sobre AGENT_FAKE; el modo fake solo se permite en local/CI.
+const fake = !google && isFakeAllowed(Deno.env.get("AGENT_FAKE"), SUPABASE_URL);
+const modelId = (Deno.env.get("AGENT_MODEL") ?? "gemini-3.5-flash-lite").trim();
 // Respaldo si el principal está saturado (503 «high demand»); igual al principal = sin respaldo.
-const fallbackModelId = Deno.env.get("AGENT_FALLBACK_MODEL") ?? "gemini-3.5-flash";
+const fallbackModelId = (Deno.env.get("AGENT_FALLBACK_MODEL") ?? "gemini-3.5-flash").trim();
 const turnstileSecret = (Deno.env.get("TURNSTILE_SECRET_KEY") ?? "").trim();
 const ipSalt = (Deno.env.get("AGENT_IP_SALT") ?? "").trim();
-const rawStoreUrl = (Deno.env.get("STORE_URL") ?? "").trim().replace(/\/$/, "");
-const storeUrl = rawStoreUrl || "http://localhost:5173";
-const envOrigins = allowedOriginsFromEnv((key) => Deno.env.get(key));
-const allowedOrigins = envOrigins.length > 0 ? envOrigins : [storeUrl];
+const storeUrl = requireHttpsOrLocalUrl(Deno.env.get("STORE_URL"), SUPABASE_URL, "http://localhost:5173");
+const envOrigins = allowedOriginsFromEnv((key) => Deno.env.get(key), ["STORE_URL"]);
+const allowedOrigins = envOrigins.length > 0 ? envOrigins : storeUrl ? [storeUrl] : [];
 const expectedTurnstileHostname = (() => {
-  if (!rawStoreUrl) return null;
+  if (!storeUrl) return null;
   try {
-    return new URL(rawStoreUrl).hostname;
+    return new URL(storeUrl).hostname;
   } catch {
     return null;
   }
@@ -60,13 +64,25 @@ function verifyTurnstile(token: string, ip: string | null): Promise<boolean> {
 }
 
 const timedFetch = createTimedFetch(10_000);
-const admin = createClient(SUPABASE_URL, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "", {
-  global: { fetch: timedFetch },
-});
-const google = apiKey ? createGoogleGenerativeAI({ apiKey }) : null;
+const admin = createAdminClient(SUPABASE_URL, (Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "").trim(), timedFetch);
 
-// deno-lint-ignore no-explicit-any
-function dataFor(asUser: any): AgentData {
+const fakeModelFactory: (() => LanguageModel) | null = fake
+  ? (await import("./fakeModel.ts")).fakeAgentModel
+  : null;
+
+interface OrderRow {
+  readonly id: string;
+  readonly status: string;
+  readonly total: number | string;
+  readonly created_at: string;
+  readonly shipments: { readonly status: string }[] | { readonly status: string } | null;
+}
+
+function firstShipmentStatus(shipments: OrderRow["shipments"]): string | null {
+  return (Array.isArray(shipments) ? shipments[0]?.status : shipments?.status) ?? null;
+}
+
+function dataFor(asUser: SupabaseClient): AgentData {
   return {
     async listOrders() {
       const { data, error } = await asUser
@@ -75,24 +91,33 @@ function dataFor(asUser: any): AgentData {
         .order("created_at", { ascending: false })
         .limit(10);
       if (error) throw new Error(`orders: ${error.message}`);
-      return (data ?? []).map((o: {
-        id: string;
-        status: string;
-        total: number;
-        created_at: string;
-        shipments: { status: string }[] | { status: string } | null;
-      }): OrderSummary => ({
+      return ((data ?? []) as OrderRow[]).map((o): OrderSummary => ({
         ref: orderRef(o.id),
         status: o.status,
         total: Number(o.total),
         createdAt: o.created_at,
-        shipmentStatus: (Array.isArray(o.shipments) ? o.shipments[0]?.status : o.shipments?.status) ?? null,
+        shipmentStatus: firstShipmentStatus(o.shipments),
       }));
     },
     async shipmentStatus(ref) {
-      const orders = await this.listOrders();
-      const order = orders.find((o) => o.ref === ref);
-      return order ? { found: true, orderStatus: order.status, shipmentStatus: order.shipmentStatus } : { found: false };
+      const prefix = ref.toLowerCase();
+      if (!/^[0-9a-f]{8}$/.test(prefix)) return { found: false };
+      // Rango UUID exacto sobre la PK: encuentra cualquier pedido propio aunque tenga más de 10.
+      const { data, error } = await asUser
+        .from("orders")
+        .select("id, status, shipments(status)")
+        .gte("id", `${prefix}-0000-0000-0000-000000000000`)
+        .lte("id", `${prefix}-ffff-ffff-ffff-ffffffffffff`)
+        .limit(1)
+        .maybeSingle();
+      if (error) throw new Error(`shipmentStatus: ${error.message}`);
+      if (!data) return { found: false };
+      const row = data as Pick<OrderRow, "id" | "status" | "shipments">;
+      return {
+        found: true,
+        orderStatus: row.status,
+        shipmentStatus: firstShipmentStatus(row.shipments),
+      };
     },
     async proposeCancellation(ref, traceparent) {
       const args = traceparent ? { p_order_ref: ref, p_traceparent: traceparent } : { p_order_ref: ref };
@@ -112,33 +137,23 @@ Deno.serve(async (req: Request) => {
   if (!authorization) return json({ error: "AUTH_REQUIRED" }, 401, corsOpts);
 
   // Cliente con el JWT de la persona: la RLS y auth.uid() deciden qué pedidos ve y puede proponer.
-  const asUser = createClient(SUPABASE_URL, ANON_KEY, {
-    global: { headers: { Authorization: authorization }, fetch: timedFetch },
-  });
-  const models = fake
-    ? [{ id: "fake-agent", model: fakeAgentModel() }]
-    : google
-      ? [modelId, fallbackModelId].filter((id, i, all) => id && all.indexOf(id) === i).map((id) => ({ id, model: google(id) }))
+  const asUser = createUserClient(SUPABASE_URL, ANON_KEY, authorization, timedFetch);
+  const models: { id: string; model: LanguageModel }[] = google
+    ? [modelId, fallbackModelId].filter((id, i, all) => id && all.indexOf(id) === i).map((id) => ({ id, model: google(id) }))
+    : fakeModelFactory
+      ? [{ id: "fake-agent", model: fakeModelFactory() }]
       : [];
   const model = models[0]?.model ?? null;
 
-  let userId: string | undefined;
-  try {
-    // deno-lint-ignore no-explicit-any
-    const { data: who, error: authError } = await (asUser.auth as any).getUser();
-    if (authError && !who?.user) {
-      const status = Number((authError as { status?: unknown }).status);
-      if (status >= 500) {
-        log("error", "agent.auth_unavailable", { error: redact(String(authError.message ?? "auth")) });
-        return json({ error: "AGENT_FAILED" }, 503, corsOpts);
-      }
+  const verified = await verifyBearerUser(authorization, (jwt) => asUser.auth.getUser(jwt));
+  if (!verified.ok) {
+    if (verified.status === 503) {
+      log("error", "agent.auth_unavailable", { error: redact(verified.error) });
+      return json({ error: "AGENT_FAILED" }, 503, corsOpts);
     }
-    userId = who?.user?.id;
-  } catch (err) {
-    log("error", "agent.auth_failed", { error: redact(err instanceof Error ? err.message : String(err)) });
-    return json({ error: "AGENT_FAILED" }, 503, corsOpts);
+    return json({ error: "AUTH_REQUIRED" }, 401, corsOpts);
   }
-  if (!userId) return json({ error: "AUTH_REQUIRED" }, 401, corsOpts);
+  const userId = verified.userId;
 
   let rawText: Awaited<ReturnType<typeof readTextWithLimit>>;
   try {
@@ -153,6 +168,28 @@ Deno.serve(async (req: Request) => {
   } catch {
     rawBody = null;
   }
+
+  async function executeWithFallback(
+    chatId: string,
+    run: (selectedModel: LanguageModel, telemetry: TurnTelemetry | undefined) => Promise<AgentTurn>,
+  ): Promise<AgentTurn> {
+    const sessionId = otel ? await sessionHash(chatId, ipSalt) : "";
+    let fallbackFrom: string | undefined;
+    const { result, modelId: used } = await runWithFallback(
+      models,
+      (m) =>
+        run(
+          m,
+          otel ? otel.forTurn({ sessionId, ...(fallbackFrom ? { fallbackFrom } : {}) }) : undefined,
+        ),
+      (from, to) => {
+        fallbackFrom = from;
+        log("warn", "agent.fallback", { from, to, reason: "model-busy" });
+      },
+    );
+    return { ...result, model: used };
+  }
+
   const deps: HandlerDeps = {
     enabled: model !== null && turnstileSecret !== "" && ipSalt !== "",
     ip: clientIp(req.headers),
@@ -163,7 +200,7 @@ Deno.serve(async (req: Request) => {
       if (error || !data) throw new Error(`start_agent_chat: ${error?.message ?? "empty response"}`);
       return { decision: data.decision, chatId: data.chat_id };
     },
-    model: fake ? "fake-agent" : modelId,
+    model: google ? modelId : "fake-agent",
     now: () => Date.now(),
     log,
     async startTurn(chatId, ipHash) {
@@ -171,52 +208,26 @@ Deno.serve(async (req: Request) => {
       if (error || !data) throw new Error(`start_agent_turn: ${error?.message ?? "empty response"}`);
       return { decision: data.decision, turnId: data.turn_id };
     },
-    runTurn: async (messages, chatId) => {
-      const sessionId = otel ? await sessionHash(chatId, ipSalt) : "";
-      let fallbackFrom: string | undefined;
-      const { result, modelId: used } = await runWithFallback(
-        models,
-        (m) =>
-          runAgentTurn({
-            model: m,
-            data: dataFor(asUser),
-            messages,
-            signal: req.signal,
-            telemetry: otel
-              ? otel.forTurn({ sessionId, ...(fallbackFrom ? { fallbackFrom } : {}) })
-              : undefined,
-          }),
-        (from, to) => {
-          fallbackFrom = from;
-          log("warn", "agent.fallback", { from, to, reason: "model-busy" });
-        },
-      );
-      return { ...result, model: used };
-    },
-    runStreamTurn: async (messages, chatId, hooks) => {
-      const sessionId = otel ? await sessionHash(chatId, ipSalt) : "";
-      let fallbackFrom: string | undefined;
-      const { result, modelId: used } = await runWithFallback(
-        models,
-        (m) =>
-          streamAgentTurn({
-            model: m,
-            data: dataFor(asUser),
-            messages,
-            signal: hooks.signal,
-            onDelta: hooks.onDelta,
-            onProposal: hooks.onProposal,
-            telemetry: otel
-              ? otel.forTurn({ sessionId, ...(fallbackFrom ? { fallbackFrom } : {}) })
-              : undefined,
-          }),
-        (from, to) => {
-          fallbackFrom = from;
-          log("warn", "agent.fallback", { from, to, reason: "model-busy" });
-        },
-      );
-      return { ...result, model: used };
-    },
+    runTurn: (messages, chatId) =>
+      executeWithFallback(chatId, (m, telemetry) =>
+        runAgentTurn({
+          model: m,
+          data: dataFor(asUser),
+          messages,
+          signal: req.signal,
+          telemetry,
+        })),
+    runStreamTurn: (messages, chatId, hooks) =>
+      executeWithFallback(chatId, (m, telemetry) =>
+        streamAgentTurn({
+          model: m,
+          data: dataFor(asUser),
+          messages,
+          signal: hooks.signal,
+          onDelta: hooks.onDelta,
+          onProposal: hooks.onProposal,
+          telemetry,
+        })),
     afterResponse: otel
       ? () => {
         const flush = otel.flush();
@@ -234,7 +245,7 @@ Deno.serve(async (req: Request) => {
         output_tokens: row.outputTokens,
         duration_ms: row.durationMs,
       }).eq("id", row.turnId);
-      if (error) log("error", "agent.audit_failed", { turnId: row.turnId, error: error.message });
+      if (error) log("error", "agent.audit_failed", { turnId: row.turnId, error: redact(error.message) });
     },
   };
 

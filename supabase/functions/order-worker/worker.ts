@@ -20,14 +20,50 @@ export interface QueueMessage {
   readonly payload: QueuePayload;
 }
 
-const payloadSchema = z.object({
-  event_id: z.string().min(1),
-  type: z.enum(["order.created", "refund.requested"]),
-  order_id: z.uuid(),
-  correlation_id: z.string().min(1),
-  refund_id: z.uuid().optional(),
-  traceparent: z.string().optional(),
-});
+const payloadSchema = z.discriminatedUnion("type", [
+  z.object({
+    event_id: z.string().min(1),
+    type: z.literal("order.created"),
+    order_id: z.uuid(),
+    correlation_id: z.string().min(1),
+    traceparent: z.string().optional(),
+  }),
+  z.object({
+    event_id: z.string().min(1),
+    type: z.literal("refund.requested"),
+    order_id: z.uuid(),
+    correlation_id: z.string().min(1),
+    refund_id: z.uuid(),
+    traceparent: z.string().optional(),
+  }),
+]);
+
+export interface ReadBudgetInput {
+  readonly startedAt: number;
+  readonly timeBudgetMs: number;
+  readonly safetyMarginMs: number;
+  readonly now: number;
+}
+
+/** Evita pedir otro lote si no queda margen suficiente para procesarlo sin quemar read_ct. */
+export function hasReadBudget({ startedAt, timeBudgetMs, safetyMarginMs, now }: ReadBudgetInput): boolean {
+  return now - startedAt < timeBudgetMs - safetyMarginMs;
+}
+
+/** Decide cómo ejecutar un reembolso sin caer jamás a fake_re_ cuando la ruta exige Stripe. */
+export function resolveRefundExecution(
+  route: "stripe" | "fake" | "misconfigured",
+  hasStripeClient: boolean,
+): "stripe" | "fake" {
+  if (route === "fake") return "fake";
+  if (route === "stripe") {
+    if (!hasStripeClient) {
+      throw new StepError("Cliente de Stripe no inicializado para reembolso", "permanent");
+    }
+    return "stripe";
+  }
+  throw new StepError("Proveedor de reembolso no configurado para este cobro", "permanent");
+}
 
 export interface RpcOutcome {
   readonly error: { readonly message: string } | null;

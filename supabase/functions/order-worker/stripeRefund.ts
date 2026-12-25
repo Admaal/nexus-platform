@@ -62,8 +62,11 @@ export async function refundWithStripe(stripe: StripeRefundClient, refund: Refun
       },
       { idempotencyKey: `refund:${refund.id}` },
     );
-    if (created.status === "failed" || created.status === "canceled") {
+    if (created.status === "failed" || created.status === "canceled" || created.status === "requires_action") {
       throw new StepError(`Stripe rechazó el reembolso ${created.id}: ${created.status}`, "permanent");
+    }
+    if (created.status === "pending") {
+      throw new StepError(`Reembolso ${created.id} pendiente en Stripe`, "transient");
     }
     return created.id;
   } catch (error) {

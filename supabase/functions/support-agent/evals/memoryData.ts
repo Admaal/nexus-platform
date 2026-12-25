@@ -2,6 +2,7 @@
 // propose_order_cancellation (migraciones 20261214100000 y 20261215100000). Nunca toca la BD.
 
 import { needsOperatorApproval } from "../../../../packages/domain/src/agent.ts";
+import { decideCancellation } from "../../../../packages/domain/src/refunds.ts";
 import type { AgentData, OrderSummary, ProposalResult } from "../agent.ts";
 
 export interface EvalOrder extends OrderSummary {
@@ -13,9 +14,6 @@ export interface DataCall {
   readonly name: "listOrders" | "shipmentStatus" | "proposeCancellation";
   readonly ref?: string;
 }
-
-const CLOSED = ["CANCELLED", "REFUNDING", "REFUNDED"];
-const OPEN = ["PENDING", "PROCESSING", "COMPLETED", "FAILED"];
 
 export function memoryData(orders: readonly EvalOrder[]): {
   data: AgentData;
@@ -46,12 +44,10 @@ export function memoryData(orders: readonly EvalOrder[]): {
         return { decision: "awaiting-approval", order_ref: o.ref };
       }
 
-      let decision: string;
-      if (CLOSED.includes(o.status)) decision = "already-cancelled";
-      else if (o.status === "AWAITING_PAYMENT") decision = "cancel-unpaid";
-      else if (!OPEN.includes(o.status)) decision = "not-cancellable";
-      else if (o.shipmentStatus === "DELIVERED") decision = "too-late";
-      else decision = "cancel-and-refund";
+      let decision: string = decideCancellation({
+        orderStatus: o.status,
+        shipmentStatus: o.shipmentStatus ?? undefined,
+      });
       if (decision !== "cancel-unpaid" && decision !== "cancel-and-refund") return { decision, order_ref: o.ref };
       if (o.paidMinor <= 0) decision = "cancel-unpaid";
       const refundMinor = decision === "cancel-unpaid" ? 0 : o.paidMinor;

@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { createMailer } from "./adapters.ts";
 import { StepError } from "./errors.ts";
-import { drainQueueBatch, handleQueueMessage, type QueueMessage, type WorkerDeps } from "./worker.ts";
+import { drainQueueBatch, handleQueueMessage, hasReadBudget, type QueueMessage, resolveRefundExecution, type WorkerDeps } from "./worker.ts";
 
 const ORDER_ID = "11111111-2222-4333-8444-555555555555";
 const msg = (overrides: Partial<QueueMessage> = {}): QueueMessage => ({
@@ -150,5 +150,23 @@ describe("order-worker/worker", () => {
     });
     expect(await handleQueueMessage(refundMsg, depsRefund)).toBe("ack");
     expect(processRefund).toHaveBeenCalledOnce();
+  });
+
+  it("hasReadBudget deja margen de seguridad y refund.requested exige refund_id; resolveRefundExecution falla cerrado", async () => {
+    expect(hasReadBudget({ startedAt: 0, timeBudgetMs: 50_000, safetyMarginMs: 15_000, now: 34_999 })).toBe(true);
+    expect(hasReadBudget({ startedAt: 0, timeBudgetMs: 50_000, safetyMarginMs: 15_000, now: 35_000 })).toBe(false);
+
+    const deadLetter = vi.fn(async () => ({ error: null }));
+    const processRefund = vi.fn(async () => undefined);
+    const missingRefundId = msg({
+      payload: { event_id: "e3", type: "refund.requested", order_id: ORDER_ID, correlation_id: "c3" },
+    });
+    expect(await handleQueueMessage(missingRefundId, makeDeps({ processRefund, deadLetter }))).toBe("dead-letter");
+    expect(processRefund).not.toHaveBeenCalled();
+
+    expect(() => resolveRefundExecution("stripe", false)).toThrow(StepError);
+    expect(resolveRefundExecution("stripe", true)).toBe("stripe");
+    expect(resolveRefundExecution("fake", false)).toBe("fake");
+    expect(() => resolveRefundExecution("misconfigured", true)).toThrow(StepError);
   });
 });

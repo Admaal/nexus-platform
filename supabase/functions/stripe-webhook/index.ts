@@ -2,9 +2,9 @@
 // stripe_events.event_id hace que cada evento se aplique una sola vez (ADR 0011).
 // Responde 2xx a lo que no hay que reintentar y 5xx solo ante fallos transitorios.
 
-import { createClient } from "npm:@supabase/supabase-js@2";
-import Stripe from "npm:stripe@23.3.0";
+import Stripe from "stripe";
 import { createTimedFetch, log } from "../_shared/http.ts";
+import { createAdminClient } from "../_shared/supabase.ts";
 import { handleStripeWebhook } from "./handler.ts";
 
 const WEBHOOK_TOLERANCE_SECONDS = 300;
@@ -15,10 +15,10 @@ const stripe = new Stripe("sk_test_verify_only", {
 });
 const cryptoProvider = Stripe.createSubtleCryptoProvider();
 
-const admin = createClient(
-  Deno.env.get("SUPABASE_URL") ?? "",
-  Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "",
-  { global: { fetch: createTimedFetch(10_000) } },
+const admin = createAdminClient(
+  (Deno.env.get("SUPABASE_URL") ?? "").trim(),
+  (Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "").trim(),
+  createTimedFetch(10_000),
 );
 
 Deno.serve((req: Request) =>

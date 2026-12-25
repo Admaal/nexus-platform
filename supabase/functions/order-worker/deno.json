@@ -1,9 +1,16 @@
 {
+  "compilerOptions": {
+    "lib": ["deno.window", "deno.ns", "esnext"],
+    "strict": true,
+    "noUncheckedIndexedAccess": true
+  },
   "imports": {
     "@opentelemetry/api": "npm:@opentelemetry/api@1.9.1",
     "@opentelemetry/sdk-trace": "npm:@opentelemetry/sdk-trace@2.12.1",
     "@opentelemetry/exporter-trace-otlp-proto": "npm:@opentelemetry/exporter-trace-otlp-proto@0.223.2",
+    "@supabase/supabase-js": "npm:@supabase/supabase-js@2.120.0",
     "pdf-lib": "npm:pdf-lib@1.17.1",
+    "stripe": "npm:stripe@23.3.0",
     "zod": "npm:zod@4.6.7"
   }
 }

@@ -2,30 +2,34 @@
 // (solo local y CI) confirma el cobro por la misma RPC que el webhook. El importe sale de la BD.
 // Sin configuración válida responde 503: nunca da un pedido por pagado sin cobro.
 
-import { createClient } from "npm:@supabase/supabase-js@2";
-import Stripe from "npm:stripe@23.3.0";
+import Stripe from "stripe";
 import { paymentProvider } from "../../../packages/domain/src/payments.ts";
+import { isFakeAllowed, isLocalRuntime, requireHttpsOrLocalUrl } from "../_shared/env.ts";
 import { allowedOriginsFromEnv, createTimedFetch, log } from "../_shared/http.ts";
+import { createAdminClient, createUserClient, verifyBearerUser } from "../_shared/supabase.ts";
 import { handleCreateCheckout } from "./handler.ts";
 import { checkoutIdempotencyKey, checkoutSessionParams } from "./sessionParams.ts";
 
-const SUPABASE_URL = Deno.env.get("SUPABASE_URL") ?? "";
-const ANON_KEY = Deno.env.get("SUPABASE_ANON_KEY") ?? "";
-const secretKey = Deno.env.get("STRIPE_SECRET_KEY")?.trim();
-const provider = paymentProvider({ secretKey, fakeEnabled: Deno.env.get("PAYMENTS_FAKE") });
-const storeUrl = (Deno.env.get("STORE_URL") ?? "http://localhost:5173").trim().replace(/\/$/, "");
+const SUPABASE_URL = (Deno.env.get("SUPABASE_URL") ?? "").trim();
+const ANON_KEY = (Deno.env.get("SUPABASE_ANON_KEY") ?? "").trim();
+const secretKey = (Deno.env.get("STRIPE_SECRET_KEY") ?? "").trim() || undefined;
+const fakeEnabled = isFakeAllowed(Deno.env.get("PAYMENTS_FAKE"), SUPABASE_URL) ? "true" : "false";
+const provider = paymentProvider({ secretKey, fakeEnabled });
+const storeUrl = requireHttpsOrLocalUrl(Deno.env.get("STORE_URL"), SUPABASE_URL, "http://localhost:5173");
 const ipSalt = (Deno.env.get("AGENT_IP_SALT") ?? "").trim();
 // Cliente de Stripe (test) con la tarjeta de prueba guardada; sin él, Checkout pide escribirla.
-const demoCustomerId = Deno.env.get("STRIPE_DEMO_CUSTOMER_ID");
+const demoCustomerId = (Deno.env.get("STRIPE_DEMO_CUSTOMER_ID") ?? "").trim() || undefined;
 
-const envOrigins = allowedOriginsFromEnv((key) => Deno.env.get(key));
-const allowedOrigins = envOrigins.length > 0 ? envOrigins : [storeUrl];
+const envOrigins = allowedOriginsFromEnv((key) => Deno.env.get(key), ["STORE_URL"]);
+const allowedOrigins = envOrigins.length > 0 ? envOrigins : storeUrl ? [storeUrl] : [];
+
+if (!ipSalt && !isLocalRuntime(SUPABASE_URL)) {
+  log("warn", "checkout.missing_ip_salt");
+}
 
 const timedFetch = createTimedFetch(10_000);
-const admin = createClient(SUPABASE_URL, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "", {
-  global: { fetch: timedFetch },
-});
-const stripe = provider === "stripe" && secretKey
+const admin = createAdminClient(SUPABASE_URL, (Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "").trim(), timedFetch);
+const stripe = provider === "stripe" && secretKey && storeUrl
   ? new Stripe(secretKey, {
     httpClient: Stripe.createFetchHttpClient(),
     timeout: 15_000,
@@ -35,9 +39,10 @@ const stripe = provider === "stripe" && secretKey
 
 Deno.serve((req: Request) =>
   handleCreateCheckout(req, {
-    provider: provider === "stripe" && !stripe ? "disabled" : provider,
+    provider: provider === "stripe" && (!stripe || !storeUrl) ? "disabled" : provider,
     allowedOrigins,
     ipSalt,
+    verifyUser: (authorization) => verifyBearerUser(authorization, (jwt) => admin.auth.getUser(jwt)),
     async checkRate(key, limit) {
       const { data, error } = await admin.rpc("telemetry_rate_ok", {
         p_truck_id: key,
@@ -48,9 +53,7 @@ Deno.serve((req: Request) =>
     },
     async readOrder(authorization, orderId) {
       // Cliente con el JWT de la persona: la RLS solo le deja ver sus pedidos.
-      const asUser = createClient(SUPABASE_URL, ANON_KEY, {
-        global: { headers: { Authorization: authorization }, fetch: timedFetch },
-      });
+      const asUser = createUserClient(SUPABASE_URL, ANON_KEY, authorization, timedFetch);
       return await asUser
         .from("orders")
         .select("id, status, total")
@@ -68,7 +71,7 @@ Deno.serve((req: Request) =>
       });
     },
     async createStripeSession(orderId, amountMinor) {
-      if (!stripe) throw new Error("Stripe no inicializado");
+      if (!stripe || !storeUrl) throw new Error("Stripe no inicializado");
       // Misma clave de idempotencia y mismos parámetros: un doble clic devuelve la misma sesión.
       const session = await stripe.checkout.sessions.create(
         checkoutSessionParams({ orderId, amountMinor, storeUrl, demoCustomerId }),

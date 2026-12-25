@@ -1,11 +1,14 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { z } from "zod";
 import {
   allowedOriginsFromEnv,
   clientIp,
   corsHeadersFor,
   createTimedFetch,
   json,
+  log,
   parsePositiveIntEnv,
+  readJsonWithLimit,
   readTextWithLimit,
   redact,
   sha256Hex,
@@ -113,5 +116,55 @@ describe("_shared/http", () => {
     const timed = createTimedFetch(5_000, baseFetch);
     await timed("https://example.test");
     expect(seenSignal).toBeInstanceOf(AbortSignal);
+
+    const ext = new AbortController();
+    await timed("https://example.test", { signal: ext.signal });
+    expect(seenSignal).toBeInstanceOf(AbortSignal);
+    expect(seenSignal).not.toBe(ext.signal);
+  });
+
+  it("log() redacta recursivamente secretos (incluidos sb_secret_, 0x4... y X-API-Key)", () => {
+    const spy = vi.spyOn(console, "log").mockImplementation(() => undefined);
+    try {
+      log("error", "test.secret", {
+        error: "sb_secret_abcdef12345678 0x4AAAAAAAabcdef123456 X-API-Key: mi-worker-clave-larga",
+        nested: { auth: "Basic cGstbGY6c2stbGY=" },
+      });
+      const printed = String(spy.mock.calls[0]?.[0] ?? "");
+      expect(printed).not.toContain("sb_secret_abcdef");
+      expect(printed).not.toContain("0x4AAAAAAA");
+      expect(printed).not.toContain("mi-worker-clave-larga");
+      expect(printed).not.toContain("cGstbGY6c2stbGY=");
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it("allowedOriginsFromEnv permite filtrar qué claves de entorno entran y clientIp canoniza IPv6", () => {
+    const env = (k: string) => ({
+      STORE_URL: "https://tienda.example.com",
+      FLEET_TRACKING_URL: "https://flota.example.com",
+      ALLOWED_ORIGINS: "https://extra.example.com",
+    }[k]);
+    expect(allowedOriginsFromEnv(env, ["STORE_URL"])).toEqual([
+      "https://tienda.example.com",
+      "https://extra.example.com",
+    ]);
+
+    expect(clientIp(new Headers({ "cf-connecting-ip": "2001:0db8:0000:0000:0000:0000:0000:0001" }))).toBe("2001:db8::1");
+    expect(clientIp(new Headers({ "cf-connecting-ip": "2001:DB8::0001" }))).toBe("2001:db8::1");
+  });
+
+  it("readJsonWithLimit parsea, acota tamaño y valida con Zod", async () => {
+    const schema = z.object({ ok: z.boolean() });
+    const good = await readJsonWithLimit(new Request("https://a.test", { method: "POST", body: "{\"ok\":true}" }), 64, schema);
+    expect(good).toEqual({ ok: true, data: { ok: true } });
+
+    const big = await readJsonWithLimit(new Request("https://a.test", { method: "POST", body: "x".repeat(100) }), 10, schema);
+    expect(big).toEqual({ ok: false, status: 413, reason: "too-large" });
+
+    const invalid = await readJsonWithLimit(new Request("https://a.test", { method: "POST", body: "{\"ok\":1}" }), 64, schema);
+    expect(invalid.ok).toBe(false);
+    if (!invalid.ok) expect(invalid.status).toBe(400);
   });
 });

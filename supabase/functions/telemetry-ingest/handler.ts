@@ -1,9 +1,10 @@
-// Handler puro de telemetry-ingest: límite de tamaño, rate limit por IP antes de consultar orders y errores opacos.
+// Handler puro de telemetry-ingest: límite de tamaño, ventana temporal, rate limit por IP y errores opacos.
 
 import { z } from "zod";
-import { clientIp, json, preflight, readTextWithLimit, redact, sha256Hex } from "../_shared/http.ts";
+import { clientIp, json, preflight, readJsonWithLimit, redact, sha256Hex } from "../_shared/http.ts";
 
 const MAX_BODY_BYTES = 4_096;
+const MAX_TIMESTAMP_DRIFT_MS = 5 * 60_000;
 
 const payloadSchema = z.object({
   truck_id: z.string().min(1).max(64),
@@ -19,6 +20,7 @@ export interface TelemetryIngestDeps {
   readonly demoTruckId: string;
   readonly allowedOrigins: readonly string[];
   readonly ipSalt?: string;
+  readonly now?: () => number;
   checkOrderExists(orderId: string): Promise<{ exists: boolean; error: { message: string } | null }>;
   checkRate(key: string, limit: number): Promise<{ allowed: boolean; error: { message: string } | null }>;
   insertTelemetry(row: { truck_id: string; lat: number; lon: number; timestamp: string }): Promise<{ error: { message: string } | null }>;
@@ -31,26 +33,21 @@ export async function handleTelemetryIngest(req: Request, deps: TelemetryIngestD
   if (req.method === "OPTIONS") return preflight(req, deps.allowedOrigins);
   if (req.method !== "POST") return json({ error: "Method Not Allowed" }, 405, corsOpts);
 
-  let raw: Awaited<ReturnType<typeof readTextWithLimit>>;
-  try {
-    raw = await readTextWithLimit(req, MAX_BODY_BYTES);
-  } catch {
-    return json({ error: "JSON inválido" }, 400, corsOpts);
-  }
-  if (!raw.ok) return json({ error: "PAYLOAD_TOO_LARGE" }, 413, corsOpts);
-
-  let body: unknown;
-  try {
-    body = JSON.parse(raw.text);
-  } catch {
-    return json({ error: "JSON inválido" }, 400, corsOpts);
-  }
-
-  const parsed = payloadSchema.safeParse(body);
-  if (!parsed.success) {
-    return json({ error: "Invalid payload", issues: parsed.error.issues.map((i) => i.path.join(".")) }, 400, corsOpts);
+  const parsed = await readJsonWithLimit(req, MAX_BODY_BYTES, payloadSchema);
+  if (!parsed.ok) {
+    if (parsed.status === 413) return json({ error: "PAYLOAD_TOO_LARGE" }, 413, corsOpts);
+    if (parsed.reason === "invalid-json") return json({ error: "JSON inválido" }, 400, corsOpts);
+    return json({ error: "Invalid payload", issues: parsed.issues ?? [] }, 400, corsOpts);
   }
   const { truck_id, location, timestamp } = parsed.data;
+
+  const nowMs = (deps.now ?? Date.now)();
+  if (timestamp !== undefined) {
+    const parsedTs = Date.parse(timestamp);
+    if (!Number.isFinite(parsedTs) || Math.abs(parsedTs - nowMs) > MAX_TIMESTAMP_DRIFT_MS) {
+      return json({ error: "Invalid payload", issues: ["timestamp"] }, 400, corsOpts);
+    }
+  }
 
   try {
     // Límite por IP previo a tocar orders: frena barridos de UUIDs y oráculos 404 (fail-closed si falta IP).

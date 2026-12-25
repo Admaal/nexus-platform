@@ -496,4 +496,30 @@ describe("streamAgentTurn", () => {
     expect(deltas.join("")).toBe(turn.reply);
     expect(turn.proposals).toHaveLength(1);
   });
+
+  it("un TimeoutError antes de emitir texto o herramientas activa el modelo de respaldo", async () => {
+    const primary = new MockLanguageModelV4({
+      doGenerate: async () => {
+        throw new DOMException("The operation timed out.", "TimeoutError");
+      },
+    });
+    const backup = new MockLanguageModelV4({
+      doGenerate: async () => ({
+        content: [{ type: "text" as const, text: "Desde respaldo" }],
+        finishReason: { unified: "stop" as const, raw: undefined },
+        usage: {
+          inputTokens: { total: 1, noCache: 1, cacheRead: undefined, cacheWrite: undefined },
+          outputTokens: { total: 1, text: 1, reasoning: undefined },
+        },
+        warnings: [],
+      }),
+    });
+
+    const { result, modelId } = await runWithFallback(
+      [{ id: "principal", model: primary }, { id: "respaldo", model: backup }],
+      (model) => runAgentTurn({ model, data: fakeData().data, messages: [{ role: "user", content: "hola" }] }),
+    );
+    expect(modelId).toBe("respaldo");
+    expect(result.reply).toBe("Desde respaldo");
+  });
 });

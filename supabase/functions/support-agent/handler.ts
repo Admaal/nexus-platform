@@ -4,7 +4,7 @@
 import { z } from "zod";
 import { type AgentMessage, checkAgentInput } from "../../../packages/domain/src/agent.ts";
 import { clientIp, redact, sha256Hex } from "../_shared/http.ts";
-import { AgentBusyError, type AgentTurn, type Proposal, type ToolTrace } from "./agent.ts";
+import { AgentBusyError, type AgentTurn, getPartialToolCalls, type Proposal, type ToolTrace } from "./agent.ts";
 
 export { clientIp, redact };
 
@@ -58,7 +58,7 @@ export type StreamHandlerResult =
   | { kind: "stream"; stream: ReadableStream<Uint8Array> };
 
 const bodySchema = z.object({
-  chatId: z.string().uuid().optional(),
+  chatId: z.uuid().optional(),
   captchaToken: z.string().min(1).max(2048).optional(),
   messages: z.array(z.object({ role: z.enum(["user", "assistant"]), content: z.string() })),
 });
@@ -71,6 +71,7 @@ export function formatSseEvent(event: string, data: unknown): Uint8Array {
 
 /** Clave de pruebas de Cloudflare Turnstile que siempre aprueba: prohibida fuera de modo fake. */
 const DUMMY_TURNSTILE_SECRET = "1x0000000000000000000000000000000AA";
+const LOCAL_TURNSTILE_HOSTS = new Set(["localhost", "127.0.0.1", "::1", "[::1]", "0.0.0.0"]);
 
 export interface TurnstileVerifyParams {
   readonly token: string;
@@ -97,8 +98,8 @@ export async function verifyTurnstileToken({
     log("error", "agent.turnstile_dummy_secret");
     return false;
   }
-  // En producción (!fake) exigimos un hostname público configurado (fail-closed, nunca localhost/null).
-  if (!fake && (!trimmedHost || trimmedHost === "localhost" || trimmedHost === "127.0.0.1")) {
+  // En producción (!fake) exigimos un hostname público configurado (fail-closed, nunca loopback/null).
+  if (!fake && (!trimmedHost || LOCAL_TURNSTILE_HOSTS.has(trimmedHost))) {
     log("error", "agent.turnstile_missing_hostname");
     return false;
   }
@@ -197,6 +198,17 @@ function safeAfterResponse(deps: HandlerDeps): void {
   }
 }
 
+async function auditSafe(deps: HandlerDeps, row: AuditRow): Promise<void> {
+  try {
+    await deps.audit(row);
+  } catch (auditErr: unknown) {
+    deps.log("error", "agent.audit_failed", {
+      turnId: row.turnId,
+      error: redact(auditErr instanceof Error ? auditErr.message : String(auditErr)),
+    });
+  }
+}
+
 export async function handleAgentRequest(rawBody: unknown, deps: HandlerDeps): Promise<HandlerResult> {
   const prep = await prepareTurn(rawBody, deps);
   if (!prep.ok) return prep.result;
@@ -249,7 +261,7 @@ export async function handleAgentStreamRequest(
           if (turn.reply) push("delta", { text: turn.reply });
         }
 
-        await deps.audit({
+        await auditSafe(deps, {
           turnId: prep.turnId,
           outcome: "ok",
           userMessage: prep.userMessage,
@@ -259,11 +271,6 @@ export async function handleAgentStreamRequest(
           inputTokens: turn.usage.inputTokens,
           outputTokens: turn.usage.outputTokens,
           durationMs: deps.now() - prep.started,
-        }).catch((auditErr: unknown) => {
-          deps.log("error", "agent.audit_failed", {
-            turnId: prep.turnId,
-            error: redact(auditErr instanceof Error ? auditErr.message : String(auditErr)),
-          });
         });
         deps.log("info", "agent.turn", { turnId: prep.turnId, tools: turn.toolCalls.map((t) => t.name), stream: true });
         push("done", { reply: turn.reply, proposals: turn.proposals });
@@ -275,17 +282,17 @@ export async function handleAgentStreamRequest(
           const message = redact(error instanceof Error ? error.message : String(error));
           deps.log("error", "agent.failed", { turnId: prep.turnId, error: message, stream: true });
         }
-        await deps.audit({
+        await auditSafe(deps, {
           turnId: prep.turnId,
           outcome: "error",
           userMessage: prep.userMessage,
           reply: null,
-          toolCalls: [],
+          toolCalls: getPartialToolCalls(error),
           model: deps.model,
           inputTokens: null,
           outputTokens: null,
           durationMs: deps.now() - prep.started,
-        }).catch(() => undefined);
+        });
         if (!isClientAbort) {
           push("error", { error: error instanceof AgentBusyError ? "AGENT_BUSY" : "AGENT_FAILED" });
         }
@@ -322,7 +329,7 @@ async function runAndAudit(
   const quota = { turnId };
   try {
     const turn = await deps.runTurn(messages, chatId);
-    await deps.audit({
+    await auditSafe(deps, {
       turnId: quota.turnId,
       outcome: "ok",
       userMessage,
@@ -332,28 +339,23 @@ async function runAndAudit(
       inputTokens: turn.usage.inputTokens,
       outputTokens: turn.usage.outputTokens,
       durationMs: deps.now() - started,
-    }).catch((auditErr: unknown) => {
-      deps.log("error", "agent.audit_failed", {
-        turnId: quota.turnId,
-        error: redact(auditErr instanceof Error ? auditErr.message : String(auditErr)),
-      });
     });
     deps.log("info", "agent.turn", { turnId: quota.turnId, tools: turn.toolCalls.map((t) => t.name) });
     return { status: 200, body: { chatId, reply: turn.reply, proposals: turn.proposals } };
   } catch (error) {
     const message = redact(error instanceof Error ? error.message : String(error));
     deps.log("error", "agent.failed", { turnId: quota.turnId, error: message });
-    await deps.audit({
+    await auditSafe(deps, {
       turnId: quota.turnId,
       outcome: "error",
       userMessage,
       reply: null,
-      toolCalls: [],
+      toolCalls: getPartialToolCalls(error),
       model: deps.model,
       inputTokens: null,
       outputTokens: null,
       durationMs: deps.now() - started,
-    }).catch(() => undefined);
+    });
     return error instanceof AgentBusyError
       ? { status: 503, body: { error: "AGENT_BUSY" } }
       : { status: 502, body: { error: "AGENT_FAILED" } };

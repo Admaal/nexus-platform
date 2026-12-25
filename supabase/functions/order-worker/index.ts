@@ -1,19 +1,22 @@
 // Worker de pedidos: consume order_events (pgmq), ejecuta los pasos de forma idempotente
 // (factura -> email -> envío), reintenta con backoff y manda a la DLQ lo irrecuperable.
 
-import { createClient, type SupabaseClient } from "npm:@supabase/supabase-js@2";
-import Stripe from "npm:stripe@23.3.0";
+import type { SupabaseClient } from "@supabase/supabase-js";
+import Stripe from "stripe";
 import type { Context } from "@opentelemetry/api";
 import { type ErrorClass, type OrderStep, pendingSteps } from "../../../packages/domain/src/events.ts";
 import { paymentProvider } from "../../../packages/domain/src/payments.ts";
 import { refundRoute } from "../../../packages/domain/src/refunds.ts";
+import { isFakeAllowed, requireHttpsOrLocalUrl } from "../_shared/env.ts";
 import { createTimedFetch, json, log, parsePositiveIntEnv, redact, timingSafeEqualStrings } from "../_shared/http.ts";
+import { createAdminClient } from "../_shared/supabase.ts";
 import {
   buildOrderEmail,
   createMailer,
   errorFromStatus,
   type Mailer,
   type OrderRecord,
+  orderRecordSchema,
   refundWithStripe,
   renderInvoicePdf,
   shortRef,
@@ -21,28 +24,36 @@ import {
   type StripeRefundClient,
 } from "./adapters.ts";
 import { otlpConfig, startWorkerTelemetry } from "./telemetry.ts";
-import { drainQueueBatch, type QueueMessage, type WorkerDeps } from "./worker.ts";
+import { drainQueueBatch, hasReadBudget, type QueueMessage, resolveRefundExecution, type WorkerDeps } from "./worker.ts";
 
 const MAX_ATTEMPTS = parsePositiveIntEnv(Deno.env.get("ORDER_MAX_ATTEMPTS"), 5);
-const BATCH_SIZE = 5;
+const BATCH_SIZE = 2;
 const VISIBILITY_SECONDS = 120;
 const TIME_BUDGET_MS = 50_000;
+const READ_SAFETY_MARGIN_MS = 15_000;
+const PURGE_SAFETY_MARGIN_MS = 5_000;
 const INVOICE_LINK_TTL_SECONDS = 60 * 60 * 24 * 7;
 const PURGE_BATCH_SIZE = 50; // las rutas viajan en la URL del DELETE
 
-const workerSecret = Deno.env.get("ORDER_WORKER_SECRET") ?? "";
-const fleetTrackingUrl = (Deno.env.get("FLEET_TRACKING_URL") ?? "http://localhost:5174").replace(/\/$/, "");
+const SUPABASE_URL = (Deno.env.get("SUPABASE_URL") ?? "").trim();
+const workerSecret = (Deno.env.get("ORDER_WORKER_SECRET") ?? "").trim();
+const fleetTrackingUrl = requireHttpsOrLocalUrl(
+  Deno.env.get("FLEET_TRACKING_URL"),
+  SUPABASE_URL,
+  "http://localhost:5174",
+);
 
-const supabase: SupabaseClient = createClient(
-  Deno.env.get("SUPABASE_URL") ?? "",
-  Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "",
-  { global: { fetch: createTimedFetch(10_000) } },
+const supabase: SupabaseClient = createAdminClient(
+  SUPABASE_URL,
+  (Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "").trim(),
+  createTimedFetch(10_000),
 );
 const mailer: Mailer = createMailer((key) => Deno.env.get(key));
 
 // El proveedor configurado decide si se puede devolver un cobro de Stripe (refundRoute).
-const stripeKey = Deno.env.get("STRIPE_SECRET_KEY");
-const configuredProvider = paymentProvider({ secretKey: stripeKey, fakeEnabled: Deno.env.get("PAYMENTS_FAKE") });
+const stripeKey = (Deno.env.get("STRIPE_SECRET_KEY") ?? "").trim() || undefined;
+const fakeEnabled = isFakeAllowed(Deno.env.get("PAYMENTS_FAKE"), SUPABASE_URL) ? "true" : "false";
+const configuredProvider = paymentProvider({ secretKey: stripeKey, fakeEnabled });
 const stripe: StripeRefundClient | null = configuredProvider === "stripe" && stripeKey
   ? (new Stripe(stripeKey, {
     httpClient: Stripe.createFetchHttpClient(),
@@ -77,6 +88,9 @@ async function stepInvoice(order: OrderRecord): Promise<void> {
 }
 
 async function stepEmail(order: OrderRecord): Promise<void> {
+  if (!fleetTrackingUrl) {
+    throw new StepError("FLEET_TRACKING_URL sin configurar", "permanent");
+  }
   const path = `${order.user_id}/${order.id}.pdf`;
   const { data, error } = await supabase.storage.from("invoices").createSignedUrl(path, INVOICE_LINK_TTL_SECONDS);
   if (error || !data?.signedUrl) {
@@ -112,7 +126,11 @@ async function processOrder(orderId: string, correlationId: string): Promise<voi
   if (error) throw new StepError(`Leer pedido: ${error.message}`, "transient");
   if (!order) throw new StepError("Pedido inexistente", "permanent");
 
-  const record = order as OrderRecord;
+  const parsedOrder = orderRecordSchema.safeParse(order);
+  if (!parsedOrder.success) {
+    throw new StepError("Pedido con formato inválido en BD", "permanent");
+  }
+  const record: OrderRecord = parsedOrder.data;
   if (record.status === "COMPLETED") return;
 
   const { error: startError } = await supabase
@@ -188,16 +206,13 @@ async function processRefund(
   if (!row.payments) throw new StepError("Reembolso sin cobro", "permanent");
 
   const route = refundRoute({ paymentProvider: row.payments.provider, configured: configuredProvider });
-  if (route === "misconfigured") {
-    throw new StepError(`No se puede devolver un cobro ${row.payments.provider} con el proveedor ${configuredProvider}`, "permanent");
-  }
-
+  const executionRoute = resolveRefundExecution(route, stripe !== null);
   const executeProviderRefund = () =>
-    route === "stripe" && stripe
-      ? refundWithStripe(stripe, { ...row, provider_ref: row.payments!.provider_ref, ...(traceparent ? { traceparent } : {}) })
+    executionRoute === "stripe"
+      ? refundWithStripe(stripe!, { ...row, provider_ref: row.payments!.provider_ref, ...(traceparent ? { traceparent } : {}) })
       : Promise.resolve(`fake_re_${row.id}`);
   const providerRefundId = otel && spanCtx
-    ? await otel.withStripeRefundSpan(spanCtx, { refundId: row.id, route: route === "stripe" && stripe ? "stripe" : "fake" }, executeProviderRefund)
+    ? await otel.withStripeRefundSpan(spanCtx, { refundId: row.id, route: executionRoute }, executeProviderRefund)
     : await executeProviderRefund();
 
   const { data: result, error: completeError } = await supabase.rpc("complete_refund", {
@@ -288,7 +303,12 @@ Deno.serve(async (req: Request) => {
   const totals = { ack: 0, retry: 0, "dead-letter": 0, released: 0, failed: 0 };
 
   try {
-    while (Date.now() - started < TIME_BUDGET_MS) {
+    while (hasReadBudget({
+      startedAt: started,
+      timeBudgetMs: TIME_BUDGET_MS,
+      safetyMarginMs: READ_SAFETY_MARGIN_MS,
+      now: Date.now(),
+    })) {
       const { data, error } = await supabase.rpc("worker_read_events", {
         p_qty: BATCH_SIZE,
         p_visibility_seconds: VISIBILITY_SECONDS,
@@ -313,7 +333,14 @@ Deno.serve(async (req: Request) => {
       totals.failed += batch.failed;
     }
 
-    const purged = await purgeInvoices();
+    const purged = hasReadBudget({
+      startedAt: started,
+      timeBudgetMs: TIME_BUDGET_MS,
+      safetyMarginMs: PURGE_SAFETY_MARGIN_MS,
+      now: Date.now(),
+    })
+      ? await purgeInvoices()
+      : 0;
     return json({ success: true, ...totals, purged }, 200, { cors: false });
   } catch (err) {
     log("error", "worker.unexpected", { error: redact(err instanceof Error ? err.message : String(err)) });

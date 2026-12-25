@@ -1,5 +1,7 @@
 // Configuración OTLP estándar compartida entre Edge Functions (ADR 0015).
-// Sin claves de Langfuse devuelve null y no se exporta ninguna traza.
+// Sin claves de Langfuse o sin URL HTTPS válida devuelve null y no se exporta ninguna traza.
+
+import { redact } from "./http.ts";
 
 export interface OtlpConfig {
   readonly url: string;
@@ -14,6 +16,12 @@ export function otlpConfig(env: (key: string) => string | undefined): OtlpConfig
   const secretKey = env("LANGFUSE_SECRET_KEY")?.trim();
   if (!publicKey || !secretKey) return null;
   const base = (env("LANGFUSE_BASE_URL")?.trim() || EU).replace(/\/+$/, "");
+  try {
+    const parsed = new URL(base);
+    if (parsed.protocol !== "https:") return null;
+  } catch {
+    return null;
+  }
   return {
     url: `${base}/api/public/otel/v1/traces`,
     headers: {
@@ -23,7 +31,7 @@ export function otlpConfig(env: (key: string) => string | undefined): OtlpConfig
   };
 }
 
-/** Envuelve forceFlush() con un timeout máximo y logueo silencioso: un backend caído no frena nada. */
+/** Envuelve forceFlush() con un timeout máximo y logueo redactado: un backend caído no frena nada. */
 export function createOtlpFlush(
   provider: { forceFlush(): Promise<void> },
   log: (msg: string, fields: Record<string, unknown>) => void,
@@ -40,7 +48,7 @@ export function createOtlpFlush(
       flush.catch(() => undefined);
       await Promise.race([flush, timeout]);
     } catch (error) {
-      log("otel.export", { error: error instanceof Error ? error.message : "unknown" });
+      log("otel.export", { error: redact(error instanceof Error ? error.message : "unknown") });
     } finally {
       clearTimeout(timer);
     }

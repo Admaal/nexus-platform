@@ -1,8 +1,8 @@
-// Handler puro de create-checkout: valida, limita tamaño, protege Stripe con try/catch y oculta errores internos.
+// Handler puro de create-checkout: valida usuario, limita tamaño, rate limit fail-closed y oculta errores internos.
 
 import { z } from "zod";
 import { PAYMENT_CURRENCY, type paymentProvider, toMinorUnits } from "../../../packages/domain/src/payments.ts";
-import { clientIp, json, preflight, readTextWithLimit, redact, sha256Hex } from "../_shared/http.ts";
+import { clientIp, json, preflight, readJsonWithLimit, redact, sha256Hex } from "../_shared/http.ts";
 
 const MAX_BODY_BYTES = 4_096;
 const CHECKOUT_RATE_LIMIT_PER_MINUTE = 30;
@@ -14,10 +14,16 @@ export interface OrderSummaryRow {
   readonly total: number | string;
 }
 
+export type VerifyCheckoutUserResult =
+  | { readonly ok: true; readonly userId: string }
+  | { readonly ok: false; readonly status: 401 }
+  | { readonly ok: false; readonly status: 503; readonly error?: string };
+
 export interface CreateCheckoutDeps {
   readonly provider: ReturnType<typeof paymentProvider>;
   readonly allowedOrigins: readonly string[];
   readonly ipSalt?: string;
+  verifyUser?(authorization: string): Promise<VerifyCheckoutUserResult>;
   checkRate?(key: string, limit: number): Promise<{ allowed: boolean; error: { message: string } | null }>;
   readOrder(authorization: string, orderId: string): Promise<{ data: OrderSummaryRow | null; error: { message: string } | null }>;
   confirmFake(orderId: string, amountMinor: number, currency: string): Promise<{ data: unknown; error: { message: string } | null }>;
@@ -38,23 +44,26 @@ export async function handleCreateCheckout(req: Request, deps: CreateCheckoutDep
   const authorization = req.headers.get("Authorization");
   if (!authorization) return json({ error: "AUTH_REQUIRED" }, 401, corsOpts);
 
-  let raw: Awaited<ReturnType<typeof readTextWithLimit>>;
-  try {
-    raw = await readTextWithLimit(req, MAX_BODY_BYTES);
-  } catch {
-    return json({ error: "INVALID_BODY" }, 400, corsOpts);
+  if (deps.verifyUser) {
+    try {
+      const verified = await deps.verifyUser(authorization);
+      if (!verified.ok) {
+        if (verified.status === 503) {
+          deps.log("error", "checkout.auth_unavailable", { error: redact(verified.error ?? "auth_unavailable") });
+          return json({ error: "AUTH_UNAVAILABLE" }, 503, corsOpts);
+        }
+        return json({ error: "AUTH_REQUIRED" }, 401, corsOpts);
+      }
+    } catch (err) {
+      deps.log("error", "checkout.auth_unavailable", { error: redact(err instanceof Error ? err.message : String(err)) });
+      return json({ error: "AUTH_UNAVAILABLE" }, 503, corsOpts);
+    }
   }
-  if (!raw.ok) return json({ error: "PAYLOAD_TOO_LARGE" }, 413, corsOpts);
 
-  let parsedJson: unknown = null;
-  try {
-    parsedJson = JSON.parse(raw.text);
-  } catch {
-    return json({ error: "INVALID_BODY" }, 400, corsOpts);
+  const parsed = await readJsonWithLimit(req, MAX_BODY_BYTES, bodySchema);
+  if (!parsed.ok) {
+    return json({ error: parsed.status === 413 ? "PAYLOAD_TOO_LARGE" : "INVALID_BODY" }, parsed.status, corsOpts);
   }
-
-  const parsed = bodySchema.safeParse(parsedJson);
-  if (!parsed.success) return json({ error: "INVALID_BODY" }, 400, corsOpts);
   const orderId = parsed.data.order_id;
 
   if (deps.checkRate) {
@@ -64,12 +73,15 @@ export async function handleCreateCheckout(req: Request, deps: CreateCheckoutDep
       const key = ip ? `checkout:${await sha256Hex(salt ? `${salt}:${ip}` : ip)}` : "checkout:unknown";
       const { allowed, error: rateErr } = await deps.checkRate(key, CHECKOUT_RATE_LIMIT_PER_MINUTE);
       if (rateErr) {
-        deps.log("warn", "checkout.rate_check_failed", { error: redact(rateErr.message) });
-      } else if (!allowed) {
+        deps.log("error", "checkout.rate_check_failed", { error: redact(rateErr.message) });
+        return json({ error: "RATE_LIMIT_UNAVAILABLE" }, 503, corsOpts);
+      }
+      if (!allowed) {
         return json({ error: "RATE_LIMITED" }, 429, { ...corsOpts, headers: { "Retry-After": "60" } });
       }
     } catch (err) {
-      deps.log("warn", "checkout.rate_check_failed", { error: redact(err instanceof Error ? err.message : String(err)) });
+      deps.log("error", "checkout.rate_check_failed", { error: redact(err instanceof Error ? err.message : String(err)) });
+      return json({ error: "RATE_LIMIT_UNAVAILABLE" }, 503, corsOpts);
     }
   }
 

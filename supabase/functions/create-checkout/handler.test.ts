@@ -109,4 +109,26 @@ describe("create-checkout/handler", () => {
     expect(fakeOk.status).toBe(200);
     expect(await fakeOk.json()).toEqual({ mode: "fake", result: "mark-paid" });
   });
+
+  it("rechaza con 401 tokens inválidos/anon vía verifyUser antes de rate-limit y hace checkRate fail-closed (503)", async () => {
+    const checkRate = vi.fn(async () => ({ allowed: true, error: null }));
+    const readOrder = vi.fn(async () => ({ data: null, error: null }));
+    const unauth = makeDeps({
+      verifyUser: vi.fn(async () => ({ ok: false as const, status: 401 as const })),
+      checkRate,
+      readOrder,
+    });
+    const res401 = await handleCreateCheckout(req(JSON.stringify({ order_id: ORDER_ID })), unauth);
+    expect(res401.status).toBe(401);
+    expect(checkRate).not.toHaveBeenCalled();
+    expect(readOrder).not.toHaveBeenCalled();
+
+    const rateErr = makeDeps({
+      checkRate: vi.fn(async () => ({ allowed: false, error: { message: "rpc down" } })),
+      readOrder,
+    });
+    const res503 = await handleCreateCheckout(req(JSON.stringify({ order_id: ORDER_ID })), rateErr);
+    expect(res503.status).toBe(503);
+    expect(readOrder).not.toHaveBeenCalled();
+  });
 });

@@ -26,10 +26,12 @@ function normalizeOrigin(raw: string | undefined): string | null {
   }
 }
 
-export function allowedOriginsFromEnv(env: (key: string) => string | undefined): string[] {
+export function allowedOriginsFromEnv(
+  env: (key: string) => string | undefined,
+  originKeys: readonly string[] = ["STORE_URL", "FLEET_TRACKING_URL"],
+): string[] {
   const rawList = [
-    env("STORE_URL"),
-    env("FLEET_TRACKING_URL"),
+    ...originKeys.map((key) => env(key)),
     ...(env("ALLOWED_ORIGINS")?.split(",") ?? []),
   ];
   const seen = new Set<string>();
@@ -118,6 +120,44 @@ export async function readTextWithLimit(req: Request, maxBytes: number): Promise
   return { ok: true, text: new TextDecoder().decode(combined) };
 }
 
+export type ReadJsonResult<T> =
+  | { readonly ok: true; readonly data: T }
+  | { readonly ok: false; readonly status: 413; readonly reason: "too-large" }
+  | { readonly ok: false; readonly status: 400; readonly reason: "invalid-json" | "invalid-schema"; readonly issues?: string[] };
+
+/** Lee, acota en bytes, parsea JSON y valida contra un esquema Zod compatible con safeParse. */
+export async function readJsonWithLimit<T>(
+  req: Request,
+  maxBytes: number,
+  schema: { safeParse(input: unknown): { success: true; data: T } | { success: false; error: { issues: { path: PropertyKey[] }[] } } },
+): Promise<ReadJsonResult<T>> {
+  let raw: ReadBodyResult;
+  try {
+    raw = await readTextWithLimit(req, maxBytes);
+  } catch {
+    return { ok: false, status: 400, reason: "invalid-json" };
+  }
+  if (!raw.ok) return { ok: false, status: 413, reason: "too-large" };
+
+  let parsedJson: unknown;
+  try {
+    parsedJson = JSON.parse(raw.text);
+  } catch {
+    return { ok: false, status: 400, reason: "invalid-json" };
+  }
+
+  const parsed = schema.safeParse(parsedJson);
+  if (!parsed.success) {
+    return {
+      ok: false,
+      status: 400,
+      reason: "invalid-schema",
+      issues: parsed.error.issues.map((i) => i.path.map(String).join(".")),
+    };
+  }
+  return { ok: true, data: parsed.data };
+}
+
 export function parsePositiveIntEnv(raw: string | undefined, fallback: number): number {
   const trimmed = raw?.trim() ?? "";
   if (!/^\d+$/.test(trimmed)) return fallback;
@@ -182,11 +222,69 @@ function isValidIpv6(value: string): boolean {
   return left + right < 8;
 }
 
+function canonicalizeIpv6(value: string): string {
+  const lower = value.toLowerCase();
+  const [leftRaw = "", rightRaw] = lower.split("::");
+  const hasCompression = rightRaw !== undefined;
+
+  const expandPart = (side: string, allowIpv4Tail: boolean): string[] => {
+    if (!side) return [];
+    const parts = side.split(":");
+    const out: string[] = [];
+    for (let i = 0; i < parts.length; i++) {
+      const part = parts[i] ?? "";
+      if (allowIpv4Tail && i === parts.length - 1 && part.includes(".")) {
+        out.push(part);
+      } else {
+        out.push(Number.parseInt(part, 16).toString(16));
+      }
+    }
+    return out;
+  };
+
+  const left = expandPart(leftRaw, !hasCompression);
+  const right = hasCompression ? expandPart(rightRaw, true) : [];
+  const ipv4Tail = (hasCompression ? right : left).at(-1)?.includes(".") ? (hasCompression ? right : left).pop() : undefined;
+  const targetGroups = ipv4Tail ? 6 : 8;
+  const missing = hasCompression ? targetGroups - (left.length + right.length) : 0;
+  const groups = [...left, ...Array.from({ length: Math.max(0, missing) }, () => "0"), ...right];
+
+  // RFC 5952: comprime la secuencia más larga de >=2 ceros consecutivos.
+  let bestStart = -1;
+  let bestLen = 0;
+  let curStart = -1;
+  let curLen = 0;
+  for (let i = 0; i < groups.length; i++) {
+    if (groups[i] === "0") {
+      if (curStart === -1) curStart = i;
+      curLen++;
+      if (curLen > bestLen) {
+        bestStart = curStart;
+        bestLen = curLen;
+      }
+    } else {
+      curStart = -1;
+      curLen = 0;
+    }
+  }
+
+  let formatted: string;
+  if (bestLen >= 2) {
+    const head = groups.slice(0, bestStart).join(":");
+    const tail = groups.slice(bestStart + bestLen).join(":");
+    formatted = `${head}::${tail}`;
+  } else {
+    formatted = groups.join(":");
+  }
+  if (!ipv4Tail) return formatted;
+  return formatted.endsWith("::") ? `${formatted}${ipv4Tail}` : `${formatted}:${ipv4Tail}`;
+}
+
 function validIp(value: string | undefined): string | null {
   const trimmed = value?.trim() ?? "";
   if (!trimmed) return null;
   if (isValidIpv4(trimmed)) return trimmed;
-  if (isValidIpv6(trimmed)) return trimmed.toLowerCase();
+  if (isValidIpv6(trimmed)) return canonicalizeIpv6(trimmed);
   return null;
 }
 
@@ -209,21 +307,36 @@ export function redact(text: string): string {
     .replace(/\bwhsec_[0-9A-Za-z]{8,}/g, "[redacted]")
     .replace(/\b(pk|sk)[-_]lf[-_][0-9A-Za-z_-]{8,}/g, "[redacted]")
     .replace(/\bxkeysib-[0-9A-Za-z_-]{8,}/g, "[redacted]")
+    .replace(/\b(sb_secret|sbp)_[0-9A-Za-z_-]{8,}/g, "[redacted]")
+    .replace(/\b0x4[0-9A-Za-z_-]{10,}\b/g, "[redacted]")
     .replace(/\beyJ[0-9A-Za-z_-]{10,}\.[0-9A-Za-z_-]{10,}\.[0-9A-Za-z_-]{10,}\b/g, "[redacted]")
     .replace(/\bBearer\s+[0-9A-Za-z._~+/=-]{8,}/gi, "Bearer [redacted]")
     .replace(/\bBasic\s+[0-9A-Za-z+/=]{8,}/gi, "Basic [redacted]")
+    .replace(/(\bX-API-Key\s*[:=]\s*)[^\s"',}]+/gi, "$1[redacted]")
     .replace(/([?&](?:api_?)?key=)[^&\s"']+/gi, "$1[redacted]");
 }
 
-/** Envuelve fetch con un timeout máximo cuando el llamador no pasa su propio AbortSignal. */
+function redactValue(value: unknown, depth = 0): unknown {
+  if (depth > 5) return "[truncated]";
+  if (typeof value === "string") return redact(value);
+  if (Array.isArray(value)) return value.map((item) => redactValue(item, depth + 1));
+  if (value && typeof value === "object") {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value)) out[k] = redactValue(v, depth + 1);
+    return out;
+  }
+  return value;
+}
+
+/** Envuelve fetch con un timeout máximo, combinándolo con AbortSignal.any si el llamador ya pasa una señal. */
 export function createTimedFetch(timeoutMs = 10_000, baseFetch: typeof fetch = fetch): typeof fetch {
-  return (input: RequestInfo | URL, init?: RequestInit) =>
-    baseFetch(input, {
-      ...init,
-      signal: init?.signal ?? AbortSignal.timeout(timeoutMs),
-    });
+  return (input: RequestInfo | URL, init?: RequestInit) => {
+    const timeout = AbortSignal.timeout(timeoutMs);
+    const signal = init?.signal ? AbortSignal.any([init.signal, timeout]) : timeout;
+    return baseFetch(input, { ...init, signal });
+  };
 }
 
 export function log(level: "info" | "warn" | "error", msg: string, fields: Record<string, unknown> = {}): void {
-  console.log(JSON.stringify({ level, msg, ...fields }));
+  console.log(JSON.stringify({ level, msg, ...(redactValue(fields) as Record<string, unknown>) }));
 }

@@ -107,4 +107,24 @@ describe("stripe-webhook/handler", () => {
     expect(retry.status).toBe(500);
     expect(await retry.json()).toEqual({ error: "RETRY" });
   });
+
+  it("falla cerrado e ignora eventos donde livemode no es explícitamente false", async () => {
+    const deps = makeDeps({
+      id: "evt_no_live_flag",
+      type: "checkout.session.completed",
+      data: {
+        object: {
+          id: "cs_1",
+          client_reference_id: ORDER_ID,
+          payment_status: "paid",
+          amount_total: 2500,
+          currency: "eur",
+        },
+      },
+    });
+    const res = await handleStripeWebhook(req(), deps);
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ received: true, result: "ignored" });
+    expect(deps.confirmOrder).not.toHaveBeenCalled();
+  });
 });
