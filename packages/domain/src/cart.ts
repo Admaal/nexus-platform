@@ -1,3 +1,5 @@
+import { toMinorUnits } from './payments'
+
 /** Cantidad máxima por línea: coincide con el límite que valida place_order en el servidor. */
 export const MAX_LINE_QUANTITY = 100
 
@@ -25,20 +27,21 @@ export function refreshCart<L extends Priced & { readonly name: string }>(
   items: L[],
   catalog: readonly (Priced & { readonly name: string })[],
 ): { items: L[]; repriced: L[]; removed: L[] } {
+  const byId = new Map(catalog.map((candidate) => [candidate.id, candidate]))
   const next: L[] = []
   const repriced: L[] = []
   const removed: L[] = []
   let changed = false
 
   for (const line of items) {
-    const product = catalog.find((candidate) => candidate.id === line.id)
+    const product = byId.get(line.id)
     if (!product) {
       removed.push(line)
       changed = true
       continue
     }
 
-    const samePrice = Math.round(product.price * 100) === Math.round(line.price * 100)
+    const samePrice = toMinorUnits(product.price) === toMinorUnits(line.price)
     if (samePrice && product.name === line.name) {
       next.push(line)
       continue
@@ -74,5 +77,5 @@ export function cartItemCount(items: readonly { quantity: number }[]): number {
 
 /** Total en céntimos: evita los errores de coma flotante de sumar euros. */
 export function cartTotalCents(items: readonly { price: number; quantity: number }[]): number {
-  return items.reduce((sum, line) => sum + Math.round(line.price * 100) * line.quantity, 0)
+  return items.reduce((sum, line) => sum + toMinorUnits(line.price) * line.quantity, 0)
 }

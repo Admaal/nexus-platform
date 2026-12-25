@@ -11,6 +11,5 @@ DROP TRIGGER IF EXISTS trigger_mark_shipment_delivered ON public.telemetry;
 DROP FUNCTION IF EXISTS public.mark_shipment_delivered();
 DROP INDEX IF EXISTS public.idx_telemetry_truck_received;
 ALTER TABLE public.telemetry DROP COLUMN IF EXISTS received_at;
-GRANT INSERT, UPDATE, DELETE ON public.shipments TO anon, authenticated;
 
 COMMIT;

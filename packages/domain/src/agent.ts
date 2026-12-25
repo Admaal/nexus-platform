@@ -50,7 +50,7 @@ export function checkAgentInput(messages: readonly AgentMessage[]): AgentInputCh
   if (messages.length > AGENT_LIMITS.maxMessages) return { ok: false, reason: 'too-many' }
   if (messages.some((m) => m.content.length > AGENT_LIMITS.maxChars)) return { ok: false, reason: 'too-long' }
   if (last.role !== 'user') return { ok: false, reason: 'last-not-user' }
-  if (last.content.trim() === '') return { ok: false, reason: 'blank' }
+  if (messages.some((m) => m.content.trim() === '')) return { ok: false, reason: 'blank' }
   return { ok: true }
 }
 

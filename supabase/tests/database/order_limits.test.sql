@@ -31,11 +31,11 @@ RETURNS text LANGUAGE sql AS $$
     p_name, p_email, p_address);
 $$;
 
--- Pedidos ya existentes, insertados como superusuario.
+-- Pedidos ya existentes, insertados como superusuario (completados para probar cuotas por ventana).
 CREATE FUNCTION pg_temp.seed(p_user uuid, p_count int, p_email text, p_age interval)
 RETURNS void LANGUAGE sql AS $$
-  INSERT INTO public.orders (customer_email, customer_name, shipping_address, items, total, user_id, created_at)
-  SELECT coalesce(p_email, 'seed' || g || '@test.local'), 'Seed', 'Calle 1', '[]'::jsonb, 1, p_user, now() - p_age
+  INSERT INTO public.orders (customer_email, customer_name, shipping_address, items, total, user_id, status, created_at)
+  SELECT coalesce(p_email, 'seed' || g || '@test.local'), 'Seed', 'Calle 1', '[]'::jsonb, 1, p_user, 'COMPLETED', now() - p_age
   FROM generate_series(1, p_count) g;
 $$;
 
@@ -104,7 +104,7 @@ SELECT pg_temp.as_user('bbbbbbbb-0000-0000-0000-000000000002');
 SELECT lives_ok((SELECT q FROM t_sql WHERE k = 'uno'), 'el limite de A no bloquea a B');
 RESET ROLE;
 
-UPDATE public.orders SET created_at = now() - interval '11 minutes';
+UPDATE public.orders SET status = 'COMPLETED', created_at = now() - interval '11 minutes';
 SELECT pg_temp.as_user('aaaaaaaa-0000-0000-0000-000000000001');
 SELECT lives_ok((SELECT q FROM t_sql WHERE k = 'uno'), 'pasados 10 minutos A vuelve a pedir');
 RESET ROLE;
