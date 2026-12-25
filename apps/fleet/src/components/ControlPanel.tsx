@@ -34,7 +34,7 @@ export function ControlPanel({ isSimulating, onToggle, onReset }: ControlPanelPr
           type="button"
           onClick={onReset}
           disabled={isSimulating}
-          className={`btn-secondary ${isSimulating ? "disabled" : "enabled"}`}
+          className="btn-secondary"
         >
           <RefreshIcon className="icon--inline" /> Resetear Posición
         </button>

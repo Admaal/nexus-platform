@@ -7,6 +7,7 @@ const rpc = vi.hoisted(() => vi.fn());
 
 vi.mock("../lib/supabase", () => ({
   getSupabase: () => ({ rpc }),
+  getPublicSupabase: () => ({ rpc }),
 }));
 
 describe("useTrackedTrip", () => {
@@ -46,5 +47,15 @@ describe("useTrackedTrip", () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(trip.showPosition).not.toHaveBeenCalled();
     expect(trip.start).toHaveBeenCalledWith(0);
+  });
+
+  it.each(["CANCELLED", "FAILED"])("carga la última posición también en estado %s sin arrancar la simulación", async (status) => {
+    rpc.mockResolvedValueOnce({ data: [{ lat: 39.5, lon: -4.1 }], error: null });
+    const trip = { start: vi.fn(), stop: vi.fn(), showPosition: vi.fn() };
+    renderHook(() => useTrackedTrip("track-1", status, trip));
+
+    await vi.advanceTimersByTimeAsync(0);
+    expect(trip.showPosition).toHaveBeenCalledWith({ lat: 39.5, lon: -4.1 });
+    expect(trip.start).not.toHaveBeenCalled();
   });
 });

@@ -208,13 +208,17 @@ describe("useSimulation: un solo bucle de envío", () => {
     expect(result.current.isSimulating).toBe(false);
   });
 
-  it("no reintenta errores permanentes HTTP 404 (solo 1 intento por punto)", async () => {
+  it("no reintenta errores permanentes HTTP 404, detiene la simulación y no dice falsamente 3 intentos", async () => {
     respond = () => new Response("Not Found", { status: 404 });
-    const { result } = setup();
-    act(() => void result.current.startSimulation(route.length - 1));
+    const addLog = vi.fn();
+    const { result } = renderHook(() => useSimulation(addLog, null));
+    act(() => void result.current.startSimulation(0));
     await advance(5000);
 
-    expect(sent).toEqual([route.at(-1)]);
+    expect(sent).toEqual([route[0]]);
+    expect(result.current.isSimulating).toBe(false);
+    expect(addLog).toHaveBeenCalledWith(expect.stringMatching(/HTTP 404/), "warning");
+    expect(addLog).not.toHaveBeenCalledWith(expect.stringMatching(/tras 3 intentos/), expect.anything());
   });
 
   it("stopSimulation aborta inmediatamente una petición colgada en vuelo", async () => {
@@ -237,5 +241,40 @@ describe("useSimulation: un solo bucle de envío", () => {
 
     act(() => void result.current.stopSimulation());
     expect(aborted).toBe(true);
+  });
+
+  it("cambia de trackingId aborta el viaje previo y reinicia el índice", async () => {
+    const addLog = vi.fn();
+    const { result, rerender } = renderHook(
+      ({ id }: { id: string | null }) => useSimulation(addLog, id),
+      { initialProps: { id: "truck-a" as string | null } },
+    );
+
+    act(() => void result.current.toggleSimulation());
+    await advance(2500);
+    expect(result.current.isSimulating).toBe(true);
+    expect(result.current.hasStarted).toBe(true);
+
+    rerender({ id: "truck-b" });
+    await advance(5000);
+    expect(result.current.isSimulating).toBe(false);
+    expect(result.current.resumeIndex).toBe(0);
+    expect(result.current.hasStarted).toBe(false);
+  });
+
+  it("mantiene hasStarted=true al pausar en el punto 0 y solo lo reinicia con stopSimulation", async () => {
+    respond = () => new Response("error", { status: 503 });
+    const { result } = setup();
+
+    act(() => void result.current.toggleSimulation());
+    await advance(100);
+    act(() => void result.current.toggleSimulation()); // pausa mientras el punto 0 reintenta
+
+    expect(result.current.isSimulating).toBe(false);
+    expect(result.current.resumeIndex).toBe(0);
+    expect(result.current.hasStarted).toBe(true);
+
+    act(() => void result.current.stopSimulation());
+    expect(result.current.hasStarted).toBe(false);
   });
 });

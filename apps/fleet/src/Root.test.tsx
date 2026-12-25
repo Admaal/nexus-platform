@@ -35,7 +35,9 @@ describe("ErrorBoundary y FleetRoot", () => {
       </ErrorBoundary>,
     );
 
+    expect(screen.getByRole("main")).toBeTruthy();
     expect(screen.getByRole("heading", { name: "Error inesperado" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /Recargar/i })).toBeTruthy();
     expect(screen.queryByText(/detalle interno sensible de pila/)).toBeNull();
   });
 });

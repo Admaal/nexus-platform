@@ -101,12 +101,14 @@ describe("Aprobaciones", () => {
     expect(fake.rpc).not.toHaveBeenCalledWith("list_pending_approvals");
   });
 
-  it("el operador ve la ref, el importe y el estado del pedido", async () => {
+  it("el operador ve la ref, el importe, el estado del pedido y el estado del envío, y un enlace al panel", async () => {
     render(<Approvals />);
 
     const row = (await screen.findByText("3F2A9C1E")).closest("tr");
     expect(row?.textContent).toContain(new Intl.NumberFormat("es-ES", { style: "currency", currency: "EUR" }).format(349.99));
     expect(row?.textContent).toContain("Pendiente");
+    expect(row?.textContent).toContain("Preparando el envío");
+    expect(screen.getByRole("link", { name: /Panel de flota/i }).getAttribute("href")).toBe("/");
   });
 
   it("sin nada pendiente lo dice", async () => {
@@ -116,10 +118,13 @@ describe("Aprobaciones", () => {
     expect(await screen.findByText("No hay reembolsos esperando.")).toBeTruthy();
   });
 
-  it("aprobar llama a la RPC con el id, quita la fila y anuncia el resultado", async () => {
+  it("aprobar pide confirmación inline antes de llamar a la RPC y anuncia el resultado", async () => {
     render(<Approvals />);
 
     fireEvent.click(await screen.findByRole("button", { name: "Aprobar el reembolso del pedido 3F2A9C1E" }));
+    expect(fake.rpc).not.toHaveBeenCalledWith("decide_agent_approval", expect.anything());
+
+    fireEvent.click(screen.getByRole("button", { name: /Confirmar aprobación/i }));
 
     await waitFor(() => expect(screen.queryByText("3F2A9C1E")).toBeNull());
     expect(fake.rpc).toHaveBeenCalledWith("decide_agent_approval", { p_proposal_id: "p1", p_approve: true });
@@ -142,6 +147,7 @@ describe("Aprobaciones", () => {
     render(<Approvals />);
 
     fireEvent.click(await screen.findByRole("button", { name: "Aprobar el reembolso del pedido 3F2A9C1E" }));
+    fireEvent.click(screen.getByRole("button", { name: /Confirmar aprobación/i }));
 
     expect((await screen.findByRole("status")).textContent).toBe("Pedido 3F2A9C1E: ya se entregó, no se reembolsa.");
   });
@@ -151,6 +157,7 @@ describe("Aprobaciones", () => {
     render(<Approvals />);
 
     fireEvent.click(await screen.findByRole("button", { name: "Aprobar el reembolso del pedido 3F2A9C1E" }));
+    fireEvent.click(screen.getByRole("button", { name: /Confirmar aprobación/i }));
 
     expect((await screen.findByRole("alert")).textContent).toBe("No se pudo guardar la decisión. Inténtalo de nuevo.");
     expect(screen.getByText("3F2A9C1E")).toBeTruthy();
@@ -176,9 +183,40 @@ describe("Aprobaciones", () => {
 
     const approveBtn = await screen.findByRole("button", { name: "Aprobar el reembolso del pedido 3F2A9C1E" });
     fireEvent.click(approveBtn);
+    fireEvent.click(screen.getByRole("button", { name: /Confirmar aprobación/i }));
 
     expect((await screen.findByRole("alert")).textContent).toBe("No se pudo guardar la decisión. Inténtalo de nuevo.");
-    expect((approveBtn as HTMLButtonElement).disabled).toBe(false);
+    expect((screen.getByRole("button", { name: "Aprobar el reembolso del pedido 3F2A9C1E" }) as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it("si falla la carga inicial no se queda en Cargando… y si recibe forbidden revalida la sesión", async () => {
+    fake.rpc = vi.fn(async (name: string) => {
+      if (name === "is_operator") return { data: true, error: null };
+      if (name === "list_pending_approvals") return { data: null, error: { message: "timeout" } };
+      return { data: null, error: null };
+    });
+    render(<Approvals />);
+
+    expect((await screen.findByRole("alert")).textContent).toContain("No se pudo cargar");
+    expect(screen.queryByText("Cargando…")).toBeNull();
+  });
+
+  it("si decide_agent_approval responde forbidden revalida la sesión del operador", async () => {
+    let operatorChecks = 0;
+    fake.rpc = vi.fn(async (name: string) => {
+      if (name === "is_operator") {
+        operatorChecks += 1;
+        return { data: operatorChecks === 1, error: null };
+      }
+      if (name === "list_pending_approvals") return { data: [ROW], error: null };
+      if (name === "decide_agent_approval") return { data: "forbidden", error: null };
+      return { data: null, error: null };
+    });
+    render(<Approvals />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Rechazar el reembolso del pedido 3F2A9C1E" }));
+
+    expect((await screen.findByRole("alert")).textContent).toBe("Esta cuenta no es de operador.");
   });
 
   it("si signInWithPassword rechaza la promesa, rehabilita el botón Entrar y muestra alerta", async () => {
@@ -233,10 +271,34 @@ describe("Aprobaciones", () => {
     resolveReload?.({ data: [ROW], error: null });
     await waitFor(() => expect((approveBtn as HTMLButtonElement).disabled).toBe(false));
 
-    // Inicia decisión y verifica que Recargar queda deshabilitado mientras decide
+    // Inicia decisión (con confirmación inline) y verifica que Recargar queda deshabilitado mientras decide
     fireEvent.click(approveBtn);
+    fireEvent.click(screen.getByRole("button", { name: /Confirmar aprobación/i }));
     expect((reloadBtn as HTMLButtonElement).disabled).toBe(true);
     resolveDecide?.({ data: "cancel-and-refund", error: null });
     await waitFor(() => expect(screen.queryByText("3F2A9C1E")).toBeNull());
+  });
+
+  it("permite cancelar la confirmación inline sin llamar a decide_agent_approval y reintentar ante error de sesión", async () => {
+    render(<Approvals />);
+    fireEvent.click(await screen.findByRole("button", { name: "Aprobar el reembolso del pedido 3F2A9C1E" }));
+    fireEvent.click(screen.getByRole("button", { name: "Cancelar" }));
+    expect(fake.rpc).not.toHaveBeenCalledWith("decide_agent_approval", expect.anything());
+    expect(screen.getByRole("button", { name: "Aprobar el reembolso del pedido 3F2A9C1E" })).toBeTruthy();
+
+    cleanup();
+    let checks = 0;
+    fake.rpc = vi.fn(async (name: string) => {
+      if (name === "is_operator") {
+        checks += 1;
+        return checks === 1 ? { data: null, error: { message: "net" } } : { data: true, error: null };
+      }
+      if (name === "list_pending_approvals") return { data: [ROW], error: null };
+      return { data: null, error: null };
+    });
+    render(<Approvals />);
+    expect((await screen.findByRole("alert")).textContent).toContain("No se pudo verificar");
+    fireEvent.click(screen.getByRole("button", { name: "Reintentar" }));
+    expect(await screen.findByText("3F2A9C1E")).toBeTruthy();
   });
 });

@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { classifyHttpStatus } from "@nexus/domain";
 import { env } from "../lib/env";
 import { getRoutePoints } from "../lib/route";
 import type { AddLog } from "../types";
 
-const TELEMETRY_INGEST_URL = env.TELEMETRY_INGEST_URL;
 const MAX_RETRIES = 3;
 const PING_INTERVAL_MS = 2000;
 const REQUEST_TIMEOUT_MS = 10_000;
@@ -22,10 +22,6 @@ function sleep(ms: number, signal: AbortSignal): Promise<void> {
   });
 }
 
-function isRetryableHttpStatus(status: number): boolean {
-  return status >= 500 || status === 408 || status === 425 || status === 429;
-}
-
 class PermanentHttpError extends Error {
   constructor(message: string) {
     super(message);
@@ -34,8 +30,14 @@ class PermanentHttpError extends Error {
 }
 
 /** Sin respuesta a tiempo cuenta como fallo: una petición colgada pararía el viaje. */
-async function fetchWithTimeout(url: string, options: RequestInit, abortSignal?: AbortSignal): Promise<Response> {
+async function fetchWithTimeout(
+  url: string,
+  options: RequestInit,
+  inFlight: Set<AbortController>,
+  abortSignal?: AbortSignal,
+): Promise<Response> {
   const controller = new AbortController();
+  inFlight.add(controller);
   const onAbort = () => controller.abort(abortSignal?.reason ?? new DOMException("Aborted", "AbortError"));
   if (abortSignal) {
     if (abortSignal.aborted) onAbort();
@@ -50,6 +52,7 @@ async function fetchWithTimeout(url: string, options: RequestInit, abortSignal?:
   } finally {
     clearTimeout(timer);
     abortSignal?.removeEventListener("abort", onAbort);
+    inFlight.delete(controller);
   }
 }
 
@@ -59,15 +62,16 @@ async function postWithRetry(
   options: RequestInit,
   signal: AbortSignal,
   hardSignal: AbortSignal,
+  inFlight: Set<AbortController>,
   onAttempt: () => void,
 ): Promise<boolean> {
   for (let attempt = 1; !signal.aborted && !hardSignal.aborted; attempt++) {
     try {
       onAttempt();
-      const response = await fetchWithTimeout(url, options, hardSignal);
+      const response = await fetchWithTimeout(url, options, inFlight, hardSignal);
       if (response.ok) return true;
-      const errMsg = `HTTP ${response.status} ${response.statusText}`;
-      if (!isRetryableHttpStatus(response.status)) throw new PermanentHttpError(errMsg);
+      const errMsg = `HTTP ${response.status} ${response.statusText}`.trim();
+      if (classifyHttpStatus(response.status) === "permanent") throw new PermanentHttpError(errMsg);
       throw new Error(errMsg);
     } catch (err) {
       if (hardSignal.aborted) return false;
@@ -81,18 +85,20 @@ async function postWithRetry(
 export function useSimulation(addLog: AddLog, trackingId: string | null) {
   const [isSimulating, setIsSimulating] = useState(false);
   const [isFinished, setIsFinished] = useState(false);
+  const [hasStarted, setHasStarted] = useState(false);
   const [resumeIndex, setResumeIndex] = useState(0);
   // Un solo viaje a la vez: cancelar su AbortController corta el bucle y sus esperas.
   const runRef = useRef<AbortController | null>(null);
-  // Cancelación dura (reset o desmontaje): aborta también la petición HTTP en vuelo.
+  // Cancelación dura (reset o desmontaje): aborta todas las peticiones HTTP en vuelo.
   const hardAbortRef = useRef<AbortController | null>(null);
+  const inFlightAbortsRef = useRef<Set<AbortController>>(new Set());
   const mountedRef = useRef(true);
   // Un reset cambia el objeto: un envío en vuelo del viaje anterior ya no mueve el nuevo.
   const tripRef = useRef({ next: 0 });
   const sendingRef = useRef<Promise<void>>(Promise.resolve());
   const lastSentAtRef = useRef(0);
 
-  const activeTruckId = trackingId || env.TRUCK_ID;
+  const activeTruckId = trackingId || env.TRUCK_ID || "";
 
   const cancelRun = useCallback((abortInFlight = false) => {
     runRef.current?.abort();
@@ -100,6 +106,8 @@ export function useSimulation(addLog: AddLog, trackingId: string | null) {
     if (abortInFlight) {
       hardAbortRef.current?.abort();
       hardAbortRef.current = null;
+      for (const ctrl of inFlightAbortsRef.current) ctrl.abort();
+      inFlightAbortsRef.current.clear();
     }
     if (mountedRef.current) setIsSimulating(false);
   }, []);
@@ -112,17 +120,33 @@ export function useSimulation(addLog: AddLog, trackingId: string | null) {
     };
   }, [cancelRun]);
 
+  // Si cambia el camión/pedido activo, abortamos cualquier simulación anterior.
+  const prevTruckIdRef = useRef(activeTruckId);
+  useEffect(() => {
+    if (prevTruckIdRef.current !== activeTruckId) {
+      prevTruckIdRef.current = activeTruckId;
+      cancelRun(true);
+      tripRef.current = { next: 0 };
+      void Promise.resolve().then(() => {
+        if (!mountedRef.current) return;
+        setIsFinished(false);
+        setHasStarted(false);
+        setResumeIndex(0);
+      });
+    }
+  }, [activeTruckId, cancelRun]);
+
   const sendPoint = useCallback(
-    async (index: number, signal: AbortSignal, hardSignal: AbortSignal) => {
+    async (index: number, signal: AbortSignal, hardSignal: AbortSignal): Promise<"ok" | "aborted" | "permanent"> => {
       const trip = tripRef.current;
       const points = getRoutePoints();
       const point = points[index];
-      if (!point) return;
+      if (!point) return "ok";
       const [lat, lon] = point;
 
       try {
         const accepted = await postWithRetry(
-          TELEMETRY_INGEST_URL,
+          env.TELEMETRY_INGEST_URL ?? "",
           {
             method: "POST",
             headers: { "Content-Type": "application/json" },
@@ -134,13 +158,20 @@ export function useSimulation(addLog: AddLog, trackingId: string | null) {
           },
           signal,
           hardSignal,
+          inFlightAbortsRef.current,
           () => {
             lastSentAtRef.current = Date.now();
           },
         );
         // Cancelado sin aceptar: el punto queda pendiente para la reanudación.
-        if (!accepted) return;
+        if (!accepted) return "aborted";
       } catch (error) {
+        if (error instanceof PermanentHttpError) {
+          if (mountedRef.current && !hardSignal.aborted) {
+            addLog(`Ping ${index + 1}/${points.length} — Error permanente: ${error.message}. Simulación detenida.`, "warning");
+          }
+          return "permanent";
+        }
         if (mountedRef.current && !hardSignal.aborted) {
           addLog(
             `Ping ${index + 1}/${points.length} — Error de red tras ${MAX_RETRIES} intentos: ${error instanceof Error ? error.message : String(error)}`,
@@ -152,6 +183,7 @@ export function useSimulation(addLog: AddLog, trackingId: string | null) {
       if (mountedRef.current && !hardSignal.aborted && trip === tripRef.current) {
         setResumeIndex(trip.next);
       }
+      return "ok";
     },
     [addLog, activeTruckId],
   );
@@ -167,6 +199,7 @@ export function useSimulation(addLog: AddLog, trackingId: string | null) {
       const trip = tripRef.current;
       setIsSimulating(true);
       setIsFinished(false);
+      setHasStarted(true);
 
       // La pausa no aborta la petición en curso: se espera (como mucho el timeout) para no repetir su punto.
       await sendingRef.current;
@@ -185,9 +218,15 @@ export function useSimulation(addLog: AddLog, trackingId: string | null) {
         if (wait > 0) await sleep(wait, run.signal);
         if (run.signal.aborted) return;
 
-        sendingRef.current = sendPoint(trip.next, run.signal, hard.signal);
-        await sendingRef.current;
+        const pending = sendPoint(trip.next, run.signal, hard.signal);
+        sendingRef.current = pending.then(() => undefined);
+        const outcome = await pending;
         if (run.signal.aborted) return;
+        if (outcome === "permanent") {
+          runRef.current = null;
+          if (mountedRef.current) setIsSimulating(false);
+          return;
+        }
       }
 
       if (!mountedRef.current) return;
@@ -195,6 +234,7 @@ export function useSimulation(addLog: AddLog, trackingId: string | null) {
       runRef.current = null;
       tripRef.current = { next: 0 };
       setResumeIndex(0);
+      setHasStarted(false);
       setIsSimulating(false);
       setIsFinished(true);
     },
@@ -214,9 +254,10 @@ export function useSimulation(addLog: AddLog, trackingId: string | null) {
   const stopSimulation = useCallback(() => {
     cancelRun(true);
     setIsFinished(false);
+    setHasStarted(false);
     tripRef.current = { next: 0 };
     setResumeIndex(0);
   }, [cancelRun]);
 
-  return { isSimulating, isFinished, resumeIndex, startSimulation, toggleSimulation, stopSimulation };
+  return { isSimulating, isFinished, hasStarted, resumeIndex, startSimulation, toggleSimulation, stopSimulation };
 }

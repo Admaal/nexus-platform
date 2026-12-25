@@ -6,7 +6,8 @@ export type OperatorSession =
   | { readonly state: "loading" }
   | { readonly state: "signed-out" }
   | { readonly state: "not-operator" }
-  | { readonly state: "operator" };
+  | { readonly state: "operator" }
+  | { readonly state: "error" };
 
 export function useOperatorSession() {
   const [session, setSession] = useState<OperatorSession>({ state: "loading" });
@@ -31,10 +32,14 @@ export function useOperatorSession() {
       try {
         const { data, error } = await getSupabase().rpc("is_operator");
         if (!aliveRef.current || seqRef.current !== seq) return;
-        setSession({ state: !error && data === true ? "operator" : "not-operator" });
+        if (error) {
+          setSession({ state: "error" });
+          return;
+        }
+        setSession({ state: data === true ? "operator" : "not-operator" });
       } catch {
         if (!aliveRef.current || seqRef.current !== seq) return;
-        setSession({ state: "not-operator" });
+        setSession({ state: "error" });
       }
     })().finally(() => {
       if (inFlightRef.current?.seq === seq) inFlightRef.current = null;
@@ -43,6 +48,20 @@ export function useOperatorSession() {
     inFlightRef.current = { seq, promise };
     return promise;
   }, []);
+
+  const revalidate = useCallback(async (): Promise<void> => {
+    try {
+      const { data, error } = await getSupabase().auth.getSession();
+      if (!aliveRef.current) return;
+      if (error) {
+        setSession({ state: "error" });
+        return;
+      }
+      await resolve(data.session !== null);
+    } catch {
+      if (aliveRef.current) setSession({ state: "error" });
+    }
+  }, [resolve]);
 
   useEffect(() => {
     aliveRef.current = true;
@@ -53,12 +72,14 @@ export function useOperatorSession() {
         if (aliveRef.current) void resolve(data.session !== null);
       })
       .catch(() => {
-        if (aliveRef.current) void resolve(false);
+        if (aliveRef.current) setSession({ state: "error" });
       });
     const { data } = auth.onAuthStateChange((event, next) => {
       if (!aliveRef.current) return;
       if (event === "SIGNED_OUT") void resolve(false);
-      else if (event === "SIGNED_IN") void resolve(next !== null);
+      else if (event === "SIGNED_IN" || event === "TOKEN_REFRESHED" || event === "USER_UPDATED") {
+        void resolve(next !== null);
+      }
     });
     return () => {
       aliveRef.current = false;
@@ -83,13 +104,17 @@ export function useOperatorSession() {
     seqRef.current += 1;
     inFlightRef.current = null;
     try {
-      await getSupabase().auth.signOut();
+      const { error } = await getSupabase().auth.signOut();
+      if (error) {
+        await getSupabase().auth.signOut({ scope: "local" }).catch(() => undefined);
+      }
     } catch {
-      // Cerramos la sesión local incluso si la llamada de red falla.
+      // Si el cierre remoto falla, limpiamos el token local para evitar re-entrada involuntaria.
+      await getSupabase().auth.signOut({ scope: "local" }).catch(() => undefined);
     } finally {
       if (aliveRef.current) setSession({ state: "signed-out" });
     }
   }, []);
 
-  return { session, signIn, signOut };
+  return { session, signIn, signOut, revalidate };
 }

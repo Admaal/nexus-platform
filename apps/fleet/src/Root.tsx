@@ -1,8 +1,11 @@
-import { Component, type ReactNode } from "react";
-import App from "./App";
-import { Approvals } from "./approvals/Approvals";
+import { Component, lazy, Suspense, type ReactNode } from "react";
 import { SettingsIcon } from "./components/ui/Icon";
 import { ConfigError, validateEnv } from "./lib/env";
+
+const App = lazy(() => import("./App"));
+const Approvals = lazy(() =>
+  import("./approvals/Approvals").then((m) => ({ default: m.Approvals })),
+);
 
 export class ErrorBoundary extends Component<{ children: ReactNode }, { error: Error | null }> {
   override state: { error: Error | null } = { error: null };
@@ -15,7 +18,7 @@ export class ErrorBoundary extends Component<{ children: ReactNode }, { error: E
     if (this.state.error) {
       const isConfig = this.state.error instanceof ConfigError;
       return (
-        <div className="config-error">
+        <main className="config-error">
           <div className="config-error__sheet">
             <div className="config-error__head">
               <SettingsIcon className="error-icon" />
@@ -35,12 +38,21 @@ export class ErrorBoundary extends Component<{ children: ReactNode }, { error: E
                 </p>
               </>
             ) : (
-              <p className="config-error__hint">
-                No se pudo cargar el panel. Recarga la página o inténtalo más tarde.
-              </p>
+              <>
+                <p className="config-error__hint">
+                  No se pudo cargar el panel. Recarga la página o inténtalo más tarde.
+                </p>
+                <button
+                  type="button"
+                  className="btn-primary btn-start config-error__reload"
+                  onClick={() => window.location.reload()}
+                >
+                  Recargar página
+                </button>
+              </>
             )}
           </div>
-        </div>
+        </main>
       );
     }
 
@@ -57,7 +69,11 @@ function ValidatedView({ validate = validateEnv, pathname }: FleetRootProps) {
   validate();
   const current = (pathname ?? window.location.pathname).replace(/\/+$/, "");
   // /aprobaciones: la cola del operador (ADR 0016). Sin router: el panel tiene dos vistas.
-  return current === "/aprobaciones" ? <Approvals /> : <App />;
+  return (
+    <Suspense fallback={<main className="config-error" role="status">Cargando panel…</main>}>
+      {current === "/aprobaciones" ? <Approvals /> : <App />}
+    </Suspense>
+  );
 }
 
 export function FleetRoot(props: FleetRootProps) {

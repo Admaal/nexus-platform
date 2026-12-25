@@ -92,4 +92,35 @@ describe("useOperatorSession", () => {
     expect(mocks.rpc).toHaveBeenCalledTimes(1);
     expect(result.current.session.state).toBe("operator");
   });
+
+  it("pasa a estado error si is_operator falla y permite revalidar; reacciona a TOKEN_REFRESHED y cae a signOut local", async () => {
+    mocks.getSession.mockResolvedValue({ data: { session: { user: { id: "op" } } } });
+    mocks.rpc
+      .mockResolvedValueOnce({ data: null, error: { message: "db down" } })
+      .mockResolvedValueOnce({ data: true, error: null })
+      .mockResolvedValueOnce({ data: false, error: null });
+
+    const { result } = renderHook(() => useOperatorSession());
+    await waitFor(() => expect(result.current.session.state).toBe("error"));
+
+    await act(async () => {
+      await result.current.revalidate();
+    });
+    expect(result.current.session.state).toBe("operator");
+
+    await act(async () => {
+      mocks.authListener?.("TOKEN_REFRESHED", { user: { id: "op" } });
+      await Promise.resolve();
+    });
+    await waitFor(() => expect(result.current.session.state).toBe("not-operator"));
+
+    mocks.signOut
+      .mockRejectedValueOnce(new Error("network"))
+      .mockResolvedValueOnce({ error: null });
+    await act(async () => {
+      await result.current.signOut();
+    });
+    expect(mocks.signOut).toHaveBeenCalledWith({ scope: "local" });
+    expect(result.current.session.state).toBe("signed-out");
+  });
 });
