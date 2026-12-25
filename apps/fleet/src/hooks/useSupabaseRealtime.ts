@@ -1,17 +1,29 @@
-import { useCallback, useEffect, useState } from "react";
-import { getSupabase, STARTING_POINT } from "../lib/supabase";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { getPublicSupabase, STARTING_POINT } from "../lib/supabase";
 import { env } from "../lib/env";
 import { readPosition, telemetryTopic, TELEMETRY_EVENT, type Position } from "../lib/telemetryChannel";
 import type { AddLog, LatLon } from "../types";
 
-export function useSupabaseRealtime(addLog: AddLog, trackingId: string | null) {
+export function useSupabaseRealtime(addLog: AddLog, trackingId: string | null, enabled = true) {
+  const activeTruckId = trackingId || env.TRUCK_ID || "";
+  const [trackedTruckId, setTrackedTruckId] = useState(activeTruckId);
   const [lastPosition, setLastPosition] = useState<Position | null>(null);
   const [isDeviated, setIsDeviated] = useState(false);
-
-  const activeTruckId = trackingId || env.TRUCK_ID;
+  const addLogRef = useRef(addLog);
 
   useEffect(() => {
-    const supabase = getSupabase();
+    addLogRef.current = addLog;
+  }, [addLog]);
+
+  if (trackedTruckId !== activeTruckId) {
+    setTrackedTruckId(activeTruckId);
+    setLastPosition(null);
+    setIsDeviated(false);
+  }
+
+  useEffect(() => {
+    if (!enabled || !activeTruckId) return undefined;
+    const supabase = getPublicSupabase();
 
     // La tabla no es legible: la base publica cada posición en el canal privado del camión.
     const channel = supabase
@@ -24,20 +36,30 @@ export function useSupabaseRealtime(addLog: AddLog, trackingId: string | null) {
         setIsDeviated(position.isDeviated);
 
         if (position.isDeviated) {
-          addLog(
+          addLogRef.current(
             `Desvío crítico detectado (>2000m) en [${position.lat.toFixed(2)}, ${position.lon.toFixed(2)}]`,
             "warning",
           );
         }
       })
-      .subscribe();
+      .subscribe((status, err) => {
+        if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
+          addLogRef.current(
+            `Conexión en tiempo real interrumpida (${status})${err ? `: ${err.message}` : ""}.`,
+            "warning",
+          );
+        }
+      });
 
     return () => {
       void supabase.removeChannel(channel);
     };
-  }, [addLog, activeTruckId]);
+  }, [activeTruckId, enabled]);
 
-  const truckPosition: LatLon = lastPosition ? [lastPosition.lat, lastPosition.lon] : STARTING_POINT;
+  const truckPosition = useMemo<LatLon>(
+    () => (lastPosition ? [lastPosition.lat, lastPosition.lon] : STARTING_POINT),
+    [lastPosition],
+  );
 
   // Posición guardada en el servidor: se aplica al abrir y al entregarse, por si en vivo no llegó.
   const showPosition = useCallback(({ lat, lon }: { lat: number; lon: number }) => {
@@ -45,12 +67,12 @@ export function useSupabaseRealtime(addLog: AddLog, trackingId: string | null) {
     setIsDeviated(false);
   }, []);
 
-  const resetPosition = () => {
+  const resetPosition = useCallback(() => {
     setLastPosition(null);
     setIsDeviated(false);
-  };
+  }, []);
 
-  const resetDeviation = () => setIsDeviated(false);
+  const resetDeviation = useCallback(() => setIsDeviated(false), []);
 
   return { truckPosition, lastPosition, isDeviated, showPosition, resetPosition, resetDeviation };
 }

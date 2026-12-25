@@ -1,18 +1,24 @@
 import { useEffect } from "react";
 import { useMap } from "react-leaflet";
 
-/** Leaflet no calcula bien el tamaño dentro de flex; forzamos recálculo al montar. */
+/** Leaflet no recalcula bien el tamaño dentro de flex; observamos cambios del contenedor. */
 export function MapResizer() {
   const map = useMap();
 
   useEffect(() => {
     const invalidate = () => map.invalidateSize();
-    const t1 = setTimeout(invalidate, 0);
-    const t2 = setTimeout(invalidate, 250);
+    const raf = requestAnimationFrame(invalidate);
+    const container = map.getContainer();
+    const observer =
+      typeof ResizeObserver !== "undefined" && container
+        ? new ResizeObserver(invalidate)
+        : null;
+    if (observer && container) observer.observe(container);
     window.addEventListener("resize", invalidate);
+
     return () => {
-      clearTimeout(t1);
-      clearTimeout(t2);
+      cancelAnimationFrame(raf);
+      observer?.disconnect();
       window.removeEventListener("resize", invalidate);
     };
   }, [map]);

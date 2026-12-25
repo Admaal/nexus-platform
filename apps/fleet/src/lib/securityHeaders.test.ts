@@ -88,6 +88,9 @@ describe("cabeceras de seguridad de fleet", () => {
   });
 
   it("envía el resto de cabeceras de endurecimiento", () => {
+    expect(csp.get("frame-src")).toEqual(["'none'"]);
+    expect(csp.has("upgrade-insecure-requests")).toBe(true);
+    expect(headers.get("Strict-Transport-Security")).toMatch(/max-age=\d+/);
     expect(headers.get("X-Content-Type-Options")).toBe("nosniff");
     // CARTO y OSM identifican el origen por el Referer: no usar no-referrer.
     expect(headers.get("Referrer-Policy")).toBe("strict-origin-when-cross-origin");

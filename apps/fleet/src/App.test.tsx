@@ -13,6 +13,8 @@ const server = vi.hoisted(() => ({
   status: "IN_TRANSIT" as string | null,
   lastPosition: null as { lat: number; lon: number } | null,
   positionFails: false,
+  channelSpy: vi.fn(),
+  rpcSpy: vi.fn(),
 }));
 
 vi.mock("./lib/env", () => ({
@@ -21,21 +23,27 @@ vi.mock("./lib/env", () => ({
 
 vi.mock("./lib/supabase", () => {
   const channel = { on: () => channel, subscribe: () => channel };
+  const client = {
+    channel: (...args: unknown[]) => {
+      server.channelSpy(...args);
+      return channel;
+    },
+    removeChannel: async () => "ok",
+    rpc: async (name: string, params?: unknown) => {
+      server.rpcSpy(name, params);
+      if (name === "get_shipment") {
+        return { data: server.status === null ? [] : [{ status: server.status }], error: null };
+      }
+      if (name === "get_last_position" && !server.positionFails) {
+        return { data: server.lastPosition ? [server.lastPosition] : [], error: null };
+      }
+      return { data: null, error: { message: "fallo" } };
+    },
+  };
   return {
     STARTING_POINT: [39.8641, -4.0226],
-    getSupabase: () => ({
-      channel: () => channel,
-      removeChannel: async () => "ok",
-      rpc: async (name: string) => {
-        if (name === "get_shipment") {
-          return { data: server.status === null ? [] : [{ status: server.status }], error: null };
-        }
-        if (name === "get_last_position" && !server.positionFails) {
-          return { data: server.lastPosition ? [server.lastPosition] : [], error: null };
-        }
-        return { data: null, error: { message: "fallo" } };
-      },
-    }),
+    getSupabase: () => client,
+    getPublicSupabase: () => client,
   };
 });
 
@@ -59,6 +67,8 @@ beforeEach(() => {
   server.status = "IN_TRANSIT";
   server.lastPosition = null;
   server.positionFails = false;
+  server.channelSpy.mockClear();
+  server.rpcSpy.mockClear();
   sent = [];
   window.history.replaceState({}, "", `/?tracking_id=${TRACKING_ID}`);
   vi.stubGlobal("fetch", async (_url: string, init: RequestInit) => {
@@ -184,10 +194,24 @@ describe("seguimiento de un pedido", () => {
       toggle.click();
     });
     expect(document.getElementById("fleet-sidebar")?.className).toContain("open");
+    expect(screen.getByRole("main").hasAttribute("inert")).toBe(true);
+    expect(screen.getByRole("log")).toBeTruthy();
 
     await act(async () => {
       document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
     });
     expect(document.getElementById("fleet-sidebar")?.className).not.toContain("open");
+    expect(screen.getByRole("main").hasAttribute("inert")).toBe(false);
+  });
+
+  it("FLEET-A1: tracking_id inválido muestra aviso y no abre Realtime, ni consulta get_shipment ni envía telemetría", async () => {
+    window.history.replaceState({}, "", "/?tracking_id=no-es-un-uuid");
+    render(<App />);
+    await advance(10_000);
+
+    expect(screen.getByText(/Enlace de seguimiento no válido/i)).toBeTruthy();
+    expect(server.channelSpy).not.toHaveBeenCalled();
+    expect(server.rpcSpy).not.toHaveBeenCalled();
+    expect(sent).toEqual([]);
   });
 });

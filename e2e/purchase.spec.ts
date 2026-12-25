@@ -295,6 +295,7 @@ test('más de 200 €: el asistente deja el reembolso esperando y un operador lo
   expect(axe.violations.map((v) => v.id + ': ' + v.nodes.map((n) => n.target.join(' ')).join(' | '))).toEqual([])
 
   await approve.click()
+  await fleet.getByRole('button', { name: `Confirmar aprobación del reembolso del pedido ${ref}` }).click()
   await expect(fleet.getByRole('status')).toHaveText(`Pedido ${ref}: reembolso aprobado.`)
   await fleet.close()
 

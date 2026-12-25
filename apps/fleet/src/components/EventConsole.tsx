@@ -1,3 +1,4 @@
+import { memo } from "react";
 import { AlertIcon, CheckIcon, InfoIcon } from "./ui/Icon";
 import type { LogEntry, LogType } from "../types";
 
@@ -13,14 +14,14 @@ function getLogStyle(type: LogType) {
 }
 
 /** Consola de eventos en tiempo real. */
-export function EventConsole({ alertsLog }: { alertsLog: LogEntry[] }) {
+export const EventConsole = memo(function EventConsole({ alertsLog }: { alertsLog: LogEntry[] }) {
   return (
     <div className="event-console">
       <div className="event-console-header">
         <h2 className="event-console-title">Consola de Eventos</h2>
       </div>
 
-      <div className="event-console-list">
+      <div className="event-console-list" role="log" aria-live="polite" aria-label="Consola de eventos de flota">
         {alertsLog.length === 0 ? (
           <p className="event-empty">Sistemas listos…</p>
         ) : (
@@ -44,4 +45,4 @@ export function EventConsole({ alertsLog }: { alertsLog: LogEntry[] }) {
       </div>
     </div>
   );
-}
+});
