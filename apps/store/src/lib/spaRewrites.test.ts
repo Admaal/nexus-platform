@@ -9,10 +9,11 @@ const { rewrites = [] } = JSON.parse(read("../../vercel.json")) as {
   rewrites?: { source: string; destination: string }[];
 };
 
-// Cada ruta del cliente necesita su rewrite: sin él, recargarla da 404 en Vercel.
+// Cada ruta real del cliente necesita su rewrite: sin él, recargarla da 404 en Vercel.
+// La ruta comodín "*" es el fallback 404 de cliente y no debe reescribirse en Vercel.
 const clientRoutes = [...read("../App.tsx").matchAll(/<Route\s+path="([^"]+)"/g)]
   .map((match) => match[1])
-  .filter((path) => path !== "/");
+  .filter((path) => path !== "/" && path !== "*");
 
 describe("rutas del cliente en Vercel", () => {
   it("sirve la app al recargar cada ruta de App.tsx, con o sin barra final", () => {

@@ -1,3 +1,4 @@
+import { MAX_LINE_QUANTITY } from "@nexus/domain";
 import { ResponsiveImage } from "../ui/ResponsiveImage";
 import { getProductImageSources } from "../../lib/constants";
 import type { CartItem as CartItemData } from "../../types";
@@ -26,12 +27,28 @@ export function CartItem({ item, onRemove, onUpdateQuantity }: CartItemProps) {
         <p className="cart-item__name">{item.name}</p>
         <p className="cart-item__price">{(item.price * item.quantity).toFixed(2)}€</p>
         <div className="cart-item__qty">
-          <button className="qty-btn" onClick={() => onUpdateQuantity(item.id, item.quantity - 1)} aria-label={`Disminuir cantidad de ${item.name}`}>−</button>
+          <button
+            type="button"
+            className="qty-btn"
+            disabled={item.quantity <= 1}
+            onClick={() => onUpdateQuantity(item.id, item.quantity - 1)}
+            aria-label={`Disminuir cantidad de ${item.name}`}
+          >
+            −
+          </button>
           <span className="qty-value">{item.quantity}</span>
-          <button className="qty-btn" onClick={() => onUpdateQuantity(item.id, item.quantity + 1)} aria-label={`Aumentar cantidad de ${item.name}`}>+</button>
+          <button
+            type="button"
+            className="qty-btn"
+            disabled={item.quantity >= MAX_LINE_QUANTITY}
+            onClick={() => onUpdateQuantity(item.id, item.quantity + 1)}
+            aria-label={`Aumentar cantidad de ${item.name}`}
+          >
+            +
+          </button>
         </div>
       </div>
-      <button className="cart-item__remove" onClick={() => onRemove(item.id)} aria-label={`Eliminar ${item.name}`}>
+      <button type="button" className="cart-item__remove" onClick={() => onRemove(item.id)} aria-label={`Eliminar ${item.name}`}>
         ×
       </button>
     </div>

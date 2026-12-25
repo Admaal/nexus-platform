@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { consumeSse } from "./sse";
+import { consumeSse, isSseProposal, MAX_SSE_BUFFER_CHARS } from "./sse";
 
 function streamFrom(chunks: string[]): ReadableStream<Uint8Array> {
   const encoder = new TextEncoder();
@@ -86,5 +86,32 @@ describe("consumeSse", () => {
 
     expect(handlers.onDelta).toHaveBeenCalledTimes(1);
     expect(handlers.onDelta).toHaveBeenCalledWith("ok");
+  });
+
+  it("corta el stream con error si el buffer excede MAX_SSE_BUFFER_CHARS y valida propuestas con isSseProposal", async () => {
+    const handlers = {
+      onMeta: vi.fn(),
+      onDelta: vi.fn(),
+      onProposal: vi.fn(),
+      onDone: vi.fn(),
+      onError: vi.fn(),
+    };
+    const controller = new AbortController();
+
+    await consumeSse(
+      streamFrom([
+        'event: proposal\ndata: {"proposal":[1,2,3]}\n\n',
+        'event: proposal\ndata: {"proposal":{"id":"p1","orderRef":"REF1","action":"cancel_order","refundMinor":"NaN","expiresAt":"x"}}\n\n',
+        "x".repeat(MAX_SSE_BUFFER_CHARS + 100),
+      ]),
+      controller.signal,
+      handlers,
+    );
+
+    expect(handlers.onProposal).not.toHaveBeenCalled();
+    expect(handlers.onError).toHaveBeenCalledWith("AGENT_FAILED");
+    expect(isSseProposal({ id: "p1", orderRef: "REF1", action: "cancel_order", refundMinor: 100, expiresAt: "x" })).toBe(true);
+    expect(isSseProposal({ id: "p1", orderRef: "REF1", action: "cancel_order", refundMinor: Number.NaN, expiresAt: "x" })).toBe(false);
+    expect(isSseProposal([])).toBe(false);
   });
 });

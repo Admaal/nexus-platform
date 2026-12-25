@@ -1,8 +1,10 @@
 import { lazy, Suspense } from "react";
-import { BrowserRouter, Routes, Route, useLocation } from "react-router-dom";
+import { BrowserRouter, Link, Routes, Route, useLocation } from "react-router-dom";
 import { useCart } from "./hooks/useCart";
 import { useCartCatalogSync } from "./hooks/useCartCatalogSync";
 import { useOrders } from "./hooks/useOrders";
+import { StoreLayout } from "./components/layout/StoreLayout";
+import { ErrorBoundary } from "./components/ui/ErrorBoundary";
 import { StorePage } from "./pages/StorePage";
 import { AuthProvider } from "./contexts/AuthContext";
 
@@ -10,7 +12,17 @@ const CheckoutPage = lazy(() =>
   import("./pages/CheckoutPage").then((m) => ({ default: m.CheckoutPage })),
 );
 
-function AppRoutes() {
+function NotFoundPage() {
+  return (
+    <main className="container checkout-empty">
+      <h1>Página no encontrada</h1>
+      <p>La dirección que buscas no existe o ha cambiado.</p>
+      <Link to="/" className="btn btn--primary">Volver a la tienda</Link>
+    </main>
+  );
+}
+
+export function AppRoutes() {
   const cart = useCart();
   const orders = useOrders();
   const { pathname } = useLocation();
@@ -19,25 +31,30 @@ function AppRoutes() {
 
   return (
     <Routes>
-      <Route path="/" element={<StorePage cart={cart} orders={orders} />} />
-      <Route
-        path="/checkout"
-        element={
-          <Suspense fallback={<main className="container checkout-empty" role="status">Cargando checkout…</main>}>
-            <CheckoutPage cart={cart} orders={orders} />
-          </Suspense>
-        }
-      />
+      <Route element={<StoreLayout cart={cart} orders={orders} />}>
+        <Route path="/" element={<StorePage cart={cart} />} />
+        <Route
+          path="/checkout"
+          element={
+            <Suspense fallback={<main className="container checkout-empty" role="status">Cargando checkout…</main>}>
+              <CheckoutPage cart={cart} orders={orders} />
+            </Suspense>
+          }
+        />
+        <Route path="*" element={<NotFoundPage />} />
+      </Route>
     </Routes>
   );
 }
 
 export default function App() {
   return (
-    <AuthProvider>
-      <BrowserRouter>
-        <AppRoutes />
-      </BrowserRouter>
-    </AuthProvider>
+    <ErrorBoundary>
+      <AuthProvider>
+        <BrowserRouter>
+          <AppRoutes />
+        </BrowserRouter>
+      </AuthProvider>
+    </ErrorBoundary>
   );
 }

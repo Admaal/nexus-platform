@@ -30,7 +30,7 @@ describe("ProductGrid", () => {
     const onAddToCart = vi.fn();
     render(<ProductGrid products={[product]} loading={false} onAddToCart={onAddToCart} />);
 
-    await userEvent.click(screen.getByRole("button", { name: "Añadir" }));
+    await userEvent.click(screen.getByRole("button", { name: /Añadir Teclado Mecánico Pro/ }));
     expect(onAddToCart).toHaveBeenCalledWith(product);
   });
 });

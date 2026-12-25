@@ -2,9 +2,11 @@
   "name": "@nexus/ui",
   "private": true,
   "version": "1.0.0",
-  "description": "Tokens de diseño y estilos base compartidos por store y fleet",
+  "type": "module",
+  "description": "Tokens de diseño, iconos y estilos base compartidos por store y fleet",
   "exports": {
     "./tokens.css": "./tokens.css",
-    "./base.css": "./base.css"
+    "./base.css": "./base.css",
+    "./icons": "./icons.tsx"
   }
 }

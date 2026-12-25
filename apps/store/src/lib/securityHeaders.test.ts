@@ -61,7 +61,11 @@ describe("cabeceras de seguridad de la tienda", () => {
 
   it("envía el resto de cabeceras de endurecimiento", () => {
     const headers = readHeaders();
+    const csp = parseCsp(headers.get("Content-Security-Policy") ?? "");
 
+    expect(csp.has("upgrade-insecure-requests")).toBe(true);
+    expect(headers.get("Strict-Transport-Security")).toMatch(/max-age=\d+/);
+    expect(headers.get("Cross-Origin-Opener-Policy")).toBe("same-origin-allow-popups");
     expect(headers.get("X-Content-Type-Options")).toBe("nosniff");
     expect(headers.get("Referrer-Policy")).toBe("strict-origin-when-cross-origin");
     expect(headers.get("Permissions-Policy")).toBe("camera=(), microphone=(), geolocation=()");

@@ -1,3 +1,5 @@
+import { formatEurFromMinor } from "@nexus/domain";
+
 // Códigos que devuelven place_order, request_order_processing, create-checkout y
 // request_order_cancellation, en texto para la persona.
 const MESSAGES: Readonly<Record<string, string>> = {
@@ -29,8 +31,10 @@ export function cancelRefusalMessage(decision: string): string | null {
   return (Object.hasOwn(CANCEL_REFUSALS, decision) ? CANCEL_REFUSALS[decision] : undefined) ?? "Este pedido no se puede cancelar.";
 }
 
+const DEFAULT_ORDER_ERROR = "No se pudo completar la operación. Inténtalo de nuevo.";
+
 export function orderErrorMessage(code: string): string {
-  return (Object.hasOwn(MESSAGES, code) ? MESSAGES[code] : undefined) ?? code;
+  return (Object.hasOwn(MESSAGES, code) ? MESSAGES[code] : undefined) ?? DEFAULT_ORDER_ERROR;
 }
 
 // Errores de la función support-agent (ADR 0013 y 0014).
@@ -59,12 +63,10 @@ const PROPOSAL_REFUSALS: Readonly<Record<string, string>> = {
   "not-found": "No se encontró la propuesta.",
 };
 
-const euros = new Intl.NumberFormat("es-ES", { style: "currency", currency: "EUR" });
-
 /** Resultado de confirm_agent_proposal para la tarjeta de la propuesta. */
 export function proposalOutcome(decision: string, refundMinor: number): { state: "done" | "review" | "failed"; note: string } {
   if (decision === "awaiting-approval") {
-    return { state: "review", note: `Un operador revisará el reembolso de ${euros.format(refundMinor / 100)}. Verás el resultado en tu pedido.` };
+    return { state: "review", note: `Un operador revisará el reembolso de ${formatEurFromMinor(refundMinor)}. Verás el resultado en tu pedido.` };
   }
   if (decision === "cancel-and-refund") return { state: "done", note: "Pedido cancelado. El reembolso ya está en marcha." };
   if (decision === "cancel-unpaid") return { state: "done", note: "Pedido cancelado." };

@@ -74,9 +74,10 @@ describe("SupportChatPanel", () => {
     expect(screen.getByLabelText("Tu mensaje")).toHaveValue("");
   });
 
-  it("limita el mensaje a 500 caracteres y bloquea el envío mientras responde", () => {
+  it("limita el mensaje a 500 caracteres, marca aria-busy y bloquea el envío mientras responde", () => {
     render(<SupportChatPanel isOpen onClose={vi.fn()} chat={chat({ pending: true })} />);
 
+    expect(screen.getByRole("log")).toHaveAttribute("aria-busy", "true");
     expect(screen.getByLabelText("Tu mensaje")).toHaveAttribute("maxLength", "500");
     expect(screen.getByRole("button", { name: "Enviar" })).toBeDisabled();
     expect(screen.getByText("Pensando…")).toBeInTheDocument();
@@ -236,11 +237,14 @@ describe("SupportChatPanel", () => {
     expect(screen.queryByRole("list", { name: "Tus chats" })).not.toBeInTheDocument();
   });
 
-  it("no monta TurnstileWidget mientras el panel está cerrado", () => {
-    const { rerender } = render(<SupportChatPanel isOpen={false} onClose={vi.fn()} chat={chat()} />);
+  it("monta TurnstileWidget solo cuando el panel está abierto y necesita captcha", () => {
+    const { rerender } = render(<SupportChatPanel isOpen={false} onClose={vi.fn()} chat={chat({ needsCaptcha: true })} />);
     expect(screen.queryByTestId("turnstile")).not.toBeInTheDocument();
 
-    rerender(<SupportChatPanel isOpen onClose={vi.fn()} chat={chat()} />);
+    rerender(<SupportChatPanel isOpen onClose={vi.fn()} chat={chat({ needsCaptcha: false })} />);
+    expect(screen.queryByTestId("turnstile")).not.toBeInTheDocument();
+
+    rerender(<SupportChatPanel isOpen onClose={vi.fn()} chat={chat({ needsCaptcha: true })} />);
     expect(screen.getByTestId("turnstile")).toBeInTheDocument();
   });
 

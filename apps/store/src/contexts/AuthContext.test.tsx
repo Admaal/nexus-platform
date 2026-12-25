@@ -91,4 +91,35 @@ describe("AuthContext", () => {
     expect(mocks.signInAnonymously).toHaveBeenCalledTimes(2);
     errorSpy.mockRestore();
   });
+
+  it("registra el error de getSession() y memoiza el valor del contexto entre re-renders", async () => {
+    const sessionErr = new Error("storage unavailable");
+    mocks.getSession.mockResolvedValueOnce({ data: { session: null }, error: sessionErr });
+    mocks.signInAnonymously.mockResolvedValueOnce({ data: { user: fakeUser }, error: null });
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => undefined);
+
+    const seenValues: ReturnType<typeof useAuth>[] = [];
+    function Spy() {
+      seenValues.push(useAuth());
+      return null;
+    }
+
+    const { rerender } = render(
+      <AuthProvider>
+        <Spy />
+      </AuthProvider>,
+    );
+
+    await waitFor(() => expect(seenValues.at(-1)?.user).toEqual(fakeUser));
+    expect(errorSpy).toHaveBeenCalledWith("Error al leer la sesión:", sessionErr);
+
+    const beforeRerender = seenValues.at(-1);
+    rerender(
+      <AuthProvider>
+        <Spy />
+      </AuthProvider>,
+    );
+    expect(seenValues.at(-1)).toBe(beforeRerender);
+    errorSpy.mockRestore();
+  });
 });

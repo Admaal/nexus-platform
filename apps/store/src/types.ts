@@ -1,12 +1,6 @@
-export type OrderStatus =
-  | "AWAITING_PAYMENT"
-  | "PENDING"
-  | "PROCESSING"
-  | "COMPLETED"
-  | "FAILED"
-  | "CANCELLED"
-  | "REFUNDING"
-  | "REFUNDED";
+import type { OrderStatus } from "@nexus/domain";
+
+export type { OrderStatus };
 
 export interface Product {
   id: string;

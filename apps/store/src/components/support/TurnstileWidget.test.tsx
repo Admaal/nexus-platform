@@ -1,7 +1,7 @@
 import { createRef } from "react";
 import { render } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { TURNSTILE_TIMEOUT_MS, TurnstileWidget, type TurnstileHandle } from "./TurnstileWidget";
+import { TURNSTILE_LOAD_TIMEOUT_MS, TURNSTILE_TIMEOUT_MS, TurnstileWidget, type TurnstileHandle } from "./TurnstileWidget";
 
 type Options = {
   sitekey: string;
@@ -145,5 +145,38 @@ describe("TurnstileWidget", () => {
     await expect(p1).resolves.toBe("tok-unico");
     await expect(p2).resolves.toBe("tok-unico");
     expect(api.execute).toHaveBeenCalledTimes(1);
+  });
+
+  it("si el script de Turnstile no carga en TURNSTILE_LOAD_TIMEOUT_MS resuelve null sin colgar", async () => {
+    vi.useFakeTimers();
+    try {
+      const ref = createRef<TurnstileHandle>();
+      render(<TurnstileWidget ref={ref} siteKey="0x4AAA" />);
+      const tokenPromise = ref.current!.getToken();
+      await vi.advanceTimersByTimeAsync(TURNSTILE_LOAD_TIMEOUT_MS + 100);
+      await expect(tokenPromise).resolves.toBeNull();
+    } finally {
+      document.querySelectorAll('script[src*="challenges.cloudflare.com"]').forEach((el) => el.remove());
+      vi.useRealTimers();
+    }
+  });
+
+  it("captura excepciones en api.execute, api.reset y api.remove sin rechazos no capturados", async () => {
+    const { api } = fakeTurnstile();
+    api.execute.mockImplementation(() => {
+      throw new Error("execute boom");
+    });
+    api.reset.mockImplementation(() => {
+      throw new Error("reset boom");
+    });
+    api.remove.mockImplementation(() => {
+      throw new Error("remove boom");
+    });
+    (window as { turnstile?: unknown }).turnstile = api;
+    const ref = createRef<TurnstileHandle>();
+    const { unmount } = render(<TurnstileWidget ref={ref} siteKey="0x4AAA" />);
+
+    await expect(ref.current!.getToken()).resolves.toBeNull();
+    expect(() => unmount()).not.toThrow();
   });
 });

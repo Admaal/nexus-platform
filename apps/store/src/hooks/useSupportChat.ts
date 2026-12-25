@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { AGENT_LIMITS, chatTitle } from "@nexus/domain";
 import { supabase } from "../lib/supabase";
 import { agentErrorMessage, proposalOutcome } from "../lib/orderErrors";
-import { consumeSse } from "../lib/sse";
+import { consumeSse, isSseProposal } from "../lib/sse";
 import { useAuth } from "../contexts/AuthContext";
 
 /** Propuesta del agente (ADR 0013): no cambia nada hasta que la persona la confirma. */
@@ -76,12 +76,25 @@ function isAbortError(error: unknown): boolean {
 }
 
 export function useSupportChat({ onOrdersChanged }: { onOrdersChanged?: () => unknown } = {}): SupportChat {
-  const { ensureAuth } = useAuth();
+  const { user, ensureAuth } = useAuth();
   const [chats, setChats] = useState<ChatState[]>([]);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const abortRef = useRef<AbortController | null>(null);
+  const userId = user?.id ?? null;
+  const [trackedUserId, setTrackedUserId] = useState<string | null>(userId);
+  const prevUserIdRef = useRef<string | null>(userId);
+
+  if (trackedUserId !== userId) {
+    setTrackedUserId(userId);
+    if (trackedUserId !== null) {
+      setChats([]);
+      setActiveId(null);
+      setError(null);
+      setPending(false);
+    }
+  }
 
   const cancelInFlight = useCallback(() => {
     abortRef.current?.abort();
@@ -93,7 +106,20 @@ export function useSupportChat({ onOrdersChanged }: { onOrdersChanged?: () => un
     abortRef.current?.abort();
   }, []);
 
+  useEffect(() => {
+    const prev = prevUserIdRef.current;
+    prevUserIdRef.current = userId;
+    if (prev !== null && prev !== userId) {
+      abortRef.current?.abort();
+      abortRef.current = null;
+    }
+  }, [userId]);
+
   const active = chats.find((c) => c.id === activeId) ?? null;
+  const activeRef = useRef<ChatState | null>(active);
+  useEffect(() => {
+    activeRef.current = active;
+  }, [active]);
 
   const patchChat = useCallback((id: string, patch: (chat: ChatState) => ChatState) => {
     setChats((current) => current.map((c) => (c.id === id ? patch(c) : c)));
@@ -114,12 +140,12 @@ export function useSupportChat({ onOrdersChanged }: { onOrdersChanged?: () => un
 
   const newChat = useCallback(() => {
     cancelInFlight();
-    if (active && active.messages.length === 0) return;
+    if (activeRef.current && activeRef.current.messages.length === 0) return;
     const chat = emptyChat();
     setChats((current) => [chat, ...current]);
     setActiveId(chat.id);
     setError(null);
-  }, [active, cancelInFlight]);
+  }, [cancelInFlight]);
 
   const selectChat = useCallback((id: string) => {
     cancelInFlight();
@@ -134,7 +160,7 @@ export function useSupportChat({ onOrdersChanged }: { onOrdersChanged?: () => un
     const controller = new AbortController();
     abortRef.current = controller;
 
-    let chat = active;
+    let chat = activeRef.current;
     if (!chat) {
       chat = emptyChat();
       const created = chat;
@@ -220,13 +246,13 @@ export function useSupportChat({ onOrdersChanged }: { onOrdersChanged?: () => un
         return;
       }
 
-      const reply = data as { chatId?: string; reply?: unknown; proposals?: AgentProposal[] };
+      const reply = data as { chatId?: string; reply?: unknown; proposals?: unknown[] };
       if (typeof reply.reply !== "string") {
         setError(agentErrorMessage("AGENT_FAILED"));
         return;
       }
       const replyText = reply.reply;
-      const proposals = Array.isArray(reply.proposals) ? reply.proposals : [];
+      const proposals = Array.isArray(reply.proposals) ? reply.proposals.filter(isSseProposal) : [];
       patchChat(chatId, (c) => {
         const serverId = reply.chatId ?? c.serverId;
         return {
@@ -251,33 +277,41 @@ export function useSupportChat({ onOrdersChanged }: { onOrdersChanged?: () => un
         setPending(false);
       }
     }
-  }, [active, cancelInFlight, ensureAuth, patchChat]);
+  }, [cancelInFlight, ensureAuth, patchChat]);
 
   const confirm = useCallback(async (proposalId: string) => {
     updateProposal(proposalId, { state: "working" });
-    const { data, error: rpcError } = await supabase.rpc("confirm_agent_proposal", { p_proposal_id: proposalId });
-    if (rpcError) {
+    try {
+      const { data, error: rpcError } = await supabase.rpc("confirm_agent_proposal", { p_proposal_id: proposalId });
+      if (rpcError) {
+        updateProposal(proposalId, { state: "failed", note: "No se pudo confirmar. Inténtalo de nuevo." });
+        return;
+      }
+      const decision = String(data);
+      updateProposal(proposalId, (card) => proposalOutcome(decision, card.refundMinor));
+      if (proposalOutcome(decision, 0).state === "done") await onOrdersChanged?.();
+    } catch {
       updateProposal(proposalId, { state: "failed", note: "No se pudo confirmar. Inténtalo de nuevo." });
-      return;
     }
-    const decision = String(data);
-    updateProposal(proposalId, (card) => proposalOutcome(decision, card.refundMinor));
-    if (proposalOutcome(decision, 0).state === "done") await onOrdersChanged?.();
   }, [updateProposal, onOrdersChanged]);
 
   const reject = useCallback(async (proposalId: string) => {
     updateProposal(proposalId, { state: "working" });
-    const { data, error: rpcError } = await supabase.rpc("reject_agent_proposal", { p_proposal_id: proposalId });
-    if (rpcError) {
+    try {
+      const { data, error: rpcError } = await supabase.rpc("reject_agent_proposal", { p_proposal_id: proposalId });
+      if (rpcError) {
+        updateProposal(proposalId, { state: "failed", note: "No se pudo rechazar. Inténtalo de nuevo." });
+        return;
+      }
+      updateProposal(
+        proposalId,
+        data === "rejected"
+          ? { state: "rejected", note: "Vale, no se cancela." }
+          : { state: "failed", note: "Esta propuesta ya se decidió." },
+      );
+    } catch {
       updateProposal(proposalId, { state: "failed", note: "No se pudo rechazar. Inténtalo de nuevo." });
-      return;
     }
-    updateProposal(
-      proposalId,
-      data === "rejected"
-        ? { state: "rejected", note: "Vale, no se cancela." }
-        : { state: "failed", note: "Esta propuesta ya se decidió." },
-    );
   }, [updateProposal]);
 
   return {

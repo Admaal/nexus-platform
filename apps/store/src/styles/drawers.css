@@ -161,7 +161,6 @@
 .order-card__meta-group { display: flex; justify-content: space-between; gap: var(--space-sm); }
 .order-card__ref { margin: 0; font-family: var(--font-outlier); font-size: var(--text-xs); color: var(--color-muted); }
 .order-card__total { font-family: var(--font-outlier); color: var(--color-ink); }
-.order-card__qty { font-size: var(--text-sm); color: var(--color-ink-2); }
 .order-card__flow { margin-top: var(--space-md); padding-top: var(--space-sm); border-top: 1px solid var(--color-rule); }
 .order-card__flow-summary { cursor: pointer; font-size: var(--text-sm); font-weight: 500; color: var(--color-ink-2); }
 .order-card__actions-wrapper {
@@ -244,5 +243,34 @@ button.order-card__processing:disabled { color: var(--color-muted); cursor: not-
   background: var(--color-error-soft);
   border: 1px solid var(--color-error);
   border-radius: var(--radius-input);
+}
+
+/* ── Cancelación del pedido ── */
+.order-card__action { display: flex; flex-direction: column; align-items: flex-start; gap: var(--space-xs); }
+.order-card__cancel {
+  min-height: 44px;
+  padding: 0;
+  background: none;
+  border: 0;
+  cursor: pointer;
+  font-family: var(--font-body);
+  font-size: var(--text-sm);
+  color: var(--color-ink-2);
+  text-decoration: underline;
+}
+.order-card__cancel:disabled { color: var(--color-muted); cursor: not-allowed; }
+.order-card__cancel--confirm { color: var(--color-error); font-weight: 600; }
+.order-card__confirm {
+  margin-top: var(--space-xs);
+  padding: var(--space-sm);
+  border: 1px solid var(--color-error);
+  border-radius: var(--radius-input);
+}
+.order-card__confirm-title { margin: 0; font-weight: 600; font-size: var(--text-sm); }
+.order-card__confirm-text { margin: var(--space-xs) 0 0; font-size: var(--text-sm); color: var(--color-ink-2); }
+.order-card__confirm-actions { display: flex; gap: var(--space-md); flex-wrap: wrap; }
+
+@media (prefers-reduced-motion: reduce) {
+  .drawer, .overlay, .timeline__item--current .timeline__marker { transition: none; animation: none; }
 }
 

@@ -5,9 +5,10 @@ import { useSupportChat } from "./useSupportChat";
 const rpc = vi.hoisted(() => vi.fn());
 const invoke = vi.hoisted(() => vi.fn());
 const ensureAuth = vi.hoisted(() => vi.fn());
+const authState = vi.hoisted(() => ({ user: { id: "u1" } as { id: string } | null }));
 
 vi.mock("../lib/supabase", () => ({ supabase: { rpc, functions: { invoke } } }));
-vi.mock("../contexts/AuthContext", () => ({ useAuth: () => ({ ensureAuth }) }));
+vi.mock("../contexts/AuthContext", () => ({ useAuth: () => ({ user: authState.user, ensureAuth }) }));
 
 const proposal = { id: "p1", orderRef: "3F2A9C1E", action: "cancel_order", refundMinor: 34999, expiresAt: "2026-12-14T10:15:00Z" };
 
@@ -18,6 +19,7 @@ function httpError(status: number, body: unknown) {
 
 describe("useSupportChat", () => {
   beforeEach(() => {
+    authState.user = { id: "u1" };
     rpc.mockReset();
     invoke.mockReset();
     ensureAuth.mockReset().mockResolvedValue({ id: "u1" });
@@ -384,5 +386,24 @@ describe("useSupportChat", () => {
 
     expect(result.current.error).toBe("El asistente no ha podido responder. Inténtalo de nuevo.");
     expect(result.current.messages).toEqual([{ role: "user", content: "hola" }]);
+  });
+
+  it("resetea chats al cambiar o cerrar sesión y captura rechazos en confirm/reject", async () => {
+    invoke.mockResolvedValue({ data: { chatId: "c1", reply: "¿Lo cancelo?", proposals: [proposal] }, error: null });
+    rpc.mockRejectedValueOnce(new Error("confirm network error"));
+    const { result, rerender } = renderHook(() => useSupportChat());
+
+    await act(() => result.current.send("cancela", "tok-1"));
+    await act(() => result.current.confirm("p1"));
+    expect(result.current.messages[1]?.proposals?.[0]?.state).toBe("failed");
+
+    rpc.mockRejectedValueOnce(new Error("reject network error"));
+    await act(() => result.current.reject("p1"));
+    expect(result.current.messages[1]?.proposals?.[0]?.state).toBe("failed");
+
+    authState.user = null;
+    rerender();
+    expect(result.current.chats).toEqual([]);
+    expect(result.current.messages).toEqual([]);
   });
 });

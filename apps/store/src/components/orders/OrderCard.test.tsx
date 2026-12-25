@@ -187,4 +187,13 @@ describe("OrderCard", () => {
     expect(await screen.findByText("No se pudo abrir la factura. Inténtalo de nuevo.")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Descargar Factura PDF/ })).toBeEnabled();
   });
+
+  it("muestra la etiqueta de estado en español, captura excepciones en acciones y las anuncia con role=alert", async () => {
+    const onRetryProcess = vi.fn().mockRejectedValue(new Error("rpc rejected"));
+    render(<OrderCard order={{ ...baseOrder, status: "FAILED" }} onRetryProcess={onRetryProcess} />);
+
+    expect(screen.getByText("Fallido")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: /No se pudo procesar/ }));
+    expect(await screen.findByText(/No se pudo completar la operación/)).toHaveAttribute("role", "alert");
+  });
 });

@@ -27,14 +27,18 @@ export function ResponsiveImage({
   width,
   height,
 }: ResponsiveImageProps) {
-  const [hasError, setHasError] = useState(false);
-  const imageSrc = hasError ? fallbackSrc : fallbackSrc || src;
-  const handleError = () => setHasError(true);
+  const imageKey = `${src}|${srcSet ?? ""}`;
+  const [failedKey, setFailedKey] = useState<string | null>(null);
+  const hasError = failedKey === imageKey;
+  const handleError = () => {
+    if (!hasError && fallbackSrc) setFailedKey(imageKey);
+  };
 
   if (hasError || !srcSet) {
+    const imgSrc = hasError ? (fallbackSrc || src) : src;
     return (
       <img
-        src={imageSrc}
+        src={imgSrc}
         alt={alt}
         className={className}
         loading={loading}
@@ -42,6 +46,7 @@ export function ResponsiveImage({
         decoding={decoding}
         width={width}
         height={height}
+        onError={handleError}
       />
     );
   }
@@ -50,7 +55,7 @@ export function ResponsiveImage({
     <picture className="responsive-image">
       <source type="image/webp" srcSet={srcSet} sizes={sizes} />
       <img
-        src={imageSrc}
+        src={fallbackSrc || src}
         alt={alt}
         className={className}
         loading={loading}
