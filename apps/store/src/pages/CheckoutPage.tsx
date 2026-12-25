@@ -4,13 +4,10 @@ import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import * as z from "zod";
 import { ORDER_LIMITS } from "@nexus/domain";
-import { Navbar } from "../components/layout/Navbar";
 import { Button } from "../components/ui/Button";
 import { ResponsiveImage } from "../components/ui/ResponsiveImage";
 import { ArrowRightIcon, CartIcon, InfoIcon } from "../components/ui/Icon";
 import { getProductImageSources } from "../lib/constants";
-import { CartDrawer } from "../components/cart/CartDrawer";
-import { OrdersDrawer } from "../components/orders/OrdersDrawer";
 import type { Cart } from "../hooks/useCart";
 import type { Orders } from "../hooks/useOrders";
 
@@ -41,9 +38,7 @@ export function CheckoutPage({ cart, orders }: { cart: Cart; orders: Orders }) {
   const navigate = useNavigate();
   const [globalError, setGlobalError] = useState<string | null>(null);
   const [redirecting, setRedirecting] = useState(false);
-  const [cartOpen, setCartOpen] = useState(false);
-  const [ordersOpen, setOrdersOpen] = useState(false);
-  
+
   const {
     register,
     handleSubmit,
@@ -78,178 +73,135 @@ export function CheckoutPage({ cart, orders }: { cart: Cart; orders: Orders }) {
 
   if (redirecting) {
     return (
-      <div className="page">
-        <Navbar itemCount={0} onCartOpen={() => setCartOpen(true)} onOrdersOpen={() => setOrdersOpen(true)} />
-        <main className="container checkout-empty" role="status" aria-live="polite">
-          <h1>Redirigiendo a la pasarela de pago…</h1>
-        </main>
-      </div>
+      <main className="container checkout-empty" role="status" aria-live="polite">
+        <h1>Redirigiendo a la pasarela de pago…</h1>
+      </main>
     );
   }
 
   if (cart.items.length === 0) {
     return (
-      <div className="page">
-        <Navbar itemCount={0} onCartOpen={() => setCartOpen(true)} onOrdersOpen={() => setOrdersOpen(true)} />
-        <main className="container checkout-empty">
-          <CartIcon className="checkout-empty__icon" />
-          <h1>Tu carrito está vacío</h1>
-          {cart.notice && <p className="cart-notice" role="status">{cart.notice}</p>}
-          <Button variant="primary" onClick={() => navigate("/")}>Volver a la tienda</Button>
-        </main>
-        <CartDrawer
-          isOpen={cartOpen}
-          onClose={() => setCartOpen(false)}
-          items={cart.items}
-          total={cart.total}
-          onRemove={cart.removeItem}
-          onUpdateQuantity={cart.updateQuantity}
-          notice={cart.notice}
-        />
-        <CheckoutOrdersDrawer isOpen={ordersOpen} onClose={() => setOrdersOpen(false)} orders={orders} />
-      </div>
+      <main className="container checkout-empty">
+        <CartIcon className="checkout-empty__icon" />
+        <h1>Tu carrito está vacío</h1>
+        {cart.notice && <p className="cart-notice" role="status">{cart.notice}</p>}
+        <Button variant="primary" onClick={() => navigate("/")}>Volver a la tienda</Button>
+      </main>
     );
   }
 
   return (
-    <div className="page">
-      <Navbar itemCount={cart.itemCount} onCartOpen={() => setCartOpen(true)} onOrdersOpen={() => setOrdersOpen(true)} />
+    <main className="container checkout-layout">
+      <section className="checkout-form-section">
+        <h1 className="checkout-title">Finalizar compra</h1>
+        <form className="checkout-form" onSubmit={handleSubmit(onSubmit)} noValidate>
+          {globalError && <p className="form-error form-error--global" role="alert">{globalError}</p>}
 
-      <main className="container checkout-layout">
-        <section className="checkout-form-section">
-          <h1 className="checkout-title">Finalizar compra</h1>
-          <form className="checkout-form" onSubmit={handleSubmit(onSubmit)} noValidate>
-            {globalError && <p className="form-error form-error--global" role="alert">{globalError}</p>}
+          <div className="form-group">
+            <label className="form-label" htmlFor="name">Nombre completo</label>
+            <input
+              id="name"
+              type="text"
+              className={`form-input ${errors.name ? "form-input--error" : ""}`}
+              placeholder="Ada Lovelace"
+              autoComplete="name"
+              maxLength={ORDER_LIMITS.name.max}
+              aria-required="true"
+              aria-invalid={Boolean(errors.name)}
+              aria-describedby={errors.name ? "name-error" : undefined}
+              {...register("name")}
+            />
+            {errors.name && <p id="name-error" className="form-error">{errors.name.message}</p>}
+          </div>
 
-            <div className="form-group">
-              <label className="form-label" htmlFor="name">Nombre completo</label>
-              <input
-                id="name"
-                type="text"
-                className={`form-input ${errors.name ? "form-input--error" : ""}`}
-                placeholder="Ada Lovelace"
-                autoComplete="name"
-                maxLength={ORDER_LIMITS.name.max}
-                aria-invalid={Boolean(errors.name)}
-                aria-describedby={errors.name ? "name-error" : undefined}
-                {...register("name")}
-              />
-              {errors.name && <p id="name-error" className="form-error">{errors.name.message}</p>}
-            </div>
+          <div className="form-group">
+            <label className="form-label" htmlFor="email">Correo electrónico</label>
+            <input
+              id="email"
+              type="email"
+              className={`form-input ${errors.email ? "form-input--error" : ""}`}
+              placeholder="ada@mail.com"
+              autoComplete="email"
+              maxLength={ORDER_LIMITS.email.max}
+              aria-required="true"
+              aria-invalid={Boolean(errors.email)}
+              aria-describedby={errors.email ? "email-error" : undefined}
+              {...register("email")}
+            />
+            {errors.email && <p id="email-error" className="form-error">{errors.email.message}</p>}
+          </div>
 
-            <div className="form-group">
-              <label className="form-label" htmlFor="email">Correo electrónico</label>
-              <input
-                id="email"
-                type="email"
-                className={`form-input ${errors.email ? "form-input--error" : ""}`}
-                placeholder="ada@mail.com"
-                autoComplete="email"
-                maxLength={ORDER_LIMITS.email.max}
-                aria-invalid={Boolean(errors.email)}
-                aria-describedby={errors.email ? "email-error" : undefined}
-                {...register("email")}
-              />
-              {errors.email && <p id="email-error" className="form-error">{errors.email.message}</p>}
-            </div>
+          <div className="form-group">
+            <label className="form-label" htmlFor="address">Dirección de envío</label>
+            <input
+              id="address"
+              type="text"
+              className={`form-input ${errors.address ? "form-input--error" : ""}`}
+              placeholder="Calle Mayor 1, 28001 Madrid"
+              autoComplete="street-address"
+              maxLength={ORDER_LIMITS.address.max}
+              aria-required="true"
+              aria-invalid={Boolean(errors.address)}
+              aria-describedby={errors.address ? "address-error" : undefined}
+              {...register("address")}
+            />
+            {errors.address && <p id="address-error" className="form-error">{errors.address.message}</p>}
+          </div>
 
-            <div className="form-group">
-              <label className="form-label" htmlFor="address">Dirección de envío</label>
-              <input
-                id="address"
-                type="text"
-                className={`form-input ${errors.address ? "form-input--error" : ""}`}
-                placeholder="Calle Mayor 1, 28001 Madrid"
-                autoComplete="street-address"
-                maxLength={ORDER_LIMITS.address.max}
-                aria-invalid={Boolean(errors.address)}
-                aria-describedby={errors.address ? "address-error" : undefined}
-                {...register("address")}
-              />
-              {errors.address && <p id="address-error" className="form-error">{errors.address.message}</p>}
-            </div>
+          <div className="checkout__privacy-wrap">
+            <p className="checkout__privacy-notice">
+              <InfoIcon className="icon--inline" /> <strong>Privacidad:</strong> Al usar este portfolio, aceptas que los datos introducidos (nombre, email, dirección)
+              se guarden en una base de datos pública de prueba y se borran a los 30 días. <strong>Usa datos ficticios.</strong>
+            </p>
+          </div>
 
-            <div className="checkout__privacy-wrap">
-              <p className="checkout__privacy-notice">
-                <InfoIcon className="icon--inline" /> <strong>Privacidad:</strong> Al usar este portfolio, aceptas que los datos introducidos (nombre, email, dirección)
-                se guarden en una base de datos pública de prueba y se borran a los 30 días. <strong>Usa datos ficticios.</strong>
-              </p>
-            </div>
+          <Button
+            variant="primary"
+            type="submit"
+            disabled={isSubmitting}
+            className="btn--full checkout-submit"
+          >
+            {isSubmitting ? (
+              "Procesando..."
+            ) : (
+              <>Confirmar Pedido <ArrowRightIcon className="icon--inline" /></>
+            )}
+          </Button>
+        </form>
+      </section>
 
-            <Button
-              variant="primary"
-              type="submit"
-              disabled={isSubmitting}
-              className="btn--full checkout-submit"
-            >
-              {isSubmitting ? (
-                "Procesando..."
-              ) : (
-                <>Confirmar Pedido <ArrowRightIcon className="icon--inline" /></>
-              )}
-            </Button>
-          </form>
-        </section>
+      <aside className="checkout-summary">
+        <h2 className="checkout-summary__title">Resumen del pedido</h2>
+        {cart.notice && <p className="cart-notice" role="status">{cart.notice}</p>}
+        <div className="checkout-items">
+          {cart.items.map((item) => {
+            const image = getProductImageSources(item.name);
 
-        <aside className="checkout-summary">
-          <h2 className="checkout-summary__title">Resumen del pedido</h2>
-          {cart.notice && <p className="cart-notice" role="status">{cart.notice}</p>}
-          <div className="checkout-items">
-            {cart.items.map((item) => {
-              const image = getProductImageSources(item.name);
-
-              return (
-                <div key={item.id} className="checkout-item">
-                  <ResponsiveImage
-                    {...image}
-                    alt={item.name}
-                    className="checkout-item__img"
-                    sizes="48px"
-                    decoding="async"
-                    width={48}
-                    height={60}
-                  />
-                  <div className="checkout-item__info">
-                    <p className="checkout-item__name">{item.name}</p>
-                    <p className="checkout-item__meta">× {item.quantity}</p>
-                  </div>
-                  <span className="checkout-item__price">{(item.price * item.quantity).toFixed(2)}€</span>
+            return (
+              <div key={item.id} className="checkout-item">
+                <ResponsiveImage
+                  {...image}
+                  alt={item.name}
+                  className="checkout-item__img"
+                  sizes="48px"
+                  decoding="async"
+                  width={48}
+                  height={60}
+                />
+                <div className="checkout-item__info">
+                  <p className="checkout-item__name">{item.name}</p>
+                  <p className="checkout-item__meta">× {item.quantity}</p>
                 </div>
-              );
-            })}
-          </div>
-          <div className="checkout-summary__total">
-            <span>Total</span>
-            <span className="checkout-summary__total-amount">{cart.total.toFixed(2)}€</span>
-          </div>
-        </aside>
-      </main>
-      <CartDrawer
-        isOpen={cartOpen}
-        onClose={() => setCartOpen(false)}
-        items={cart.items}
-        total={cart.total}
-        onRemove={cart.removeItem}
-        onUpdateQuantity={cart.updateQuantity}
-        notice={cart.notice}
-      />
-      <CheckoutOrdersDrawer isOpen={ordersOpen} onClose={() => setOrdersOpen(false)} orders={orders} />
-    </div>
-  );
-}
-
-/** Mismo panel de pedidos que en la tienda: pagar, reintentar, cancelar y factura. */
-function CheckoutOrdersDrawer({ isOpen, onClose, orders }: { isOpen: boolean; onClose: () => void; orders: Orders }) {
-  return (
-    <OrdersDrawer
-      isOpen={isOpen}
-      onClose={onClose}
-      orders={orders.orders}
-      onRetryProcess={orders.retryProcessOrder}
-      onPay={orders.payOrder}
-      onCancel={orders.cancelOrder}
-      onOpenInvoice={orders.openInvoice}
-      stepsByOrder={orders.steps}
-    />
+                <span className="checkout-item__price">{(item.price * item.quantity).toFixed(2)}€</span>
+              </div>
+            );
+          })}
+        </div>
+        <div className="checkout-summary__total">
+          <span>Total</span>
+          <span className="checkout-summary__total-amount">{cart.total.toFixed(2)}€</span>
+        </div>
+      </aside>
+    </main>
   );
 }

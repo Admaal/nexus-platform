@@ -1,8 +1,10 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   addToCart,
   cartItemCount,
   cartTotalCents,
+  MAX_LINE_QUANTITY,
+  ORDER_LIMITS,
   refreshCart,
   removeFromCart,
   updateQuantity as setLineQuantity,
@@ -11,22 +13,32 @@ import type { CartItem, Product } from "../types";
 
 export const CART_KEY = "nexus_cart";
 
-function isValidCartItem(value: unknown): value is CartItem {
-  if (typeof value !== "object" || value === null) return false;
+function parseCartItem(value: unknown): CartItem | null {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return null;
   const item = value as Record<string, unknown>;
-  return (
-    typeof item.id === "string" &&
-    item.id.trim().length > 0 &&
-    typeof item.name === "string" &&
-    item.name.trim().length > 0 &&
-    typeof item.price === "number" &&
-    Number.isFinite(item.price) &&
-    item.price > 0 &&
-    typeof item.quantity === "number" &&
-    Number.isInteger(item.quantity) &&
-    item.quantity >= 1 &&
-    (item.description === null || typeof item.description === "string")
-  );
+  if (
+    typeof item.id !== "string" ||
+    item.id.trim().length === 0 ||
+    typeof item.name !== "string" ||
+    item.name.trim().length === 0 ||
+    typeof item.price !== "number" ||
+    !Number.isFinite(item.price) ||
+    item.price <= 0 ||
+    typeof item.quantity !== "number" ||
+    !Number.isInteger(item.quantity) ||
+    item.quantity < 1 ||
+    item.quantity > MAX_LINE_QUANTITY ||
+    (item.description !== null && typeof item.description !== "string")
+  ) {
+    return null;
+  }
+  return {
+    id: item.id,
+    name: item.name,
+    price: item.price,
+    description: item.description,
+    quantity: item.quantity,
+  };
 }
 
 function loadCart(): CartItem[] {
@@ -35,8 +47,17 @@ function loadCart(): CartItem[] {
     if (!rawData) return [];
 
     const parsed: unknown = JSON.parse(rawData);
-    // Si el JSON no es un array o contiene ítems corruptos, filtramos solo los válidos.
-    return Array.isArray(parsed) ? parsed.filter(isValidCartItem) : [];
+    if (!Array.isArray(parsed)) return [];
+    const seen = new Set<string>();
+    const valid: CartItem[] = [];
+    for (const entry of parsed) {
+      if (valid.length >= ORDER_LIMITS.maxLines) break;
+      const clean = parseCartItem(entry);
+      if (!clean || seen.has(clean.id)) continue;
+      seen.add(clean.id);
+      valid.push(clean);
+    }
+    return valid;
   } catch {
     return [];
   }
@@ -55,8 +76,13 @@ export type Cart = ReturnType<typeof useCart>;
 export function useCart() {
   // Líneas y aviso en un solo estado: la sincronización cambia ambos a la vez.
   const [{ items, notice }, setCart] = useState(() => ({ items: loadCart(), notice: null as string | null }));
+  const didMountRef = useRef(false);
 
   useEffect(() => {
+    if (!didMountRef.current) {
+      didMountRef.current = true;
+      return;
+    }
     try {
       localStorage.setItem(CART_KEY, JSON.stringify(items));
     } catch {
@@ -82,6 +108,10 @@ export function useCart() {
 
   const clearCart = useCallback(() => setCart({ items: [], notice: null }), []);
 
+  const dismissNotice = useCallback(() => {
+    setCart((prev) => (prev.notice === null ? prev : { ...prev, notice: null }));
+  }, []);
+
   const syncWithCatalog = useCallback((catalog: Product[]) => {
     // Un catálogo vacío es más probable que sea un fallo que una tienda sin productos.
     if (catalog.length === 0) return;
@@ -95,5 +125,5 @@ export function useCart() {
   const itemCount = cartItemCount(items);
   const total = cartTotalCents(items) / 100;
 
-  return { items, itemCount, total, notice, addItem, removeItem, updateQuantity, clearCart, syncWithCatalog };
+  return { items, itemCount, total, notice, addItem, removeItem, updateQuantity, clearCart, dismissNotice, syncWithCatalog };
 }

@@ -7,17 +7,23 @@ interface NavbarProps {
   onOrdersOpen: () => void;
 }
 
+function scrollBehavior(): ScrollBehavior {
+  return typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches
+    ? "auto"
+    : "smooth";
+}
+
 export function Navbar({ itemCount, onCartOpen, onOrdersOpen }: NavbarProps) {
   return (
     <nav className="navbar" aria-label="Principal">
       <div className="container navbar__inner">
-        <Link to="/" className="navbar__logo" onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}>Nexus</Link>
+        <Link to="/" className="navbar__logo" onClick={() => window.scrollTo({ top: 0, behavior: scrollBehavior() })}>Nexus</Link>
 
         <div className="navbar__end">
           <ul className="navbar__nav">
-            <li><a href="/#productos" className="navbar__nav-link">Catálogo</a></li>
-            <li><a href="/#features" className="navbar__nav-link">Características</a></li>
-            <li><a href="/#reviews" className="navbar__nav-link">Reseñas</a></li>
+            <li><Link to="/#productos" className="navbar__nav-link">Catálogo</Link></li>
+            <li><Link to="/#features" className="navbar__nav-link">Características</Link></li>
+            <li><Link to="/#reviews" className="navbar__nav-link">Reseñas</Link></li>
           </ul>
 
           <div className="navbar__actions">

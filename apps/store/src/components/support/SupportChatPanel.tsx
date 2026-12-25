@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
-import { AGENT_LIMITS } from "@nexus/domain";
+import { AGENT_LIMITS, formatEurFromMinor } from "@nexus/domain";
 import { useEscapeToClose } from "../../hooks/useDrawer";
 import type { ProposalCard, SupportChat } from "../../hooks/useSupportChat";
 import { agentErrorMessage } from "../../lib/orderErrors";
@@ -15,7 +15,6 @@ interface SupportChatPanelProps {
   chat: SupportChat;
 }
 
-const euros = new Intl.NumberFormat("es-ES", { style: "currency", currency: "EUR" });
 const hour = new Intl.DateTimeFormat("es-ES", { hour: "2-digit", minute: "2-digit" });
 
 function Proposal({ proposal, onConfirm, onReject }: {
@@ -30,7 +29,7 @@ function Proposal({ proposal, onConfirm, onReject }: {
       <p className="support-proposal__title">{title}</p>
       <p className="support-proposal__detail">
         {proposal.refundMinor > 0
-          ? `Se te devolverán ${euros.format(proposal.refundMinor / 100)} a la tarjeta del pago.`
+          ? `Se te devolverán ${formatEurFromMinor(proposal.refundMinor)} a la tarjeta del pago.`
           : "No hay nada que devolver: el pedido no está pagado."}
       </p>
       {proposal.state === "open" || working ? (
@@ -53,6 +52,8 @@ export function SupportChatPanel({ id, isOpen, onClose, chat }: SupportChatPanel
   const [verifying, setVerifying] = useState(false);
   const [captchaError, setCaptchaError] = useState<string | null>(null);
   const input = useRef<HTMLInputElement>(null);
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const stickyBottomRef = useRef(true);
   const turnstile = useRef<TurnstileHandle>(null);
   const generationRef = useRef(0);
   const activeChatIdRef = useRef(chat.activeChatId);
@@ -79,7 +80,22 @@ export function SupportChatPanel({ id, isOpen, onClose, chat }: SupportChatPanel
   useEffect(() => {
     activeChatIdRef.current = chat.activeChatId;
     generationRef.current += 1;
+    stickyBottomRef.current = true;
   }, [chat.activeChatId]);
+
+  useEffect(() => {
+    if (!isOpen || showChats || !stickyBottomRef.current) return;
+    const el = bodyRef.current;
+    if (!el || typeof el.scrollTo !== "function") return;
+    const reduce = typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    el.scrollTo({ top: el.scrollHeight, behavior: reduce ? "auto" : "smooth" });
+  }, [isOpen, showChats, chat.messages, chat.pending]);
+
+  const handleBodyScroll = () => {
+    const el = bodyRef.current;
+    if (!el) return;
+    stickyBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 48;
+  };
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
@@ -180,8 +196,8 @@ export function SupportChatPanel({ id, isOpen, onClose, chat }: SupportChatPanel
           </div>
         )}
 
-        <div className="support-panel__body support" hidden={showChats}>
-          <div className="support__log" role="log" aria-live="polite">
+        <div ref={bodyRef} className="support-panel__body support" hidden={showChats} onScroll={handleBodyScroll}>
+          <div className="support__log" role="log" aria-live="polite" aria-busy={chat.pending}>
             <div className="support__msg support__msg--assistant support__msg--greeting">
               <p>{GREETING}</p>
             </div>
@@ -210,7 +226,7 @@ export function SupportChatPanel({ id, isOpen, onClose, chat }: SupportChatPanel
           {(chat.error ?? captchaError) && <p className="form-error form-error--global" role="alert">{chat.error ?? captchaError}</p>}
         </div>
 
-        {isOpen && <TurnstileWidget ref={turnstile} siteKey={siteKey} />}
+        {isOpen && chat.needsCaptcha && <TurnstileWidget ref={turnstile} siteKey={siteKey} />}
         <form className="support-panel__footer support__form" onSubmit={(e) => void submit(e)} hidden={showChats}>
           <label htmlFor="support-input" className="visually-hidden">Tu mensaje</label>
           <input

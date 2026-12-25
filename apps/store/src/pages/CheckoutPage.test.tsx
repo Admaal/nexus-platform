@@ -3,10 +3,15 @@ import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { describe, expect, it, vi } from "vitest";
 import * as z from "zod";
+import { StoreLayout } from "../components/layout/StoreLayout";
 import { CheckoutPage } from "./CheckoutPage";
 import type { Cart } from "../hooks/useCart";
 import type { CreateOrderResult, Orders } from "../hooks/useOrders";
 import type { CartItem } from "../types";
+
+vi.mock("../contexts/AuthContext", () => ({
+  useAuth: () => ({ user: null, loadingAuth: false, ensureAuth: vi.fn() }),
+}));
 
 const item: CartItem = { id: "k", name: "Teclado Mecánico Pro", price: 189.5, description: null, quantity: 2 };
 
@@ -20,6 +25,7 @@ function makeCart(items: CartItem[]): Cart {
     updateQuantity: vi.fn(),
     clearCart: vi.fn(),
     notice: null,
+    dismissNotice: vi.fn(),
     syncWithCatalog: vi.fn(),
   };
 }
@@ -28,7 +34,7 @@ function makeOrders(createOrder: Orders["createOrder"]): Orders {
   return {
     orders: [],
     steps: {},
-    loading: false,
+    ordersError: null,
     fetchOrders: vi.fn(() => Promise.resolve()),
     createOrder,
     retryProcessOrder: vi.fn(() => Promise.resolve({ data: { requested: true }, error: null })),
@@ -42,8 +48,10 @@ function renderCheckout(cart: Cart, orders: Orders) {
   return render(
     <MemoryRouter initialEntries={["/checkout"]}>
       <Routes>
-        <Route path="/" element={<p>Página de la tienda</p>} />
-        <Route path="/checkout" element={<CheckoutPage cart={cart} orders={orders} />} />
+        <Route element={<StoreLayout cart={cart} orders={orders} />}>
+          <Route path="/" element={<p>Página de la tienda</p>} />
+          <Route path="/checkout" element={<CheckoutPage cart={cart} orders={orders} />} />
+        </Route>
       </Routes>
     </MemoryRouter>,
   );
@@ -235,8 +243,10 @@ describe("CheckoutPage", () => {
     const { rerender } = render(
       <MemoryRouter initialEntries={["/checkout"]}>
         <Routes>
-          <Route path="/" element={<p>Página de la tienda</p>} />
-          <Route path="/checkout" element={<CheckoutPage cart={cart} orders={orders} />} />
+          <Route element={<StoreLayout cart={cart} orders={orders} />}>
+            <Route path="/" element={<p>Página de la tienda</p>} />
+            <Route path="/checkout" element={<CheckoutPage cart={cart} orders={orders} />} />
+          </Route>
         </Routes>
       </MemoryRouter>,
     );
@@ -246,15 +256,49 @@ describe("CheckoutPage", () => {
 
     expect(cart.clearCart).toHaveBeenCalledOnce();
     currentItems = [];
+    const nextCart = makeCart(currentItems);
     rerender(
       <MemoryRouter initialEntries={["/checkout"]}>
         <Routes>
-          <Route path="/" element={<p>Página de la tienda</p>} />
-          <Route path="/checkout" element={<CheckoutPage cart={makeCart(currentItems)} orders={orders} />} />
+          <Route element={<StoreLayout cart={nextCart} orders={orders} />}>
+            <Route path="/" element={<p>Página de la tienda</p>} />
+            <Route path="/checkout" element={<CheckoutPage cart={nextCart} orders={orders} />} />
+          </Route>
         </Routes>
       </MemoryRouter>,
     );
 
     expect(screen.queryByRole("heading", { name: "Tu carrito está vacío" })).not.toBeInTheDocument();
+    // StoreLayout mantiene operativos los paneles de Navbar incluso durante redirecting
+    await userEvent.click(screen.getByRole("button", { name: /Pedidos/ }));
+    expect(screen.getByRole("dialog", { name: "Mis pedidos" })).toBeInTheDocument();
+  });
+
+  it("marca los campos obligatorios con aria-required=true", () => {
+    renderCheckout(makeCart([item]), makeOrders(vi.fn()));
+    expect(screen.getByLabelText("Nombre completo")).toHaveAttribute("aria-required", "true");
+    expect(screen.getByLabelText("Correo electrónico")).toHaveAttribute("aria-required", "true");
+    expect(screen.getByLabelText("Dirección de envío")).toHaveAttribute("aria-required", "true");
+  });
+
+  it("limpia checkoutWarning al cerrar el panel de pedidos o al completar otro pedido sin aviso", async () => {
+    const createOrder = vi
+      .fn<Orders["createOrder"]>()
+      .mockResolvedValueOnce({ error: null, warning: "No se pudo iniciar la pasarela" })
+      .mockResolvedValueOnce({ error: null });
+    const cart = makeCart([item]);
+    const orders = makeOrders(createOrder);
+    renderCheckout(cart, orders);
+
+    await fillForm();
+    await userEvent.click(screen.getByRole("button", { name: /Confirmar Pedido/ }));
+
+    expect(await screen.findByText("No se pudo iniciar la pasarela")).toBeInTheDocument();
+
+    // Al cerrar y volver a abrir el panel de pedidos, el aviso anterior ya no aparece.
+    const ordersDialog = screen.getByRole("dialog", { name: "Mis pedidos" });
+    await userEvent.click(within(ordersDialog).getByRole("button", { name: "Cerrar" }));
+    await userEvent.click(screen.getByRole("button", { name: /Pedidos/ }));
+    expect(screen.queryByText("No se pudo iniciar la pasarela")).not.toBeInTheDocument();
   });
 });

@@ -16,6 +16,8 @@ const MAX_ERRORS = 3;
 
 /** Si Cloudflare no da token ni se rinde en este tiempo (rechazo visible que reintenta sin fin), se abandona. */
 export const TURNSTILE_TIMEOUT_MS = 45_000;
+/** Tiempo máximo para cargar el script externo de Turnstile antes de desistir. */
+export const TURNSTILE_LOAD_TIMEOUT_MS = 15_000;
 
 interface TurnstileOptions {
   sitekey: string;
@@ -58,17 +60,36 @@ function loadTurnstile(): Promise<TurnstileApi> {
       document.head.appendChild(script);
     }
     const target = script;
+    let settled = false;
+    const finish = (cb: () => void) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      target.removeEventListener("load", onLoad);
+      target.removeEventListener("error", onError);
+      cb();
+    };
     const onLoad = () => {
-      if (window.turnstile) resolve(window.turnstile);
-      else {
-        target.dataset.turnstileError = "true";
-        reject(new Error("turnstile"));
-      }
+      finish(() => {
+        if (window.turnstile) resolve(window.turnstile);
+        else {
+          target.dataset.turnstileError = "true";
+          reject(new Error("turnstile"));
+        }
+      });
     };
     const onError = () => {
-      target.dataset.turnstileError = "true";
-      reject(new Error("turnstile"));
+      finish(() => {
+        target.dataset.turnstileError = "true";
+        reject(new Error("turnstile"));
+      });
     };
+    const timer = setTimeout(() => {
+      finish(() => {
+        target.dataset.turnstileError = "true";
+        reject(new Error("turnstile-load-timeout"));
+      });
+    }, TURNSTILE_LOAD_TIMEOUT_MS);
     target.addEventListener("load", onLoad, { once: true });
     target.addEventListener("error", onError, { once: true });
   }).catch((err) => {
@@ -103,19 +124,23 @@ export const TurnstileWidget = forwardRef<TurnstileHandle, { siteKey: string }>(
     ready.current = loadTurnstile()
       .then((api) => {
         if (cancelled) return;
-        const id = api.render(el, {
-          sitekey: siteKey,
-          execution: "execute",
-          appearance: "interaction-only",
-          callback: (token) => settle(token),
-          "error-callback": (code) => {
-            errors += 1;
-            if (isFatal(code) || errors >= MAX_ERRORS) settle(null);
-            return true;
-          },
-          "timeout-callback": () => settle(null),
-        });
-        widget.current = { api, id };
+        try {
+          const id = api.render(el, {
+            sitekey: siteKey,
+            execution: "execute",
+            appearance: "interaction-only",
+            callback: (token) => settle(token),
+            "error-callback": (code) => {
+              errors += 1;
+              if (isFatal(code) || errors >= MAX_ERRORS) settle(null);
+              return true;
+            },
+            "timeout-callback": () => settle(null),
+          });
+          widget.current = { api, id };
+        } catch {
+          widget.current = null;
+        }
       })
       .catch(() => undefined);
     return () => {
@@ -123,7 +148,13 @@ export const TurnstileWidget = forwardRef<TurnstileHandle, { siteKey: string }>(
       settle(null);
       const current = widget.current;
       widget.current = null;
-      if (current) current.api.remove(current.id);
+      if (current) {
+        try {
+          current.api.remove(current.id);
+        } catch {
+          // El script puede haber fallado o el DOM ya no existir al desmontar.
+        }
+      }
     };
   }, [siteKey]);
 
@@ -137,17 +168,32 @@ export const TurnstileWidget = forwardRef<TurnstileHandle, { siteKey: string }>(
         const current = widget.current;
         if (!current) return null;
         let timer: ReturnType<typeof setTimeout> | undefined;
-        const token = await new Promise<string | null>((resolve) => {
-          waiting.current = resolve;
-          timer = setTimeout(() => {
-            if (waiting.current === resolve) waiting.current = null;
-            resolve(null);
-          }, TURNSTILE_TIMEOUT_MS);
-          current.api.execute(current.id);
-        });
-        clearTimeout(timer);
+        let token: string | null;
+        try {
+          token = await new Promise<string | null>((resolve) => {
+            waiting.current = resolve;
+            timer = setTimeout(() => {
+              if (waiting.current === resolve) waiting.current = null;
+              resolve(null);
+            }, TURNSTILE_TIMEOUT_MS);
+            try {
+              current.api.execute(current.id);
+            } catch {
+              if (waiting.current === resolve) waiting.current = null;
+              resolve(null);
+            }
+          });
+        } finally {
+          clearTimeout(timer);
+        }
         // Un token vale una vez: se prepara el siguiente solo si el widget sigue montado.
-        if (widget.current === current) current.api.reset(current.id);
+        if (widget.current === current) {
+          try {
+            current.api.reset(current.id);
+          } catch {
+            // Si Turnstile falla al resetear, devolvemos igualmente el token ya obtenido (o null).
+          }
+        }
         return token;
       })().finally(() => {
         inFlight.current = null;

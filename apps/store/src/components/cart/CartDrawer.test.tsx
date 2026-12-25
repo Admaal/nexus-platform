@@ -81,4 +81,42 @@ describe("CartDrawer (aviso del catálogo)", () => {
 
     expect(screen.getByRole("status")).toHaveTextContent("Ya no está disponible: Ratón.");
   });
+
+  it("bloquea el scroll del body al abrir, aplica inert al contenido hermano y deshabilita botones de cantidad en los límites", () => {
+    const { rerender } = render(
+      <MemoryRouter>
+        <main data-testid="bg">Fondo</main>
+        <CartDrawer
+          isOpen
+          onClose={vi.fn()}
+          items={[{ id: "k", name: "Teclado", price: 100, description: null, quantity: 1 }]}
+          total={100}
+          onRemove={vi.fn()}
+          onUpdateQuantity={vi.fn()}
+        />
+      </MemoryRouter>,
+    );
+
+    expect(document.body.style.overflow).toBe("hidden");
+    expect(screen.getByTestId("bg")).toHaveAttribute("inert");
+    const decBtn = screen.getByRole("button", { name: "Disminuir cantidad de Teclado" });
+    expect(decBtn).toHaveAttribute("type", "button");
+    expect(decBtn).toBeDisabled();
+
+    rerender(
+      <MemoryRouter>
+        <main data-testid="bg">Fondo</main>
+        <CartDrawer
+          isOpen={false}
+          onClose={vi.fn()}
+          items={[{ id: "k", name: "Teclado", price: 100, description: null, quantity: 100 }]}
+          total={10000}
+          onRemove={vi.fn()}
+          onUpdateQuantity={vi.fn()}
+        />
+      </MemoryRouter>,
+    );
+    expect(document.body.style.overflow).toBe("");
+    expect(screen.getByTestId("bg")).not.toHaveAttribute("inert");
+  });
 });

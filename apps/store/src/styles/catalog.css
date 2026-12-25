@@ -289,3 +289,22 @@
   color: var(--color-ink);
 }
 
+@media (max-width: 60rem) {
+  .features__grid { grid-template-columns: minmax(0, 1fr); gap: var(--space-2xl); }
+  .reviews__cards { grid-template-columns: minmax(0, 1fr); }
+  .review-card:nth-child(n) { margin-top: 0; }
+  .footer__inner { grid-template-columns: minmax(0, 1fr); }
+  .product-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 40rem) {
+  .product-grid { grid-template-columns: minmax(0, 1fr); }
+  .paperwork { padding: var(--space-xl) var(--space-md) var(--space-4xl); min-height: 0; }
+  .paperwork__card { right: var(--space-md); bottom: var(--space-2xl); }
+  .paperwork__caption { left: var(--space-md); }
+  .footer__nav { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  .newsletter__form { flex-direction: column; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .skeleton { transition: none; animation: none; }
+}
+

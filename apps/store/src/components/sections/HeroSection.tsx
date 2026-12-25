@@ -13,7 +13,7 @@ export function HeroSection({ onShopClick }: { onShopClick: () => void }) {
     <section className="hero" aria-labelledby="hero-title">
       <ResponsiveImage
         {...HERO_IMAGE}
-        alt="Premium workspace setup"
+        alt="Escritorio minimalista con equipamiento Nexus"
         className="hero__image"
         loading="eager"
         fetchPriority="high"

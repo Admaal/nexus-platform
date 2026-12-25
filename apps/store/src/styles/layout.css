@@ -21,7 +21,6 @@
 /* Tokens propios de la tienda (el resto vive en @nexus/ui/tokens.css) */
 :root {
   --color-board-muted: oklch(80% 0.008 60);
-  --color-photo-scrim: oklch(21% 0.012 38 / 0.18);
   --color-star: oklch(47% 0.013 45);
   --nav-height: 64px;
   --drawer-width: 440px;
@@ -233,4 +232,17 @@ picture.responsive-image { display: contents; }
 /* ── Secciones ── */
 .section { padding-block: var(--section-gap-s); }
 .section__title { font-size: var(--text-section); color: var(--color-ink); }
+
+@media (max-width: 60rem) {
+  .navbar__nav { display: none; }
+}
+@media (max-width: 40rem) {
+  .navbar__orders-label { display: none; }
+  .hero__sheet { padding: var(--space-lg); rotate: 0deg; }
+  .hero__frame { padding-block: var(--space-lg); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .btn { transition: none; animation: none; }
+  .btn:hover:not(:disabled), .btn:active:not(:disabled) { transform: none; }
+}
 

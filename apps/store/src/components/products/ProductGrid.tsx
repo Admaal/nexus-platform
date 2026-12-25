@@ -25,7 +25,7 @@ interface ProductGridProps {
 export function ProductGrid({ products, loading, error = null, onRetry, onAddToCart }: ProductGridProps) {
   if (loading) {
     return (
-      <div className="product-grid">
+      <div className="product-grid" role="status" aria-busy="true" aria-label="Cargando productos">
         {Array.from({ length: 6 }).map((_, i) => <SkeletonCard key={i} />)}
       </div>
     );

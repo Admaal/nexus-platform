@@ -52,4 +52,15 @@ describe("useCartCatalogSync", () => {
     expect(select).not.toHaveBeenCalled();
     expect(sync).not.toHaveBeenCalled();
   });
+
+  it("captura un rechazo de red sin unhandled rejection ni tocar el carrito", async () => {
+    const errSpy = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    select.mockRejectedValueOnce(new Error("network down"));
+    const sync = vi.fn();
+    mount(sync);
+    await act(async () => {});
+    expect(sync).not.toHaveBeenCalled();
+    expect(errSpy).toHaveBeenCalled();
+    errSpy.mockRestore();
+  });
 });

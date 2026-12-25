@@ -32,6 +32,7 @@ export function ProductCard({ product, onAddToCart }: ProductCardProps) {
         <button
           type="button"
           className="btn btn--card product-card__add-btn"
+          aria-label={`Añadir ${product.name}`}
           onClick={() => onAddToCart(product)}
         >
           Añadir

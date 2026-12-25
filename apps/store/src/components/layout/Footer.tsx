@@ -1,3 +1,4 @@
+import { Link } from "react-router-dom";
 import { WarningIcon } from "../ui/Icon";
 import { NewsletterSection } from "../sections/NewsletterSection";
 
@@ -18,9 +19,9 @@ export function Footer() {
           <div className="footer__col">
             <h3 className="footer__col-title">Tienda</h3>
             <ul className="footer__links">
-              <li><a href="/#productos" className="footer__link">Catálogo</a></li>
-              <li><a href="/#features" className="footer__link">Características</a></li>
-              <li><a href="/#reviews" className="footer__link">Reseñas</a></li>
+              <li><Link to="/#productos" className="footer__link">Catálogo</Link></li>
+              <li><Link to="/#features" className="footer__link">Características</Link></li>
+              <li><Link to="/#reviews" className="footer__link">Reseñas</Link></li>
             </ul>
           </div>
           <div className="footer__col">

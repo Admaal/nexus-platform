@@ -6,8 +6,22 @@ const FOCUSABLE_SELECTOR = [
   "input:not([disabled])",
   "select:not([disabled])",
   "textarea:not([disabled])",
+  "summary",
   '[tabindex]:not([tabindex="-1"])',
 ].join(", ");
+
+function getVisibleFocusables(root: HTMLElement): HTMLElement[] {
+  return Array.from(root.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).filter((el) => {
+    if (el.closest("[hidden], [inert]")) return false;
+    const closedDetails = el.closest("details:not([open])");
+    if (closedDetails) {
+      // Solo el <summary> directo de un <details> cerrado permanece enfocable.
+      const summary = el.closest("summary");
+      return summary !== null && summary.parentElement === closedDetails;
+    }
+    return true;
+  });
+}
 
 /** Cierra el drawer con Escape mientras está abierto. */
 export function useEscapeToClose(isOpen: boolean, onClose: () => void): void {
@@ -21,7 +35,7 @@ export function useEscapeToClose(isOpen: boolean, onClose: () => void): void {
   }, [isOpen, onClose]);
 }
 
-/** Gestiona el foco en un drawer modal: entra al abrir, atrapa Tab y restaura al cerrar. */
+/** Gestiona el foco en un drawer modal: entra al abrir, atrapa Tab, bloquea fondo/scroll y restaura al cerrar. */
 export function useDrawerFocus(isOpen: boolean, containerRef: RefObject<HTMLElement | null>): void {
   const previousFocusRef = useRef<HTMLElement | null>(null);
   const wasOpenRef = useRef(false);
@@ -40,9 +54,28 @@ export function useDrawerFocus(isOpen: boolean, containerRef: RefObject<HTMLElem
     wasOpenRef.current = true;
     previousFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
 
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+
     const container = containerRef.current;
+    const inerted: HTMLElement[] = [];
+    const parent = container?.parentElement;
+    if (parent && container) {
+      for (const child of Array.from(parent.children)) {
+        if (
+          child instanceof HTMLElement &&
+          child !== container &&
+          !child.classList.contains("overlay") &&
+          !child.hasAttribute("inert")
+        ) {
+          child.setAttribute("inert", "");
+          inerted.push(child);
+        }
+      }
+    }
+
     if (container) {
-      const first = container.querySelector<HTMLElement>(FOCUSABLE_SELECTOR);
+      const first = getVisibleFocusables(container)[0];
       (first ?? container).focus();
     }
 
@@ -50,7 +83,7 @@ export function useDrawerFocus(isOpen: boolean, containerRef: RefObject<HTMLElem
       if (event.key !== "Tab") return;
       const el = containerRef.current;
       if (!el) return;
-      const focusables = Array.from(el.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR));
+      const focusables = getVisibleFocusables(el);
       if (focusables.length === 0) {
         event.preventDefault();
         return;
@@ -70,6 +103,10 @@ export function useDrawerFocus(isOpen: boolean, containerRef: RefObject<HTMLElem
     };
 
     document.addEventListener("keydown", onKeyDown);
-    return () => document.removeEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("keydown", onKeyDown);
+      document.body.style.overflow = prevOverflow;
+      for (const node of inerted) node.removeAttribute("inert");
+    };
   }, [isOpen, containerRef]);
 }

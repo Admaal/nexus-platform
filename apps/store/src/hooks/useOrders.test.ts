@@ -1,4 +1,4 @@
-import { act, renderHook } from "@testing-library/react";
+import { act, renderHook, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useOrders } from "./useOrders";
 
@@ -6,17 +6,46 @@ const rpc = vi.hoisted(() => vi.fn());
 const invoke = vi.hoisted(() => vi.fn());
 const single = vi.hoisted(() => vi.fn());
 const createSignedUrl = vi.hoisted(() => vi.fn());
+const ordersQuery = vi.hoisted(() => vi.fn());
+const stepsQuery = vi.hoisted(() => vi.fn());
+const removeChannel = vi.hoisted(() => vi.fn());
+const channelFactory = vi.hoisted(() => vi.fn());
+const authState = vi.hoisted(() => ({ user: null as { id: string } | null }));
 
 vi.mock("../lib/supabase", () => ({
+  SUPABASE_ORIGIN: "https://example.supabase.co",
   supabase: {
     rpc,
     functions: { invoke },
-    from: () => ({ select: () => ({ eq: () => ({ single }) }) }),
+    channel: (...args: unknown[]) => {
+      channelFactory(...args);
+      const ch = {
+        on: () => ch,
+        subscribe: () => ch,
+      };
+      return ch;
+    },
+    removeChannel,
+    from: (table: string) => {
+      if (table === "order_event_steps") {
+        return { select: () => stepsQuery() };
+      }
+      return {
+        select: () => ({
+          eq: () => ({ single }),
+          order: () => ({
+            limit: () => ordersQuery(),
+            then: (onFulfilled: (v: unknown) => unknown, onRejected?: (r: unknown) => unknown) =>
+              Promise.resolve(ordersQuery()).then(onFulfilled, onRejected),
+          }),
+        }),
+      };
+    },
     storage: { from: () => ({ createSignedUrl }) },
   },
 }));
 vi.mock("../contexts/AuthContext", () => ({
-  useAuth: () => ({ user: null, ensureAuth: () => Promise.resolve({ id: "u1" }) }),
+  useAuth: () => ({ user: authState.user, ensureAuth: () => Promise.resolve({ id: "u1" }) }),
 }));
 
 const item = { id: "k", name: "Teclado", price: 189.5, description: null, quantity: 1 };
@@ -54,13 +83,13 @@ describe("useOrders: rechazos del servidor", () => {
     expect(outcome.error).toEqual({ message });
   });
 
-  it("un error desconocido se muestra tal cual", async () => {
-    rpc.mockResolvedValue({ data: null, error: { message: "algo raro" } });
+  it("un error desconocido se oculta tras un mensaje genérico seguro", async () => {
+    rpc.mockResolvedValue({ data: null, error: { message: "relation public.orders violates constraint" } });
     const { result } = renderHook(() => useOrders());
 
     const outcome = await act(() => result.current.createOrder([item], customer));
 
-    expect(outcome.error).toEqual({ message: "algo raro" });
+    expect(outcome.error).toEqual({ message: "No se pudo completar la operación. Inténtalo de nuevo." });
   });
 });
 
@@ -173,13 +202,13 @@ describe("useOrders: cancelación", () => {
     expect(outcome.error).toEqual({ message });
   });
 
-  it("un fallo de red se muestra como error", async () => {
+  it("un fallo de red se muestra como mensaje seguro", async () => {
     rpc.mockResolvedValue({ data: null, error: { message: "Failed to fetch" } });
     const { result } = renderHook(() => useOrders());
 
     const outcome = await act(() => result.current.cancelOrder("o1"));
 
-    expect(outcome.error).toEqual({ message: "Failed to fetch" });
+    expect(outcome.error).toEqual({ message: "No se pudo completar la operación. Inténtalo de nuevo." });
   });
 });
 
@@ -212,5 +241,97 @@ describe("useOrders: factura", () => {
 
     expect(popup.close).toHaveBeenCalledOnce();
     expect(outcome).toEqual({ error: { message: "No se pudo abrir la factura. Inténtalo de nuevo." } });
+  });
+
+  it("cierra el popup si createSignedUrl lanza excepción y rechaza URLs de origen ajeno", async () => {
+    const popup1 = { opener: window, location: { replace: vi.fn() }, close: vi.fn() };
+    vi.stubGlobal("open", vi.fn(() => popup1));
+    createSignedUrl.mockRejectedValueOnce(new Error("network crash"));
+    const { result } = renderHook(() => useOrders());
+
+    const order = {
+      id: "o1",
+      customer_email: "ada@mail.com",
+      customer_name: "Ada",
+      shipping_address: "Calle Mayor 1",
+      invoice_path: "u1/o1.pdf",
+      failure_reason: null,
+      status: "COMPLETED" as const,
+      created_at: "2026-01-01T00:00:00Z",
+      total: 100,
+      items: [],
+      user_id: "u1",
+    };
+
+    const res1 = await act(() => result.current.openInvoice(order));
+    expect(popup1.close).toHaveBeenCalledOnce();
+    expect(res1.error).not.toBeNull();
+
+    const popup2 = { opener: window, location: { replace: vi.fn() }, close: vi.fn() };
+    vi.stubGlobal("open", vi.fn(() => popup2));
+    createSignedUrl.mockResolvedValueOnce({ data: { signedUrl: "https://evil.example/invoice.pdf" }, error: null });
+    const res2 = await act(() => result.current.openInvoice(order));
+    expect(popup2.close).toHaveBeenCalledOnce();
+    expect(popup2.location.replace).not.toHaveBeenCalled();
+    expect(res2.error).not.toBeNull();
+  });
+});
+
+describe("useOrders: sesión, carrera y errores de lectura", () => {
+  beforeEach(() => {
+    authState.user = null;
+    ordersQuery.mockReset();
+    stepsQuery.mockReset().mockResolvedValue({ data: [], error: null });
+    channelFactory.mockReset();
+    removeChannel.mockReset();
+  });
+
+  it("descarta un fetchOrders en vuelo tras logout y limpia pedidos/pasos (sin fuga PII)", async () => {
+    let resolveOrders!: (value: { data: unknown[]; error: null }) => void;
+    ordersQuery.mockImplementationOnce(() => new Promise((resolve) => { resolveOrders = resolve; }));
+    authState.user = { id: "u1" };
+
+    const { result, rerender } = renderHook(() => useOrders());
+    expect(channelFactory).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    // Logout mientras fetchOrders sigue pendiente
+    authState.user = null;
+    rerender();
+
+    await act(async () => {
+      resolveOrders({
+        data: [{
+          id: "o-pii",
+          customer_email: "secreto@mail.com",
+          customer_name: "PII",
+          shipping_address: "Privada 1",
+          invoice_path: null,
+          failure_reason: null,
+          status: "PENDING",
+          created_at: "2026-01-01T00:00:00Z",
+          total: 50,
+          items: [],
+          user_id: "u1",
+        }],
+        error: null,
+      });
+      await Promise.resolve();
+    });
+
+    expect(result.current.orders).toEqual([]);
+    expect(result.current.steps).toEqual({});
+  });
+
+  it("expone ordersError si falla la lectura de pedidos", async () => {
+    const errSpy = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    ordersQuery.mockResolvedValueOnce({ data: null, error: { message: "timeout" } });
+    authState.user = { id: "u2" };
+
+    const { result } = renderHook(() => useOrders());
+    await waitFor(() => expect(result.current.ordersError).toBeTruthy());
+    errSpy.mockRestore();
   });
 });

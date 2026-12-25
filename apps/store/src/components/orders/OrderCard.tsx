@@ -1,31 +1,63 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { Badge } from "../ui/Badge";
 import { FileIcon, TruckIcon } from "../ui/Icon";
 import { isCancellable, orderRef, type OrderStep } from "@nexus/domain";
 import { OrderTimeline } from "./OrderTimeline";
 import type { Order } from "../../types";
 
+type ActionOutcome = { error?: { message: string } | null } | void | undefined;
+
+function extractErrorMessage(result: unknown): string | null {
+  if (result && typeof result === "object" && "error" in result) {
+    const err = (result as { error?: unknown }).error;
+    if (err && typeof err === "object" && "message" in err && typeof (err as { message?: unknown }).message === "string") {
+      return (err as { message: string }).message;
+    }
+  }
+  return null;
+}
+
+function useAsyncAction<Args extends unknown[]>(action: ((...args: Args) => Promise<ActionOutcome> | ActionOutcome) | undefined) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const run = useCallback(async (...args: Args): Promise<boolean> => {
+    if (!action || busy) return false;
+    setBusy(true);
+    setError(null);
+    try {
+      const result = await action(...args);
+      const message = extractErrorMessage(result);
+      setError(message);
+      return message === null;
+    } catch {
+      setError("No se pudo completar la operación. Inténtalo de nuevo.");
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  }, [action, busy]);
+
+  return { busy, error, run };
+}
+
 interface OrderCardProps {
   order: Order;
-  onRetryProcess?: ((orderId: string) => unknown) | undefined;
-  onPay?: ((orderId: string) => unknown) | undefined;
-  onCancel?: ((orderId: string) => unknown) | undefined;
-  onOpenInvoice?: ((order: Order) => unknown) | undefined;
+  onRetryProcess?: ((orderId: string) => Promise<ActionOutcome> | ActionOutcome) | undefined;
+  onPay?: ((orderId: string) => Promise<ActionOutcome> | ActionOutcome) | undefined;
+  onCancel?: ((orderId: string) => Promise<ActionOutcome> | ActionOutcome) | undefined;
+  onOpenInvoice?: ((order: Order) => Promise<ActionOutcome> | ActionOutcome) | undefined;
   steps?: readonly OrderStep[];
 }
 
 export function OrderCard({ order, onRetryProcess, onPay, onCancel, onOpenInvoice, steps = [] }: OrderCardProps) {
   const isCompleted = order.status === "COMPLETED";
   const ref = orderRef(order.id);
-  const [retrying, setRetrying] = useState(false);
-  const [retryError, setRetryError] = useState<string | null>(null);
-  const [paying, setPaying] = useState(false);
-  const [payError, setPayError] = useState<string | null>(null);
+  const retryAction = useAsyncAction(onRetryProcess);
+  const payAction = useAsyncAction(onPay);
+  const cancelAction = useAsyncAction(onCancel);
+  const invoiceAction = useAsyncAction(onOpenInvoice);
   const [confirming, setConfirming] = useState(false);
-  const [cancelling, setCancelling] = useState(false);
-  const [cancelError, setCancelError] = useState<string | null>(null);
-  const [openingInvoice, setOpeningInvoice] = useState(false);
-  const [invoiceError, setInvoiceError] = useState<string | null>(null);
   const cancelButton = useRef<HTMLButtonElement>(null);
   const confirmButton = useRef<HTMLButtonElement>(null);
   const reopenFocus = useRef(false);
@@ -47,52 +79,8 @@ export function OrderCard({ order, onRetryProcess, onPay, onCancel, onOpenInvoic
   };
 
   const handleCancel = async () => {
-    if (!onCancel || cancelling) return;
-    setCancelling(true);
-    setCancelError(null);
-    try {
-      const result = (await onCancel(order.id)) as { error?: { message: string } | null } | undefined;
-      setCancelError(result?.error?.message ?? null);
-      setConfirming(false);
-    } finally {
-      setCancelling(false);
-    }
-  };
-
-  const handleRetry = async () => {
-    if (!onRetryProcess || retrying) return;
-    setRetrying(true);
-    setRetryError(null);
-    try {
-      const result = (await onRetryProcess(order.id)) as { error?: { message: string } | null } | undefined;
-      setRetryError(result?.error?.message ?? null);
-    } finally {
-      setRetrying(false);
-    }
-  };
-
-  const handlePay = async () => {
-    if (!onPay || paying) return;
-    setPaying(true);
-    setPayError(null);
-    try {
-      const result = (await onPay(order.id)) as { error?: { message: string } | null } | undefined;
-      setPayError(result?.error?.message ?? null);
-    } finally {
-      setPaying(false);
-    }
-  };
-
-  const handleOpenInvoice = async () => {
-    if (!onOpenInvoice || openingInvoice) return;
-    setOpeningInvoice(true);
-    setInvoiceError(null);
-    try {
-      const result = (await onOpenInvoice(order)) as { error?: { message: string } | null } | undefined;
-      setInvoiceError(result?.error?.message ?? null);
-    } finally {
-      setOpeningInvoice(false);
-    }
+    await cancelAction.run(order.id);
+    setConfirming(false);
   };
 
   return (
@@ -123,14 +111,14 @@ export function OrderCard({ order, onRetryProcess, onPay, onCancel, onOpenInvoic
             <button
               type="button"
               className="order-card__invoice-link"
-              onClick={() => void handleOpenInvoice()}
-              disabled={openingInvoice}
+              onClick={() => void invoiceAction.run(order)}
+              disabled={invoiceAction.busy}
             >
-              <FileIcon className="icon--inline" /> {openingInvoice ? "Abriendo factura..." : "Descargar Factura PDF"}
+              <FileIcon className="icon--inline" /> {invoiceAction.busy ? "Abriendo factura..." : "Descargar Factura PDF"}
             </button>
           ) : order.status === "AWAITING_PAYMENT" ? (
-            <button type="button" className="order-card__processing" onClick={handlePay} disabled={paying}>
-              {paying ? "Abriendo el pago..." : "Pagar ahora"}
+            <button type="button" className="order-card__processing" onClick={() => void payAction.run(order.id)} disabled={payAction.busy}>
+              {payAction.busy ? "Abriendo el pago..." : "Pagar ahora"}
             </button>
           ) : order.status === "CANCELLED" ? (
             <span className="order-card__processing">
@@ -144,24 +132,24 @@ export function OrderCard({ order, onRetryProcess, onPay, onCancel, onOpenInvoic
             <button
               type="button"
               className="order-card__processing"
-              onClick={handleRetry}
-              disabled={retrying}
+              onClick={() => void retryAction.run(order.id)}
+              disabled={retryAction.busy}
             >
-              {retrying ? "Reenviando pedido..." : "No se pudo procesar. Pulsa para reintentar"}
+              {retryAction.busy ? "Reenviando pedido..." : "No se pudo procesar. Pulsa para reintentar"}
             </button>
           ) : (
             !isCompleted && (
               <span className="order-card__processing">Generando factura... (se actualiza solo)</span>
             )
           )}
-          {invoiceError && isCompleted && (
-            <p className="form-error" role="status">{invoiceError}</p>
+          {invoiceAction.error && isCompleted && (
+            <p className="form-error" role="alert">{invoiceAction.error}</p>
           )}
-          {payError && order.status === "AWAITING_PAYMENT" && (
-            <p className="form-error" role="status">{payError}</p>
+          {payAction.error && order.status === "AWAITING_PAYMENT" && (
+            <p className="form-error" role="alert">{payAction.error}</p>
           )}
-          {retryError && order.status === "FAILED" && (
-            <p className="form-error" role="status">{retryError}</p>
+          {retryAction.error && order.status === "FAILED" && (
+            <p className="form-error" role="alert">{retryAction.error}</p>
           )}
           {canCancel && !confirming && (
             <button
@@ -186,18 +174,18 @@ export function OrderCard({ order, onRetryProcess, onPay, onCancel, onOpenInvoic
                   ref={confirmButton}
                   type="button"
                   className="order-card__cancel order-card__cancel--confirm"
-                  onClick={handleCancel}
-                  disabled={cancelling}
+                  onClick={() => void handleCancel()}
+                  disabled={cancelAction.busy}
                 >
-                  {cancelling ? "Cancelando..." : "Sí, cancelar"}
+                  {cancelAction.busy ? "Cancelando..." : "Sí, cancelar"}
                 </button>
-                <button type="button" className="order-card__cancel" onClick={closeConfirm} disabled={cancelling}>
+                <button type="button" className="order-card__cancel" onClick={closeConfirm} disabled={cancelAction.busy}>
                   No, mantener
                 </button>
               </div>
             </div>
           )}
-          {cancelError && <p className="form-error" role="status">{cancelError}</p>}
+          {cancelAction.error && <p className="form-error" role="alert">{cancelAction.error}</p>}
         </div>
         <a
           href={fleetTrackingUrl(order.id)}
@@ -216,14 +204,17 @@ const DEFAULT_FLEET_URL = "http://localhost:5174";
 
 function fleetTrackingUrl(orderId: string): string {
   const raw = import.meta.env.VITE_FLEET_URL || DEFAULT_FLEET_URL;
-  let base = DEFAULT_FLEET_URL;
+  let target: URL;
   try {
     const parsed = new URL(raw);
     if (parsed.protocol === "http:" || parsed.protocol === "https:") {
-      base = raw.replace(/\/$/, "");
+      target = new URL(parsed.pathname.replace(/\/+$/, "") || "/", parsed.origin);
+    } else {
+      target = new URL("/", DEFAULT_FLEET_URL);
     }
   } catch {
-    base = DEFAULT_FLEET_URL;
+    target = new URL("/", DEFAULT_FLEET_URL);
   }
-  return `${base}/?tracking_id=${encodeURIComponent(orderId)}`;
+  target.searchParams.set("tracking_id", orderId);
+  return target.toString();
 }

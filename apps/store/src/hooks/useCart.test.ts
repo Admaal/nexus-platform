@@ -137,4 +137,28 @@ describe("useCart", () => {
       spy.mockRestore();
     }
   });
+
+  it("al cargar de localStorage deduplica por id, acota cantidad/líneas, proyecta campos y permite descartar notice", () => {
+    const many = Array.from({ length: 25 }, (_, i) => ({
+      id: `p-${i}`,
+      name: `Prod ${i}`,
+      price: 10,
+      description: null,
+      quantity: i === 0 ? 500 : 1,
+      extraInjected: "evil",
+    }));
+    many.push({ id: "p-1", name: "Duplicado", price: 10, description: null, quantity: 3, extraInjected: "x" });
+    localStorage.setItem(CART_KEY, JSON.stringify(many));
+
+    const { result } = renderHook(() => useCart());
+    expect(result.current.items.length).toBeLessThanOrEqual(20);
+    expect(result.current.items.find((i) => i.id === "p-0")).toBeUndefined();
+    expect(result.current.items.filter((i) => i.id === "p-1")).toHaveLength(1);
+    expect(result.current.items[0]).not.toHaveProperty("extraInjected");
+
+    act(() => result.current.syncWithCatalog([{ id: "p-1", name: "Prod 1", price: 99, description: null }]));
+    expect(result.current.notice).not.toBeNull();
+    act(() => result.current.dismissNotice());
+    expect(result.current.notice).toBeNull();
+  });
 });

@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { User } from "@supabase/supabase-js";
 import { supabase } from "../lib/supabase";
 
@@ -20,7 +20,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     if (inFlightRef.current) return inFlightRef.current;
 
     const request = (async () => {
-      const { data: { session } } = await supabase.auth.getSession();
+      const { data: { session }, error: sessionError } = await supabase.auth.getSession();
+      if (sessionError) {
+        console.error("Error al leer la sesión:", sessionError);
+      }
       if (session?.user) {
         if (mountedRef.current) setUser(session.user);
         return session.user;
@@ -63,8 +66,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     };
   }, [ensureAuth]);
 
+  const value = useMemo(() => ({ user, loadingAuth, ensureAuth }), [user, loadingAuth, ensureAuth]);
+
   return (
-    <AuthContext.Provider value={{ user, loadingAuth, ensureAuth }}>
+    <AuthContext.Provider value={value}>
       {children}
     </AuthContext.Provider>
   );

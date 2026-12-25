@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { supabase } from "../lib/supabase";
+import { supabase, SUPABASE_ORIGIN } from "../lib/supabase";
 import { cancelRefusalMessage, orderErrorMessage } from "../lib/orderErrors";
 import { useAuth } from "../contexts/AuthContext";
 import type { OrderStep } from "@nexus/domain";
 import type { CartItem, CustomerInfo, Order } from "../types";
 
 const INVOICE_URL_TTL_SECONDS = 60 * 10;
+const ORDERS_PAGE_LIMIT = 50;
+const REALTIME_DEBOUNCE_MS = 150;
 const CHECKOUT_ORIGIN = "https://checkout.stripe.com";
 const PAYMENT_NOT_STARTED = "Pedido creado, pero no se pudo iniciar el pago. Puedes pagarlo desde Mis Pedidos.";
 
@@ -29,6 +31,18 @@ function isStripeCheckoutUrl(url: unknown): url is string {
   }
 }
 
+/** Valida que la URL firmada de la factura apunte al origen de Supabase configurado. */
+function isSafeInvoiceUrl(url: unknown): url is string {
+  if (typeof url !== "string") return false;
+  try {
+    const parsed = new URL(url);
+    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return false;
+    return SUPABASE_ORIGIN ? parsed.origin === SUPABASE_ORIGIN : true;
+  } catch {
+    return false;
+  }
+}
+
 /** Inicia el cobro: con Stripe redirige a Checkout; en modo de prueba el servidor ya lo confirma. */
 async function startCheckout(orderId: string): Promise<CheckoutOutcome> {
   const { data, error } = await supabase.functions.invoke("create-checkout", { body: { order_id: orderId } });
@@ -47,83 +61,113 @@ export type Orders = ReturnType<typeof useOrders>;
 export function useOrders() {
   const [orders, setOrders] = useState<Order[]>([]);
   const [steps, setSteps] = useState<Record<string, OrderStep[]>>({});
-  const [loading, setLoading] = useState(false);
+  const [ordersError, setOrdersError] = useState<string | null>(null);
   const isMounted = useRef(true);
   const ordersSeqRef = useRef(0);
   const stepsSeqRef = useRef(0);
   const { user, ensureAuth } = useAuth();
+  const userId = user?.id ?? null;
+  const [trackedUserId, setTrackedUserId] = useState<string | null>(userId);
+
+  if (trackedUserId !== userId) {
+    setTrackedUserId(userId);
+    setOrders([]);
+    setSteps({});
+    setOrdersError(null);
+  }
 
   const fetchOrders = useCallback(async () => {
-    if (!user) return;
+    if (!userId) return;
     const seq = ++ordersSeqRef.current;
 
-    const { data, error } = await supabase
-      .from("orders")
-      .select("*, shipments(status)")
-      .order("created_at", { ascending: false });
+    try {
+      const { data, error } = await supabase
+        .from("orders")
+        .select("*, shipments(status)")
+        .order("created_at", { ascending: false })
+        .limit(ORDERS_PAGE_LIMIT);
 
-    // Cliente sin tipos generados: el esquema de `orders` está descrito en ../types.
-    if (data && isMounted.current && seq === ordersSeqRef.current) setOrders(data as Order[]);
-    if (error) console.error(error);
-  }, [user]);
+      if (!isMounted.current || seq !== ordersSeqRef.current) return;
+      if (error) {
+        console.error(error);
+        setOrdersError("No pudimos cargar tus pedidos. Inténtalo de nuevo.");
+        return;
+      }
+      setOrdersError(null);
+      if (data) setOrders(data as Order[]);
+    } catch (error) {
+      if (!isMounted.current || seq !== ordersSeqRef.current) return;
+      console.error(error);
+      setOrdersError("No pudimos cargar tus pedidos. Inténtalo de nuevo.");
+    }
+  }, [userId]);
 
   const fetchSteps = useCallback(async () => {
-    if (!user) return;
+    if (!userId) return;
     const seq = ++stepsSeqRef.current;
-    const { data, error } = await supabase.from("order_event_steps").select("order_id, step");
-    if (error) {
+    try {
+      const { data, error } = await supabase.from("order_event_steps").select("order_id, step");
+      if (!isMounted.current || seq !== stepsSeqRef.current) return;
+      if (error) {
+        console.error(error);
+        return;
+      }
+      const grouped: Record<string, OrderStep[]> = {};
+      for (const row of (data ?? []) as { order_id: string; step: OrderStep }[]) {
+        (grouped[row.order_id] ??= []).push(row.step);
+      }
+      setSteps(grouped);
+    } catch (error) {
+      if (!isMounted.current || seq !== stepsSeqRef.current) return;
       console.error(error);
-      return;
     }
-    if (!isMounted.current || seq !== stepsSeqRef.current) return;
-    const grouped: Record<string, OrderStep[]> = {};
-    for (const row of (data ?? []) as { order_id: string; step: OrderStep }[]) {
-      (grouped[row.order_id] ??= []).push(row.step);
-    }
-    setSteps(grouped);
-  }, [user]);
+  }, [userId]);
 
   useEffect(() => {
     isMounted.current = true;
+    ordersSeqRef.current += 1;
+    stepsSeqRef.current += 1;
 
-    if (user) {
-      void fetchOrders();
-      void fetchSteps();
-
-      const channel = supabase
-        .channel("public:orders")
-        .on(
-          "postgres_changes",
-          { event: "*", schema: "public", table: "orders" },
-          () => void fetchOrders()
-        )
-        .on(
-          "postgres_changes",
-          { event: "INSERT", schema: "public", table: "order_event_steps" },
-          () => void fetchSteps()
-        )
-        .subscribe();
-
-      const shipmentsChannel = supabase
-        .channel("public:shipments")
-        .on(
-          "postgres_changes",
-          { event: "UPDATE", schema: "public", table: "shipments" },
-          () => void fetchOrders()
-        )
-        .subscribe();
-
+    if (!userId) {
       return () => {
         isMounted.current = false;
-        void supabase.removeChannel(channel);
-        void supabase.removeChannel(shipmentsChannel);
+        ordersSeqRef.current += 1;
+        stepsSeqRef.current += 1;
       };
     }
 
+    void Promise.resolve().then(() => {
+      void fetchOrders();
+      void fetchSteps();
+    });
+
+    let ordersTimer: ReturnType<typeof setTimeout> | undefined;
+    let stepsTimer: ReturnType<typeof setTimeout> | undefined;
+    const scheduleOrders = () => {
+      clearTimeout(ordersTimer);
+      ordersTimer = setTimeout(() => void fetchOrders(), REALTIME_DEBOUNCE_MS);
+    };
+    const scheduleSteps = () => {
+      clearTimeout(stepsTimer);
+      stepsTimer = setTimeout(() => void fetchSteps(), REALTIME_DEBOUNCE_MS);
+    };
+
+    const channel = supabase
+      .channel(`public:orders:${userId}`)
+      .on("postgres_changes", { event: "*", schema: "public", table: "orders" }, scheduleOrders)
+      .on("postgres_changes", { event: "INSERT", schema: "public", table: "order_event_steps" }, scheduleSteps)
+      .on("postgres_changes", { event: "UPDATE", schema: "public", table: "shipments" }, scheduleOrders)
+      .subscribe();
+
     return () => {
       isMounted.current = false;
+      ordersSeqRef.current += 1;
+      stepsSeqRef.current += 1;
+      clearTimeout(ordersTimer);
+      clearTimeout(stepsTimer);
+      void supabase.removeChannel(channel);
     };
-  }, [user, fetchOrders, fetchSteps]);
+  }, [userId, fetchOrders, fetchSteps]);
 
   /** El servidor calcula el total con el catálogo: solo se envían ids y cantidades. */
   const createOrder = useCallback(async (
@@ -133,8 +177,6 @@ export function useOrders() {
     if (!items || items.length === 0) {
       return { error: { message: "El carrito está vacío" } };
     }
-
-    setLoading(true);
 
     try {
       const activeUser = user ?? (await ensureAuth());
@@ -172,11 +214,8 @@ export function useOrders() {
       }
 
       return { error: null, order: data as Order };
-    } catch (error) {
-      const message = error instanceof Error ? error.message : "Error desconocido";
-      return { error: { message } };
-    } finally {
-      if (isMounted.current) setLoading(false);
+    } catch {
+      return { error: { message: "No se pudo completar el pedido. Inténtalo de nuevo." } };
     }
   }, [user, ensureAuth, fetchOrders]);
 
@@ -207,26 +246,32 @@ export function useOrders() {
     return { error: null, result: decision };
   }, [fetchOrders]);
 
-  /** Abre la factura con una URL firmada de corta duración. */
+  /** Abre la factura con una URL firmada de corta duración y origen verificado. */
   const openInvoice = useCallback(async (order: Order): Promise<{ error: { message: string } | null }> => {
     if (!order.invoice_path) return { error: null };
     const popup = window.open("", "_blank");
     if (popup) popup.opener = null;
-    const { data, error } = await supabase.storage
-      .from("invoices")
-      .createSignedUrl(order.invoice_path, INVOICE_URL_TTL_SECONDS);
-    if (error || !data) {
+    try {
+      const { data, error } = await supabase.storage
+        .from("invoices")
+        .createSignedUrl(order.invoice_path, INVOICE_URL_TTL_SECONDS);
+      if (error || !data || !isSafeInvoiceUrl(data.signedUrl)) {
+        popup?.close();
+        if (error) console.error("No se pudo firmar la factura:", error);
+        return { error: { message: "No se pudo abrir la factura. Inténtalo de nuevo." } };
+      }
+      if (popup) {
+        popup.location.replace(data.signedUrl);
+      } else {
+        window.open(data.signedUrl, "_blank", "noopener,noreferrer");
+      }
+      return { error: null };
+    } catch (error) {
       popup?.close();
       console.error("No se pudo firmar la factura:", error);
       return { error: { message: "No se pudo abrir la factura. Inténtalo de nuevo." } };
     }
-    if (popup) {
-      popup.location.replace(data.signedUrl);
-    } else {
-      window.open(data.signedUrl, "_blank", "noopener,noreferrer");
-    }
-    return { error: null };
   }, []);
 
-  return { orders, steps, loading, fetchOrders, createOrder, retryProcessOrder, payOrder, cancelOrder, openInvoice };
+  return { orders, steps, ordersError, fetchOrders, createOrder, retryProcessOrder, payOrder, cancelOrder, openInvoice };
 }

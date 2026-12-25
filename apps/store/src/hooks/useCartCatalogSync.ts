@@ -14,9 +14,14 @@ export function useCartCatalogSync(
     let cancelled = false;
 
     void (async () => {
-      const { data, error } = await supabase.from("products").select("*");
-      // Sin catálogo se deja el carrito como está: el total lo decide el servidor.
-      if (!cancelled && !error && data) syncWithCatalog(data as Product[]);
+      try {
+        const { data, error } = await supabase.from("products").select("*");
+        // Sin catálogo se deja el carrito como está: el total lo decide el servidor.
+        if (!cancelled && !error && data) syncWithCatalog(data as Product[]);
+      } catch (err) {
+        // Sin conexión se mantiene el carrito en memoria; el servidor recalcula el total al pedir.
+        console.error("Error al sincronizar el carrito con el catálogo:", err);
+      }
     })();
 
     return () => {

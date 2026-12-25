@@ -14,11 +14,16 @@ export function useProducts() {
     async function load() {
       setLoading(true);
       setError(null);
-      const { data, error } = await supabase.from("products").select("*");
-      if (cancelled) return;
-      if (error) setError(error.message);
-      else setProducts((data ?? []) as Product[]);
-      setLoading(false);
+      try {
+        const { data, error } = await supabase.from("products").select("*");
+        if (cancelled) return;
+        if (error) setError(error.message);
+        else setProducts((data ?? []) as Product[]);
+      } catch (err) {
+        if (!cancelled) setError(err instanceof Error ? err.message : "Error al cargar el catálogo");
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
     }
 
     void load();
