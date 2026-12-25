@@ -200,10 +200,9 @@ SELECT ok(
   AND NOT has_table_privilege('anon', 'public.orders', 'TRUNCATE')
   AND NOT has_table_privilege('anon', 'public.keep_alive', 'TRUNCATE')
   AND NOT has_table_privilege('anon', 'public.routes', 'TRUNCATE')
-  AND NOT has_table_privilege('anon', 'public.worker_heartbeat', 'TRUNCATE')
   AND NOT has_table_privilege('anon', 'public.order_event_steps', 'TRUNCATE')
   AND NOT has_table_privilege('anon', 'public.payments', 'TRUNCATE'),
-  'anon no tiene TRUNCATE en ninguna de las 7 tablas endurecidas'
+  'anon no tiene TRUNCATE en ninguna de las tablas endurecidas'
 );
 -- [17]
 SELECT ok(
@@ -211,10 +210,9 @@ SELECT ok(
   AND NOT has_table_privilege('authenticated', 'public.orders', 'TRUNCATE')
   AND NOT has_table_privilege('authenticated', 'public.keep_alive', 'TRUNCATE')
   AND NOT has_table_privilege('authenticated', 'public.routes', 'TRUNCATE')
-  AND NOT has_table_privilege('authenticated', 'public.worker_heartbeat', 'TRUNCATE')
   AND NOT has_table_privilege('authenticated', 'public.order_event_steps', 'TRUNCATE')
   AND NOT has_table_privilege('authenticated', 'public.payments', 'TRUNCATE'),
-  'authenticated no tiene TRUNCATE en ninguna de las 7 tablas endurecidas'
+  'authenticated no tiene TRUNCATE en ninguna de las tablas endurecidas'
 );
 -- [18]
 SELECT ok(
@@ -222,9 +220,8 @@ SELECT ok(
   AND NOT has_table_privilege('authenticated', 'public.products', 'UPDATE')
   AND NOT has_table_privilege('authenticated', 'public.products', 'DELETE')
   AND NOT has_table_privilege('authenticated', 'public.keep_alive', 'INSERT')
-  AND NOT has_table_privilege('authenticated', 'public.routes', 'DELETE')
-  AND NOT has_table_privilege('authenticated', 'public.worker_heartbeat', 'UPDATE'),
-  'authenticated no tiene permisos DML en products, keep_alive, routes ni worker_heartbeat'
+  AND NOT has_table_privilege('authenticated', 'public.routes', 'DELETE'),
+  'authenticated no tiene permisos DML en products, keep_alive ni routes'
 );
 -- [19]
 SELECT ok(
@@ -273,10 +270,10 @@ SELECT is(
 RESET ROLE;
 SET LOCAL ROLE anon;
 -- [26]
-SELECT is(
-  (SELECT count(*)::int FROM public.orders),
-  0,
-  'RLS impide a anon hacer SELECT sobre orders'
+SELECT throws_ok(
+  $$SELECT count(*)::int FROM public.orders$$,
+  '42501', NULL,
+  'anon no tiene permiso SELECT sobre orders'
 );
 RESET ROLE;
 

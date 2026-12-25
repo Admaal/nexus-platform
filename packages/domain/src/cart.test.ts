@@ -86,6 +86,8 @@ describe('totales', () => {
     // 0.1 + 0.2 en flotante es 0.30000000000000004
     expect(cartTotalCents([{ price: 0.1, quantity: 1 }, { price: 0.2, quantity: 1 }])).toBe(30)
     expect(cartTotalCents([{ price: 189.5, quantity: 2 }, { price: 95, quantity: 1 }])).toBe(47400)
+    // 1.005 * 100 en IEEE-754 es 100.49999999999999: debe redondear igual que toMinorUnits (101)
+    expect(cartTotalCents([{ price: 1.005, quantity: 1 }])).toBe(101)
     expect(cartTotalCents([])).toBe(0)
   })
 })
@@ -128,5 +130,14 @@ describe('refreshCart', () => {
     const stored = [{ id: 'f', name: 'Funda', price: 0.1 + 0.2, quantity: 1 }]
 
     expect(refreshCart(stored, [{ id: 'f', name: 'Funda', price: 0.3 }]).items).toBe(stored)
+  })
+
+  it('compara 1.005 con la misma precisión que toMinorUnits', () => {
+    const stored = [{ id: 'f', name: 'Funda', price: 1.005, quantity: 1 }]
+
+    expect(refreshCart(stored, [{ id: 'f', name: 'Funda', price: 1.01 }]).items).toBe(stored)
+    expect(refreshCart(stored, [{ id: 'f', name: 'Funda', price: 1.0 }]).repriced).toEqual([
+      { id: 'f', name: 'Funda', price: 1.0, quantity: 1 },
+    ])
   })
 })

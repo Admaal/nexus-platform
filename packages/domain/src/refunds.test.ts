@@ -55,6 +55,10 @@ describe('paymentNeedsRefund', () => {
     expect(paymentNeedsRefund('mark-paid')).toBe(false)
     expect(paymentNeedsRefund('duplicate')).toBe(false)
   })
+
+  it('una decisión desconocida en tiempo de ejecución falla cerrado y no reembolsa', () => {
+    expect(paymentNeedsRefund('desconocido' as never)).toBe(false)
+  })
 })
 
 describe('refundRoute', () => {

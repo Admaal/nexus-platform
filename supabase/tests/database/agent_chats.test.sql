@@ -78,9 +78,9 @@ SELECT is(pg_temp.turn(:C, (SELECT c FROM t_chat_c), :IP3), 'ip-limited', 'el tu
 UPDATE public.agent_chats SET created_at = now() - interval '25 hours' WHERE id = (SELECT (c->>'chat_id')::uuid FROM t_chat_c);
 SELECT is(pg_temp.turn(:C, (SELECT c FROM t_chat_c), :IP2), 'chat-not-found', 'un chat de hace más de 24 h ya no admite turnos');
 
-CREATE TEMP TABLE t_chat_b AS SELECT pg_temp.chat(:A, :IP2) AS c;
-INSERT INTO public.agent_turns (user_id, created_at) SELECT :C::uuid, date_trunc('day', now()) FROM generate_series(1, 300);
-SELECT is(pg_temp.turn(:A, (SELECT c FROM t_chat_b), :IP2), 'daily-cap', 'el tope diario global corta a todo el mundo');
+CREATE TEMP TABLE t_chat_b AS SELECT pg_temp.chat(:C, :IP2) AS c;
+INSERT INTO public.agent_turns (user_id, created_at) SELECT :C::uuid, date_trunc('day', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC' FROM generate_series(1, 300);
+SELECT is(pg_temp.turn(:C, (SELECT c FROM t_chat_b), :IP2), 'daily-cap', 'el tope diario global corta a todo el mundo');
 SELECT is(pg_temp.chat(:C, :IP2)->>'decision', 'daily-cap', 'con el tope global agotado tampoco se abren chats');
 
 -- ===== retención =====

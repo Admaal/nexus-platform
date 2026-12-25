@@ -33,10 +33,25 @@ export function isCancellable(order: CancellableOrder): boolean {
   return decision === 'cancel-unpaid' || decision === 'cancel-and-refund'
 }
 
-/** Todo cobro que no marca un pedido como pagado se devuelve; el reenvío del mismo evento no es un cobro nuevo.
- *  decision: una PaymentDecision de payments.ts. */
-export function paymentNeedsRefund(decision: string): boolean {
-  return decision !== 'mark-paid' && decision !== 'duplicate'
+/** Decisiones de pago que no cubren el pedido y requieren devolución (mismos literales que PaymentDecision). */
+export type RefundPaymentDecision =
+  | 'mark-paid'
+  | 'duplicate'
+  | 'already-paid'
+  | 'amount-mismatch'
+  | 'currency-mismatch'
+  | 'not-payable'
+
+const REFUNDABLE_PAYMENT_DECISIONS: readonly string[] = [
+  'already-paid',
+  'amount-mismatch',
+  'currency-mismatch',
+  'not-payable',
+]
+
+/** Todo cobro que no marca un pedido como pagado se devuelve; una decisión desconocida falla cerrado. */
+export function paymentNeedsRefund(decision: RefundPaymentDecision): boolean {
+  return REFUNDABLE_PAYMENT_DECISIONS.includes(decision)
 }
 
 export interface RefundRouteInput {

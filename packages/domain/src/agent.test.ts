@@ -32,6 +32,11 @@ describe('checkAgentInput', () => {
   it('rechaza un último mensaje en blanco', () => {
     expect(checkAgentInput([user('   ')])).toEqual({ ok: false, reason: 'blank' })
   })
+
+  it('rechaza también mensajes previos en blanco en el historial', () => {
+    expect(checkAgentInput([user('   '), assistant('hola'), user('ok')])).toEqual({ ok: false, reason: 'blank' })
+    expect(checkAgentInput([user('hola'), assistant('\n\t '), user('ok')])).toEqual({ ok: false, reason: 'blank' })
+  })
 })
 
 describe('decideProposalConfirmation', () => {
