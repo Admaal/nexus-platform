@@ -137,11 +137,15 @@ supabase functions deploy order-worker --no-verify-jwt
 
 Sin esas dos claves no hay trazas y el asistente funciona igual. Para apagarlas, borra los secretos con `supabase secrets unset`. Las trazas no llevan el texto de las conversaciones ([ADR 0015](adr/0015-trazas-del-asistente-sin-contenido.md)).
 
+#### Protección de sesiones anónimas en producción (`[auth.captcha]`)
+
+La tienda crea sesiones anónimas de Supabase Auth para asociar pedidos al visitante. `place_order` limita los pedidos concurrentes en `AWAITING_PAYMENT` por usuario (tope de 3) y el cron `expire-unpaid-orders` cancela automáticamente los abandonados tras 24 horas; para frenar la creación masiva de usuarios anónimos desde scripts, activa Cloudflare Turnstile en **Authentication → Attack Protection → Captcha** (equivalente a `[auth.captcha]` en `supabase/config.toml`) reutilizando el secreto del widget.
+
 ### Comprobaciones tras desplegar
 
 - `supabase test db` contra una copia local de las mismas migraciones.
 - Hacer un pedido, pagarlo y comprobar que la línea temporal llega a «Envío en marcha».
-- `select * from cron.job` debe listar `order-worker-sweep`, `telemetry-rate-cleanup`, `data-retention` y `agent-retention`.
+- `select * from cron.job` debe listar `order-worker-sweep`, `telemetry-rate-cleanup`, `data-retention`, `agent-retention` y `expire-unpaid-orders`.
 - Políticas de Storage del proyecto remoto: la consulta siguiente debe devolver solo `Leer facturas propias` (`SELECT`). Los tests locales no ven lo que exista solo en remoto.
 
 ```sql
@@ -203,7 +207,7 @@ Solicita la clave en [CARTO Basemaps](https://carto.com/basemaps/apikey/) y rest
 
 ### Cabeceras de seguridad
 
-`apps/store/vercel.json` y `apps/fleet/vercel.json` envían una CSP sin `unsafe-inline` ni `unsafe-eval`, prohíben incrustar las apps en marcos y fijan `nosniff`, `Referrer-Policy` y `Permissions-Policy`. HSTS lo añade Vercel.
+`apps/store/vercel.json` y `apps/fleet/vercel.json` envían una CSP sin `unsafe-inline` ni `unsafe-eval` con `upgrade-insecure-requests` (y `frame-src 'none'` en fleet), prohíben incrustar las apps en marcos y fijan `Strict-Transport-Security`, `nosniff`, `Referrer-Policy`, `Permissions-Policy` y `Cross-Origin-Opener-Policy: same-origin-allow-popups` (store).
 
 - Cada origen externo nuevo (teselas, iconos, fuentes, API) hay que añadirlo a la CSP de esa app; si no, el navegador lo bloquea.
 - Supabase se admite como `*.supabase.co` (HTTPS y WSS). Con un dominio propio de Supabase, cámbialo en `connect-src`.

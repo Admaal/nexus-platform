@@ -15,7 +15,8 @@
     "dev:fleet": "npm run dev -w apps/fleet",
     "build:store": "npm run build -w apps/store",
     "build:fleet": "npm run build -w apps/fleet",
-    "lint": "npm run lint --workspaces --if-present",
+    "lint": "npm run lint --workspaces --if-present && npm run lint:root",
+    "lint:root": "eslint .",
     "assets:store": "node scripts/generate-store-image-assets.mjs",
     "typecheck": "npm run typecheck --workspaces --if-present && npm run typecheck:functions",
     "test": "npm run test --workspaces --if-present && npm run test:functions",
@@ -44,6 +45,7 @@
     "@stryker-mutator/vitest-runner": "^10.2.0",
     "@supabase/supabase-js": "^2.120.0",
     "ai": "^7.1.5",
+    "eslint-plugin-jsx-a11y": "^6.10.2",
     "pdf-lib": "^1.17.1",
     "stripe": "^23.3.0",
     "zod": "^4.6.7"
