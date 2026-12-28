@@ -31,7 +31,7 @@ export const AGENT_LIMITS = {
 
 /** Un reembolso pedido por el asistente por encima del umbral no sale sin la aprobación de un operador. */
 export function needsOperatorApproval(refundMinor: number): boolean {
-  return refundMinor > AGENT_LIMITS.approvalThresholdMinor
+  return !Number.isInteger(refundMinor) || refundMinor < 0 || refundMinor > AGENT_LIMITS.approvalThresholdMinor
 }
 
 export interface AgentMessage {
@@ -73,7 +73,7 @@ export function decideProposalConfirmation(
   if (proposal.userId !== userId) return 'not-owner'
   if (proposal.status !== 'proposed') return 'already-decided'
   const expiresMs = Date.parse(proposal.expiresAt)
-  if (Number.isNaN(expiresMs) || nowMs >= expiresMs) return 'expired'
+  if (!Number.isFinite(nowMs) || !Number.isFinite(expiresMs) || nowMs >= expiresMs) return 'expired'
   return 'confirm'
 }
 
@@ -86,18 +86,24 @@ export interface AgentUsage {
 
 export type AgentQuota = 'ok' | 'daily-cap' | 'ip-limited' | 'rate-limited' | 'chat-full'
 
+function reachedLimit(count: number, limit: number): boolean {
+  return !Number.isFinite(count) || count < 0 || count >= limit
+}
+
 /** Antes de llamar al modelo: tope global, luego la IP, la persona y por último el chat. */
 export function agentQuota({ userTurns24h, allTurnsToday, ipTurns24h, chatTurns }: AgentUsage): AgentQuota {
-  if (allTurnsToday >= AGENT_LIMITS.turnsPerDay) return 'daily-cap'
-  if (ipTurns24h >= AGENT_LIMITS.turnsPerIp24h) return 'ip-limited'
-  if (userTurns24h >= AGENT_LIMITS.turnsPerUser24h) return 'rate-limited'
-  if (chatTurns >= AGENT_LIMITS.turnsPerChat) return 'chat-full'
+  if (reachedLimit(allTurnsToday, AGENT_LIMITS.turnsPerDay)) return 'daily-cap'
+  if (reachedLimit(ipTurns24h, AGENT_LIMITS.turnsPerIp24h)) return 'ip-limited'
+  if (reachedLimit(userTurns24h, AGENT_LIMITS.turnsPerUser24h)) return 'rate-limited'
+  if (reachedLimit(chatTurns, AGENT_LIMITS.turnsPerChat)) return 'chat-full'
   return 'ok'
 }
 
 /** Abrir un chat (tras Turnstile): límite por persona y por IP. */
 export function chatQuota({ userChats24h, ipChats24h }: { readonly userChats24h: number; readonly ipChats24h: number }): 'ok' | 'too-many-chats' {
-  if (userChats24h >= AGENT_LIMITS.chatsPerUser24h || ipChats24h >= AGENT_LIMITS.chatsPerIp24h) return 'too-many-chats'
+  if (reachedLimit(userChats24h, AGENT_LIMITS.chatsPerUser24h) || reachedLimit(ipChats24h, AGENT_LIMITS.chatsPerIp24h)) {
+    return 'too-many-chats'
+  }
   return 'ok'
 }
 

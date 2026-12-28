@@ -8,11 +8,7 @@ DROP INDEX IF EXISTS pgmq.idx_q_order_events_order_id;
 DROP INDEX IF EXISTS public.idx_telemetry_rate_bucket;
 DROP INDEX IF EXISTS public.idx_telemetry_received_at;
 
--- Restaurar privilegios previos a db_hardening_3
-GRANT SELECT
-  ON TABLE public.orders, public.shipments, public.order_event_steps, public.payments, public.refunds
-  TO anon;
-GRANT REFERENCES, TRIGGER ON TABLE public.shipments, public.refunds TO anon, authenticated;
+-- Restaurar privilegios de funciones previos a db_hardening_3 (sin reabrir tablas privadas a anon)
 GRANT EXECUTE ON FUNCTION public.kick_order_worker() TO service_role;
 GRANT EXECUTE ON FUNCTION public.sweep_order_worker() TO service_role;
 
@@ -23,6 +19,12 @@ CREATE TABLE IF NOT EXISTS public.worker_heartbeat (
 );
 ALTER TABLE public.worker_heartbeat ENABLE ROW LEVEL SECURITY;
 REVOKE INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER ON TABLE public.worker_heartbeat FROM PUBLIC, anon, authenticated;
+DROP POLICY IF EXISTS "deny_worker_heartbeat_access" ON public.worker_heartbeat;
+CREATE POLICY "deny_worker_heartbeat_access"
+  ON public.worker_heartbeat FOR ALL
+  TO PUBLIC
+  USING (false)
+  WITH CHECK (false);
 
 ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS quantity SMALLINT DEFAULT 1;
 ALTER TABLE public.orders
@@ -53,7 +55,7 @@ CREATE POLICY "Leer facturas propias"
     AND (storage.foldername(name))[1] = auth.uid()::text
   );
 
--- Restaurar check_route_deviation()
+-- Restaurar check_route_deviation() sin prefijos extensions. (compatible con PostGIS en public o extensions)
 CREATE OR REPLACE FUNCTION public.check_route_deviation()
 RETURNS TRIGGER
 LANGUAGE plpgsql
@@ -61,11 +63,11 @@ SECURITY INVOKER
 SET search_path = public, extensions
 AS $$
 DECLARE
-  truck_point extensions.geography;
-  route_path  extensions.geography;
+  truck_point geography;
+  route_path  geography;
   deviation_m DOUBLE PRECISION;
 BEGIN
-  truck_point := extensions.ST_SetSRID(extensions.ST_Point(NEW.lon, NEW.lat), 4326)::extensions.geography;
+  truck_point := ST_SetSRID(ST_Point(NEW.lon, NEW.lat), 4326)::geography;
 
   SELECT path INTO route_path
   FROM public.routes
@@ -75,7 +77,7 @@ BEGIN
     RETURN NEW;
   END IF;
 
-  deviation_m := extensions.ST_Distance(truck_point, route_path);
+  deviation_m := ST_Distance(truck_point, route_path);
   NEW.is_deviated := deviation_m > 2000;
 
   RETURN NEW;

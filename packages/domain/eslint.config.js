@@ -1,24 +1,27 @@
 import js from '@eslint/js'
+import { defineConfig, globalIgnores } from 'eslint/config'
 import tseslint from 'typescript-eslint'
 
-// Pureza de dominio: el dominio no importa framework, cliente de datos, SDK externos ni E/S.
-const FORBIDDEN = [
-  'react', 'react-dom', 'react-*', '@supabase/*', 'pdf-lib', 'node:*', 'fs', 'path',
-  'http', 'https', 'child_process', 'zod', 'stripe', 'ai', '@ai-sdk/*', 'npm:*', 'deno:*',
-]
-
-export default tseslint.config(
-  { ignores: ['dist', 'reports', '.stryker-tmp', 'coverage'] },
+// Pureza de dominio: solo imports relativos internos; sin framework, SDK externos, E/S ni reloj/azar implícito.
+export default defineConfig([
+  globalIgnores(['dist', 'reports', '.stryker-tmp', 'coverage']),
   js.configs.recommended,
   ...tseslint.configs.strict,
   {
     files: ['src/**/*.ts'],
     ignores: ['src/**/*.test.ts'],
     rules: {
-      'no-restricted-imports': ['error', { patterns: FORBIDDEN.map((group) => ({
-        group: [group],
-        message: 'El dominio es puro: nada de framework, datos, SDK externos ni E/S.',
-      })) }],
+      'no-restricted-imports': [
+        'error',
+        {
+          patterns: [
+            {
+              regex: '^(?!\\./|\\.\\./)',
+              message: 'El dominio es puro: solo se permiten imports relativos dentro de @nexus/domain.',
+            },
+          ],
+        },
+      ],
       'no-restricted-globals': [
         'error',
         'fetch',
@@ -31,7 +34,33 @@ export default tseslint.config(
         'setTimeout',
         'setInterval',
         'Deno',
+        'globalThis',
+        'global',
+        'console',
+        'crypto',
+        'performance',
+        'Buffer',
+        'require',
+      ],
+      'no-restricted-syntax': [
+        'error',
+        {
+          selector: 'ImportExpression',
+          message: 'El dominio es puro: no se permiten imports dinámicos.',
+        },
+        {
+          selector: 'CallExpression[callee.object.name="Date"][callee.property.name="now"]',
+          message: 'El dominio es puro: pasa el reloj como parámetro en vez de leer Date.now().',
+        },
+        {
+          selector: 'NewExpression[callee.name="Date"][arguments.length=0]',
+          message: 'El dominio es puro: pasa el reloj como parámetro en vez de construir new Date().',
+        },
+        {
+          selector: 'CallExpression[callee.object.name="Math"][callee.property.name="random"]',
+          message: 'El dominio es puro: no uses Math.random() dentro del dominio.',
+        },
       ],
     },
   },
-)
+])

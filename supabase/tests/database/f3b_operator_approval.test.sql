@@ -125,9 +125,10 @@ SET LOCAL ROLE anon;
 SELECT throws_ok('SELECT * FROM public.list_pending_approvals()', '42501', NULL, 'anon no ve la cola');
 SELECT throws_ok($$SELECT public.decide_agent_approval('00000000-0000-0000-0000-000000000000', true)$$, '42501', NULL, 'ni decide');
 RESET ROLE;
-SELECT ok(NOT has_function_privilege('authenticated', 'public.cancel_order_internal(uuid)', 'EXECUTE')
-  AND NOT has_function_privilege('anon', 'public.cancel_order_internal(uuid)', 'EXECUTE')
-  AND NOT has_function_privilege('service_role', 'public.cancel_order_internal(uuid)', 'EXECUTE'),
+SELECT ok(to_regprocedure('public.cancel_order_internal(uuid)') IS NULL
+  AND NOT has_function_privilege('authenticated', 'public.cancel_order_internal(uuid,text,uuid)', 'EXECUTE')
+  AND NOT has_function_privilege('anon', 'public.cancel_order_internal(uuid,text,uuid)', 'EXECUTE')
+  AND NOT has_function_privilege('service_role', 'public.cancel_order_internal(uuid,text,uuid)', 'EXECUTE'),
   'nadie ejecuta cancel_order_internal directamente');
 
 -- ===== la cola del operador =====

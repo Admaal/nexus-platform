@@ -53,7 +53,7 @@ SELECT throws_ok(
   $$SELECT public.expire_order_payment('evt_y', (SELECT order_id FROM t_ctx))$$,
   '42501', NULL, 'authenticated no puede expirar pagos');
 RESET ROLE;
-SELECT ok(NOT has_function_privilege('anon', 'public.confirm_order_payment(text,uuid,text,text,integer,text)', 'EXECUTE'),
+SELECT ok(NOT has_function_privilege('anon', 'public.confirm_order_payment(text,uuid,text,text,bigint,text)', 'EXECUTE'),
   'anon no puede confirmar pagos');
 
 -- ===== importe que no cuadra =====

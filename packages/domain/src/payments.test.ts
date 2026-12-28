@@ -3,15 +3,20 @@ import { decidePayment, paymentProvider, toMinorUnits } from './payments'
 
 describe('toMinorUnits', () => {
   it('convierte euros a céntimos sin error de coma flotante', () => {
+    expect(toMinorUnits(0.01)).toBe(1)
     expect(toMinorUnits(19.99)).toBe(1999)
     expect(toMinorUnits(0.1 + 0.2)).toBe(30)
     expect(toMinorUnits(1.005)).toBe(101)
     expect(toMinorUnits(120)).toBe(12000)
   })
 
-  it('rechaza importes no válidos', () => {
+  it('rechaza importes no válidos o fuera de rango entero seguro', () => {
     expect(() => toMinorUnits(0)).toThrow('INVALID_AMOUNT')
     expect(() => toMinorUnits(-5)).toThrow('INVALID_AMOUNT')
+    expect(() => toMinorUnits(0.001)).toThrow('INVALID_AMOUNT')
+    expect(() => toMinorUnits(0.004)).toThrow('INVALID_AMOUNT')
+    expect(() => toMinorUnits(1e15)).toThrow('INVALID_AMOUNT')
+    expect(() => toMinorUnits(1e307)).toThrow('INVALID_AMOUNT')
     expect(() => toMinorUnits(Number.NaN)).toThrow('INVALID_AMOUNT')
     expect(() => toMinorUnits(Number.POSITIVE_INFINITY)).toThrow('INVALID_AMOUNT')
   })
@@ -61,9 +66,21 @@ describe('decidePayment', () => {
     expect(decidePayment(paidOrder, { amountMinor: 1999, currency: 'eur' })).toBe('duplicate')
   })
 
-  it('un pedido en reembolso o reembolsado no se puede pagar', () => {
+  it('un pedido en reembolso o reembolsado no se puede pagar con otro cobro, pero el mismo providerRef es duplicado', () => {
     for (const status of ['REFUNDING', 'REFUNDED']) {
       expect(decidePayment({ status, total: 19.99 }, paid)).toBe('not-payable')
+      expect(
+        decidePayment(
+          { status, total: 19.99, paidProviderRef: 'cs_1' },
+          { amountMinor: 1999, currency: 'eur', providerRef: 'cs_2' },
+        ),
+      ).toBe('not-payable')
+      expect(
+        decidePayment(
+          { status, total: 19.99, paidProviderRef: 'cs_1' },
+          { amountMinor: 1999, currency: 'eur', providerRef: 'cs_1' },
+        ),
+      ).toBe('duplicate')
     }
   })
 

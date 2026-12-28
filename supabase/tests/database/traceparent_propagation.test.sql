@@ -147,8 +147,9 @@ SELECT throws_ok(
 SELECT ok(NOT has_function_privilege('anon', 'public.propose_order_cancellation(text, text)', 'EXECUTE')
   AND has_function_privilege('authenticated', 'public.propose_order_cancellation(text, text)', 'EXECUTE'),
   'solo authenticated ejecuta propose_order_cancellation(text, text)');
-SELECT ok(NOT has_function_privilege('authenticated', 'public.cancel_order_internal(uuid, text)', 'EXECUTE')
-  AND NOT has_function_privilege('service_role', 'public.cancel_order_internal(uuid, text)', 'EXECUTE')
+SELECT ok(to_regprocedure('public.cancel_order_internal(uuid, text)') IS NULL
+  AND NOT has_function_privilege('authenticated', 'public.cancel_order_internal(uuid, text, uuid)', 'EXECUTE')
+  AND NOT has_function_privilege('service_role', 'public.cancel_order_internal(uuid, text, uuid)', 'EXECUTE')
   AND NOT has_function_privilege('authenticated', 'public.request_refund(uuid, text, text)', 'EXECUTE'),
   'las funciones internas con traceparent siguen bloqueadas a llamadas directas');
 

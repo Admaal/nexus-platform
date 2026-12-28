@@ -63,9 +63,12 @@ describe('decideProposalConfirmation', () => {
     expect(decideProposalConfirmation(proposal, Date.parse(proposal.expiresAt), 'u1')).toBe('expired')
   })
 
-  it('caduca (fail-closed) si expiresAt es inválido o vacío', () => {
+  it('caduca (fail-closed) si expiresAt es inválido o vacío, o si nowMs no es finito', () => {
     expect(decideProposalConfirmation({ ...proposal, expiresAt: '' }, now, 'u1')).toBe('expired')
     expect(decideProposalConfirmation({ ...proposal, expiresAt: 'no-es-fecha' }, now, 'u1')).toBe('expired')
+    expect(decideProposalConfirmation(proposal, Number.NaN, 'u1')).toBe('expired')
+    expect(decideProposalConfirmation(proposal, Number.POSITIVE_INFINITY, 'u1')).toBe('expired')
+    expect(decideProposalConfirmation(proposal, Number.NEGATIVE_INFINITY, 'u1')).toBe('expired')
   })
 })
 
@@ -106,6 +109,17 @@ describe('agentQuota', () => {
     expect(agentQuota({ ...all, allTurnsToday: 0, ipTurns24h: 0, userTurns24h: 0 })).toBe('chat-full')
   })
 
+  it('falla cerrado ante contadores NaN, infinitos o negativos', () => {
+    expect(agentQuota({ ...usage, allTurnsToday: Number.NaN })).toBe('daily-cap')
+    expect(agentQuota({ ...usage, allTurnsToday: -1 })).toBe('daily-cap')
+    expect(agentQuota({ ...usage, ipTurns24h: Number.NaN })).toBe('ip-limited')
+    expect(agentQuota({ ...usage, ipTurns24h: -1 })).toBe('ip-limited')
+    expect(agentQuota({ ...usage, userTurns24h: Number.NaN })).toBe('rate-limited')
+    expect(agentQuota({ ...usage, userTurns24h: -1 })).toBe('rate-limited')
+    expect(agentQuota({ ...usage, chatTurns: Number.NaN })).toBe('chat-full')
+    expect(agentQuota({ ...usage, chatTurns: -1 })).toBe('chat-full')
+  })
+
   it('los límites son los del plan', () => {
     expect(AGENT_LIMITS).toEqual({
       maxMessages: 10,
@@ -129,9 +143,13 @@ describe('chatQuota', () => {
     expect(chatQuota({ userChats24h: AGENT_LIMITS.chatsPerUser24h - 1, ipChats24h: AGENT_LIMITS.chatsPerIp24h - 1 })).toBe('ok')
   })
 
-  it('corta a la persona o a la IP que ya abrió demasiados chats', () => {
+  it('corta a la persona o a la IP que ya abrió demasiados chats o ante contadores no válidos', () => {
     expect(chatQuota({ userChats24h: AGENT_LIMITS.chatsPerUser24h, ipChats24h: 0 })).toBe('too-many-chats')
     expect(chatQuota({ userChats24h: 0, ipChats24h: AGENT_LIMITS.chatsPerIp24h })).toBe('too-many-chats')
+    expect(chatQuota({ userChats24h: Number.NaN, ipChats24h: 0 })).toBe('too-many-chats')
+    expect(chatQuota({ userChats24h: -1, ipChats24h: 0 })).toBe('too-many-chats')
+    expect(chatQuota({ userChats24h: 0, ipChats24h: Number.NaN })).toBe('too-many-chats')
+    expect(chatQuota({ userChats24h: 0, ipChats24h: -1 })).toBe('too-many-chats')
   })
 })
 
@@ -153,10 +171,14 @@ describe('chatTitle', () => {
 })
 
 describe('needsOperatorApproval', () => {
-  it('pide un operador solo por encima del umbral de 200 €', () => {
+  it('pide un operador por encima del umbral de 200 € y falla cerrado ante importes no válidos', () => {
     expect(AGENT_LIMITS.approvalThresholdMinor).toBe(20000)
     expect(needsOperatorApproval(20000)).toBe(false)
     expect(needsOperatorApproval(20001)).toBe(true)
     expect(needsOperatorApproval(0)).toBe(false)
+    expect(needsOperatorApproval(-1)).toBe(true)
+    expect(needsOperatorApproval(1.5)).toBe(true)
+    expect(needsOperatorApproval(Number.NaN)).toBe(true)
+    expect(needsOperatorApproval(Number.POSITIVE_INFINITY)).toBe(true)
   })
 })
