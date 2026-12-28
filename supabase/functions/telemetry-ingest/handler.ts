@@ -20,6 +20,7 @@ export interface TelemetryIngestDeps {
   readonly demoTruckId: string;
   readonly allowedOrigins: readonly string[];
   readonly ipSalt?: string;
+  readonly requireIpSalt?: boolean;
   readonly now?: () => number;
   checkOrderExists(orderId: string): Promise<{ exists: boolean; error: { message: string } | null }>;
   checkRate(key: string, limit: number): Promise<{ allowed: boolean; error: { message: string } | null }>;
@@ -50,9 +51,13 @@ export async function handleTelemetryIngest(req: Request, deps: TelemetryIngestD
   }
 
   try {
-    // Límite por IP previo a tocar orders: frena barridos de UUIDs y oráculos 404 (fail-closed si falta IP).
-    const ip = clientIp(req.headers);
+    // Límite por IP previo a tocar orders: frena barridos de UUIDs y oráculos 404 (fail-closed si falta IP o sal en prod).
     const salt = deps.ipSalt?.trim() ?? "";
+    if (deps.requireIpSalt && !salt) {
+      deps.log("error", "telemetry.missing_ip_salt");
+      return json({ error: "Service unavailable" }, 503, corsOpts);
+    }
+    const ip = clientIp(req.headers);
     const ipKey = ip ? `ip:${await sha256Hex(salt ? `${salt}:${ip}` : ip)}` : "ip:unknown";
     const ipLimit = ip ? deps.rateLimitPerMinute * 2 : deps.rateLimitPerMinute;
     const { allowed: ipAllowed, error: ipRateError } = await deps.checkRate(ipKey, ipLimit);
@@ -86,7 +91,7 @@ export async function handleTelemetryIngest(req: Request, deps: TelemetryIngestD
       truck_id,
       lat: location.lat,
       lon: location.lon,
-      timestamp: timestamp ?? new Date().toISOString(),
+      timestamp: timestamp ?? new Date(nowMs).toISOString(),
     });
     if (error) {
       deps.log("error", "telemetry.insert_failed", { truck_id, error: redact(error.message) });

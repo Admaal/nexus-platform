@@ -127,4 +127,20 @@ describe("telemetry-ingest/handler", () => {
     expect((await handleTelemetryIngest(req(past), deps)).status).toBe(400);
     expect(deps.insertTelemetry).not.toHaveBeenCalled();
   });
+
+  it("falla cerrado con 503 si requireIpSalt es true y falta ipSalt, y usa deps.now() para timestamp por defecto", async () => {
+    const noSalt = makeDeps({ requireIpSalt: true, ipSalt: "   " });
+    const res503 = await handleTelemetryIngest(req(), noSalt);
+    expect(res503.status).toBe(503);
+    expect(noSalt.checkRate).not.toHaveBeenCalled();
+    expect(noSalt.insertTelemetry).not.toHaveBeenCalled();
+
+    const fixedNow = Date.parse("2026-12-28T15:30:00.000Z");
+    const withNow = makeDeps({ requireIpSalt: true, ipSalt: "prod-salt", now: () => fixedNow });
+    const res200 = await handleTelemetryIngest(req(), withNow);
+    expect(res200.status).toBe(200);
+    expect(withNow.insertTelemetry).toHaveBeenCalledWith(expect.objectContaining({
+      timestamp: "2026-12-28T15:30:00.000Z",
+    }));
+  });
 });

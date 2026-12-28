@@ -23,6 +23,7 @@ export interface CreateCheckoutDeps {
   readonly provider: ReturnType<typeof paymentProvider>;
   readonly allowedOrigins: readonly string[];
   readonly ipSalt?: string;
+  readonly requireIpSalt?: boolean;
   verifyUser?(authorization: string): Promise<VerifyCheckoutUserResult>;
   checkRate?(key: string, limit: number): Promise<{ allowed: boolean; error: { message: string } | null }>;
   readOrder(authorization: string, orderId: string): Promise<{ data: OrderSummaryRow | null; error: { message: string } | null }>;
@@ -39,6 +40,12 @@ export async function handleCreateCheckout(req: Request, deps: CreateCheckoutDep
   if (deps.provider === "disabled") {
     deps.log("error", "checkout.disabled", { reason: "STRIPE_SECRET_KEY de test o PAYMENTS_FAKE=true" });
     return json({ error: "PAYMENTS_DISABLED" }, 503, corsOpts);
+  }
+
+  const salt = deps.ipSalt?.trim() ?? "";
+  if (deps.requireIpSalt && !salt) {
+    deps.log("error", "checkout.missing_ip_salt");
+    return json({ error: "RATE_LIMIT_UNAVAILABLE" }, 503, corsOpts);
   }
 
   const authorization = req.headers.get("Authorization");
@@ -69,7 +76,6 @@ export async function handleCreateCheckout(req: Request, deps: CreateCheckoutDep
   if (deps.checkRate) {
     try {
       const ip = clientIp(req.headers);
-      const salt = deps.ipSalt?.trim() ?? "";
       const key = ip ? `checkout:${await sha256Hex(salt ? `${salt}:${ip}` : ip)}` : "checkout:unknown";
       const { allowed, error: rateErr } = await deps.checkRate(key, CHECKOUT_RATE_LIMIT_PER_MINUTE);
       if (rateErr) {

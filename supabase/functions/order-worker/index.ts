@@ -23,8 +23,9 @@ import {
   StepError,
   type StripeRefundClient,
 } from "./adapters.ts";
+import { MAX_PURGE_ATTEMPTS, PURGE_BATCH_SIZE, purgeInvoiceBatch, type PurgeQueueRow } from "./purge.ts";
 import { otlpConfig, startWorkerTelemetry } from "./telemetry.ts";
-import { drainQueueBatch, hasReadBudget, type QueueMessage, resolveRefundExecution, type WorkerDeps } from "./worker.ts";
+import { buildWorkerResponse, drainQueueBatch, hasReadBudget, type QueueMessage, resolveRefundExecution, type WorkerDeps } from "./worker.ts";
 
 const MAX_ATTEMPTS = parsePositiveIntEnv(Deno.env.get("ORDER_MAX_ATTEMPTS"), 5);
 const BATCH_SIZE = 2;
@@ -33,7 +34,6 @@ const TIME_BUDGET_MS = 50_000;
 const READ_SAFETY_MARGIN_MS = 15_000;
 const PURGE_SAFETY_MARGIN_MS = 5_000;
 const INVOICE_LINK_TTL_SECONDS = 60 * 60 * 24 * 7;
-const PURGE_BATCH_SIZE = 50; // las rutas viajan en la URL del DELETE
 
 const SUPABASE_URL = (Deno.env.get("SUPABASE_URL") ?? "").trim();
 const workerSecret = (Deno.env.get("ORDER_WORKER_SECRET") ?? "").trim();
@@ -272,27 +272,42 @@ const workerDeps: WorkerDeps = {
 };
 
 // ---------- Retención ----------
-/** Borra de Storage las facturas de pedidos purgados (SQL no puede). Si falla, quedan anotadas. */
-async function purgeInvoices(): Promise<number> {
-  const { data, error } = await supabase.from("invoice_purge_queue").select("path").limit(PURGE_BATCH_SIZE);
-  if (error) {
-    log("warn", "purge.read_failed", { error: error.message });
-    return 0;
-  }
-  const paths = (data ?? []).map((r: { path: string }) => r.path);
-  if (paths.length === 0) return 0;
-
-  const { error: removeError } = await supabase.storage.from("invoices").remove(paths);
-  if (removeError) {
-    log("warn", "purge.remove_failed", { error: removeError.message });
-    return 0;
-  }
-  const { error: deleteError } = await supabase.from("invoice_purge_queue").delete().in("path", paths);
-  if (deleteError) {
-    log("warn", "purge.ack_failed", { error: deleteError.message });
-    return 0;
-  }
-  return paths.length;
+/** Borra de Storage las facturas de pedidos purgados (SQL no puede). Si falla, pospone con backoff exponencial. */
+function purgeInvoices(): Promise<number> {
+  return purgeInvoiceBatch({
+    batchSize: PURGE_BATCH_SIZE,
+    maxAttempts: MAX_PURGE_ATTEMPTS,
+    now: () => Date.now(),
+    async readDue(nowIso, maxAttempts, limit) {
+      const { data, error } = await supabase
+        .from("invoice_purge_queue")
+        .select("path, attempts")
+        .lte("next_retry_at", nowIso)
+        .lt("attempts", maxAttempts)
+        .order("next_retry_at", { ascending: true })
+        .limit(limit);
+      return { data: (data ?? null) as PurgeQueueRow[] | null, error };
+    },
+    async removeStorage(paths) {
+      const { error } = await supabase.storage.from("invoices").remove(paths);
+      return { error };
+    },
+    async deleteQueued(paths) {
+      const { error } = await supabase.from("invoice_purge_queue").delete().in("path", paths);
+      return { error };
+    },
+    async scheduleRetry(updates) {
+      for (const item of updates) {
+        const { error } = await supabase
+          .from("invoice_purge_queue")
+          .update({ attempts: item.attempts, next_retry_at: item.nextRetryAt })
+          .eq("path", item.path);
+        if (error) return { error };
+      }
+      return { error: null };
+    },
+    log,
+  });
 }
 
 // ---------- HTTP ----------
@@ -345,7 +360,7 @@ Deno.serve(async (req: Request) => {
     })
       ? await purgeInvoices()
       : 0;
-    return json({ success: true, ...totals, purged }, 200, { cors: false });
+    return buildWorkerResponse(totals, purged);
   } catch (err) {
     log("error", "worker.unexpected", { error: redact(err instanceof Error ? err.message : String(err)) });
     return json({ error: "WORKER_FAILED", ...totals }, 502, { cors: false });

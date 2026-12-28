@@ -167,4 +167,18 @@ describe("_shared/http", () => {
     expect(invalid.ok).toBe(false);
     if (!invalid.ok) expect(invalid.status).toBe(400);
   });
+
+  it("redact oculta correos electrónicos y allowedOriginsFromEnv bloquea http:// cuando allowHttp es false", () => {
+    const out = redact("Error enviando a cliente.prueba+1@example.com desde soporte@nexus.dev");
+    expect(out).not.toContain("cliente.prueba+1@example.com");
+    expect(out).not.toContain("soporte@nexus.dev");
+
+    const env = (k: string) => ({
+      STORE_URL: "http://inseguro.example.com",
+      ALLOWED_ORIGINS: "https://seguro.example.com, http://otro.example.com",
+    }[k]);
+    expect(allowedOriginsFromEnv(env, ["STORE_URL"], { allowHttp: false })).toEqual([
+      "https://seguro.example.com",
+    ]);
+  });
 });

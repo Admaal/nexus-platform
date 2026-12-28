@@ -10,6 +10,7 @@ export interface StripeRefundClient {
       params: { payment_intent: string; amount: number; metadata: Record<string, string> },
       options: { idempotencyKey: string },
     ): Promise<{ id: string; status: string | null }>;
+    retrieve(id: string): Promise<{ id: string; status: string | null }>;
   };
 }
 
@@ -62,13 +63,17 @@ export async function refundWithStripe(stripe: StripeRefundClient, refund: Refun
       },
       { idempotencyKey: `refund:${refund.id}` },
     );
-    if (created.status === "failed" || created.status === "canceled" || created.status === "requires_action") {
-      throw new StepError(`Stripe rechazó el reembolso ${created.id}: ${created.status}`, "permanent");
+    // Stripe cachea 24 h la respuesta original de create() por idempotencyKey: si devuelve pending, consultamos el estado vivo.
+    const resolved = created.status === "pending"
+      ? await stripe.refunds.retrieve(created.id)
+      : created;
+    if (resolved.status === "failed" || resolved.status === "canceled" || resolved.status === "requires_action") {
+      throw new StepError(`Stripe rechazó el reembolso ${resolved.id}: ${resolved.status}`, "permanent");
     }
-    if (created.status === "pending") {
-      throw new StepError(`Reembolso ${created.id} pendiente en Stripe`, "transient");
+    if (resolved.status === "pending") {
+      throw new StepError(`Reembolso ${resolved.id} pendiente en Stripe`, "transient");
     }
-    return created.id;
+    return resolved.id;
   } catch (error) {
     if (error instanceof StepError) throw error;
     throw stripeError("Crear reembolso", error);

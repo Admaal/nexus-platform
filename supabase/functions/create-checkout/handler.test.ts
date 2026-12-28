@@ -132,4 +132,15 @@ describe("create-checkout/handler", () => {
     expect(res503.status).toBe(503);
     expect(readOrder).not.toHaveBeenCalled();
   });
+
+  it("falla cerrado con 503 si requireIpSalt es true y falta ipSalt", async () => {
+    const readOrder = vi.fn(async () => ({ data: null, error: null }));
+    const checkRate = vi.fn(async () => ({ allowed: true, error: null }));
+    const deps = makeDeps({ requireIpSalt: true, ipSalt: "", checkRate, readOrder });
+
+    const res = await handleCreateCheckout(req(JSON.stringify({ order_id: ORDER_ID })), deps);
+    expect(res.status).toBe(503);
+    expect(checkRate).not.toHaveBeenCalled();
+    expect(readOrder).not.toHaveBeenCalled();
+  });
 });

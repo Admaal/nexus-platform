@@ -11,6 +11,7 @@ import { handleCreateCheckout } from "./handler.ts";
 import { checkoutIdempotencyKey, checkoutSessionParams } from "./sessionParams.ts";
 
 const SUPABASE_URL = (Deno.env.get("SUPABASE_URL") ?? "").trim();
+const isLocal = isLocalRuntime(SUPABASE_URL);
 const ANON_KEY = (Deno.env.get("SUPABASE_ANON_KEY") ?? "").trim();
 const secretKey = (Deno.env.get("STRIPE_SECRET_KEY") ?? "").trim() || undefined;
 const fakeEnabled = isFakeAllowed(Deno.env.get("PAYMENTS_FAKE"), SUPABASE_URL) ? "true" : "false";
@@ -20,11 +21,11 @@ const ipSalt = (Deno.env.get("AGENT_IP_SALT") ?? "").trim();
 // Cliente de Stripe (test) con la tarjeta de prueba guardada; sin él, Checkout pide escribirla.
 const demoCustomerId = (Deno.env.get("STRIPE_DEMO_CUSTOMER_ID") ?? "").trim() || undefined;
 
-const envOrigins = allowedOriginsFromEnv((key) => Deno.env.get(key), ["STORE_URL"]);
+const envOrigins = allowedOriginsFromEnv((key) => Deno.env.get(key), ["STORE_URL"], { allowHttp: isLocal });
 const allowedOrigins = envOrigins.length > 0 ? envOrigins : storeUrl ? [storeUrl] : [];
 
-if (!ipSalt && !isLocalRuntime(SUPABASE_URL)) {
-  log("warn", "checkout.missing_ip_salt");
+if (!ipSalt && !isLocal) {
+  log("error", "checkout.missing_ip_salt");
 }
 
 const timedFetch = createTimedFetch(10_000);
@@ -42,6 +43,7 @@ Deno.serve((req: Request) =>
     provider: provider === "stripe" && (!stripe || !storeUrl) ? "disabled" : provider,
     allowedOrigins,
     ipSalt,
+    requireIpSalt: !isLocal,
     verifyUser: (authorization) => verifyBearerUser(authorization, (jwt) => admin.auth.getUser(jwt)),
     async checkRate(key, limit) {
       const { data, error } = await admin.rpc("telemetry_rate_ok", {

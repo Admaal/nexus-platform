@@ -7,10 +7,20 @@ const refund = { id: "rf_1", order_id: "o_1", amount_minor: 34999, reason: "USER
 function fakeStripe(overrides: {
   retrieve?: StripeRefundClient["checkout"]["sessions"]["retrieve"];
   create?: StripeRefundClient["refunds"]["create"];
+  retrieveRefund?: StripeRefundClient["refunds"]["retrieve"];
 } = {}) {
   const retrieve = vi.fn(overrides.retrieve ?? (() => Promise.resolve({ payment_intent: "pi_1" })));
   const create = vi.fn(overrides.create ?? (() => Promise.resolve({ id: "re_1", status: "succeeded" })));
-  return { client: { checkout: { sessions: { retrieve } }, refunds: { create } } satisfies StripeRefundClient, retrieve, create };
+  const retrieveRefund = vi.fn(overrides.retrieveRefund ?? ((id: string) => Promise.resolve({ id, status: "succeeded" })));
+  return {
+    client: {
+      checkout: { sessions: { retrieve } },
+      refunds: { create, retrieve: retrieveRefund },
+    } satisfies StripeRefundClient,
+    retrieve,
+    create,
+    retrieveRefund,
+  };
 }
 
 async function failure(promise: Promise<unknown>): Promise<StepError> {
@@ -80,10 +90,25 @@ describe("refundWithStripe", () => {
     expect((await failure(refundWithStripe(stripe.client, refund))).errorClass).toBe("permanent");
   });
 
-  it("un reembolso pending en Stripe se trata como transitorio hasta resolverse", async () => {
-    const stripe = fakeStripe({ create: () => Promise.resolve({ id: "re_p", status: "pending" }) });
+  it("un reembolso pending consulta el estado vivo con refunds.retrieve y se resuelve si ya succeeded, falla si failed o reintenta si sigue pending", async () => {
+    const resolved = fakeStripe({
+      create: () => Promise.resolve({ id: "re_p", status: "pending" }),
+      retrieveRefund: () => Promise.resolve({ id: "re_p", status: "succeeded" }),
+    });
+    await expect(refundWithStripe(resolved.client, refund)).resolves.toBe("re_p");
+    expect(resolved.retrieveRefund).toHaveBeenCalledWith("re_p");
 
-    expect((await failure(refundWithStripe(stripe.client, refund))).errorClass).toBe("transient");
+    const stillPending = fakeStripe({
+      create: () => Promise.resolve({ id: "re_p2", status: "pending" }),
+      retrieveRefund: () => Promise.resolve({ id: "re_p2", status: "pending" }),
+    });
+    expect((await failure(refundWithStripe(stillPending.client, refund))).errorClass).toBe("transient");
+
+    const failedLater = fakeStripe({
+      create: () => Promise.resolve({ id: "re_p3", status: "pending" }),
+      retrieveRefund: () => Promise.resolve({ id: "re_p3", status: "failed" }),
+    });
+    expect((await failure(refundWithStripe(failedLater.client, refund))).errorClass).toBe("permanent");
   });
 
   it("si llega traceparent válido, añade trace_id a metadata y mantiene idempotencyKey en reintentos", async () => {

@@ -137,8 +137,8 @@ export function createMailer(env: (key: string) => string | undefined): Mailer {
     return { send: (_to, subject) => { console.log(JSON.stringify({ level: "info", msg: "email.log", subject })); return Promise.resolve(); } };
   }
 
-  const apiKey = env("BREVO_API_KEY") ?? "";
-  const senderEmail = env("SENDER_EMAIL") ?? "";
+  const apiKey = (env("BREVO_API_KEY") ?? "").trim();
+  const senderEmail = (env("SENDER_EMAIL") ?? "").trim();
 
   return {
     async send(to, subject, html) {
@@ -163,7 +163,18 @@ export function createMailer(env: (key: string) => string | undefined): Mailer {
         throw new StepError(`Brevo inalcanzable: ${error instanceof Error ? error.message : String(error)}`, "transient");
       }
 
-      if (!res.ok) throw errorFromStatus("Brevo", res.status, (await res.text()).slice(0, 200));
+      if (!res.ok) {
+        let code: string | undefined;
+        try {
+          const body = (await res.json()) as { code?: unknown };
+          if (typeof body.code === "string" && /^[A-Za-z0-9_.-]{1,64}$/.test(body.code)) {
+            code = `code=${body.code}`;
+          }
+        } catch {
+          // Cuerpo no JSON o ilegible: solo propagamos el estado HTTP sin volcar PII.
+        }
+        throw errorFromStatus("Brevo", res.status, code);
+      }
     },
   };
 }

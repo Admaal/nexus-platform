@@ -522,4 +522,95 @@ describe("streamAgentTurn", () => {
     expect(modelId).toBe("respaldo");
     expect(result.reply).toBe("Desde respaldo");
   });
+
+  it("captura errores de herramientas en traced(), devuelve código opaco al modelo y marca el turno comprometido", async () => {
+    const onToolError = vi.fn();
+    const brokenData: AgentData = {
+      ...fakeData().data,
+      listOrders: async () => {
+        throw new Error('permission denied for relation "internal_secret_orders"');
+      },
+    };
+    const model = new MockLanguageModelV4({
+      doGenerate: [toolCall("listar_pedidos", {}), text("Ahora mismo no puedo consultar tus pedidos.")],
+    });
+
+    const turn = await runAgentTurn({
+      model,
+      data: brokenData,
+      messages: [{ role: "user", content: "¿mis pedidos?" }],
+      onToolError,
+    });
+
+    expect(onToolError).toHaveBeenCalledWith("listar_pedidos", expect.any(Error));
+    expect(turn.toolCalls).toEqual([
+      { name: "listar_pedidos", input: {}, output: { error: "TOOL_UNAVAILABLE" } },
+    ]);
+    const secondPromptDump = JSON.stringify(model.doGenerateCalls[1]?.prompt ?? []);
+    expect(secondPromptDump).toContain("TOOL_UNAVAILABLE");
+    expect(secondPromptDump).not.toContain("internal_secret_orders");
+
+    // Si tras fallar la herramienta el modelo devuelve 503, no debe saltar al modelo de respaldo.
+    let step = 0;
+    const failingAfterTool = new MockLanguageModelV4({
+      doGenerate: async () => {
+        step += 1;
+        if (step === 1) return toolCall("listar_pedidos", {});
+        throw apiError(503);
+      },
+    });
+    const backup = vi.fn(async () => text("respaldo"));
+    await expect(
+      runWithFallback(
+        [{ id: "principal", model: failingAfterTool }, { id: "respaldo", model: new MockLanguageModelV4({ doGenerate: backup }) }],
+        (m) => runAgentTurn({ model: m, data: brokenData, messages: [{ role: "user", content: "¿mis pedidos?" }] }),
+      ),
+    ).rejects.not.toBeInstanceOf(AgentBusyError);
+    expect(backup).not.toHaveBeenCalled();
+  });
+
+  it("runWithFallback comparte un presupuesto de tiempo total y aborta con AgentBusyError si se agota antes del respaldo", async () => {
+    let clock = 0;
+    const seenRemaining: number[] = [];
+    const primary = new MockLanguageModelV4({
+      doGenerate: async () => {
+        clock += 20_000;
+        throw apiError(503);
+      },
+    });
+    const backup = new MockLanguageModelV4({
+      doGenerate: async () => text("ok"),
+    });
+
+    const { modelId } = await runWithFallback(
+      [{ id: "principal", model: primary }, { id: "respaldo", model: backup }],
+      (model, remainingMs) => {
+        seenRemaining.push(remainingMs);
+        return runAgentTurn({ model, data: fakeData().data, messages: [{ role: "user", content: "hola" }], timeoutMs: remainingMs });
+      },
+      undefined,
+      { totalTimeoutMs: 30_000, now: () => clock },
+    );
+    expect(modelId).toBe("respaldo");
+    expect(seenRemaining).toEqual([30_000, 10_000]);
+
+    clock = 0;
+    const exhaustedPrimary = new MockLanguageModelV4({
+      doGenerate: async () => {
+        clock += 35_000;
+        throw apiError(503);
+      },
+    });
+    const neverBackup = vi.fn(async () => text("nunca"));
+    await expect(
+      runWithFallback(
+        [{ id: "principal", model: exhaustedPrimary }, { id: "respaldo", model: new MockLanguageModelV4({ doGenerate: neverBackup }) }],
+        (model, remainingMs) =>
+          runAgentTurn({ model, data: fakeData().data, messages: [{ role: "user", content: "hola" }], timeoutMs: remainingMs }),
+        undefined,
+        { totalTimeoutMs: 30_000, now: () => clock },
+      ),
+    ).rejects.toBeInstanceOf(AgentBusyError);
+    expect(neverBackup).not.toHaveBeenCalled();
+  });
 });
