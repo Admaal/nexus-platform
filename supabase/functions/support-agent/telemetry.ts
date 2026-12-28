@@ -111,8 +111,6 @@ export function startTelemetry(config: OtlpConfig, log: (msg: string, fields: Re
   });
   const tracer = provider.getTracer("support-agent");
   return {
-    tracer,
-    integration: agentTelemetry(tracer),
     forTurn(context: TraceContext): TurnTelemetry {
       return createTurnTelemetry(tracer, context);
     },

@@ -8,10 +8,12 @@ import { createGoogleGenerativeAI } from "@ai-sdk/google";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { LanguageModel } from "ai";
 import { orderRef } from "../../../packages/domain/src/orderRef.ts";
-import { isFakeAllowed, requireHttpsOrLocalUrl } from "../_shared/env.ts";
+import { isFakeAllowed, isLocalRuntime, requireHttpsOrLocalUrl } from "../_shared/env.ts";
 import { allowedOriginsFromEnv, corsHeadersFor, createTimedFetch, json, log, preflight, readTextWithLimit, redact } from "../_shared/http.ts";
 import { createAdminClient, createUserClient, verifyBearerUser } from "../_shared/supabase.ts";
 import {
+  AGENT_TOTAL_DEADLINE_MS,
+  AGENT_TURN_TIMEOUT_MS,
   type AgentData,
   type AgentTurn,
   type OrderSummary,
@@ -36,7 +38,7 @@ const fallbackModelId = (Deno.env.get("AGENT_FALLBACK_MODEL") ?? "gemini-3.5-fla
 const turnstileSecret = (Deno.env.get("TURNSTILE_SECRET_KEY") ?? "").trim();
 const ipSalt = (Deno.env.get("AGENT_IP_SALT") ?? "").trim();
 const storeUrl = requireHttpsOrLocalUrl(Deno.env.get("STORE_URL"), SUPABASE_URL, "http://localhost:5173");
-const envOrigins = allowedOriginsFromEnv((key) => Deno.env.get(key), ["STORE_URL"]);
+const envOrigins = allowedOriginsFromEnv((key) => Deno.env.get(key), ["STORE_URL"], { allowHttp: isLocalRuntime(SUPABASE_URL) });
 const allowedOrigins = envOrigins.length > 0 ? envOrigins : storeUrl ? [storeUrl] : [];
 const expectedTurnstileHostname = (() => {
   if (!storeUrl) return null;
@@ -133,17 +135,22 @@ Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") return preflight(req, allowedOrigins);
   if (req.method !== "POST") return json({ error: "Method Not Allowed" }, 405, corsOpts);
 
-  const authorization = req.headers.get("Authorization");
-  if (!authorization) return json({ error: "AUTH_REQUIRED" }, 401, corsOpts);
-
-  // Cliente con el JWT de la persona: la RLS y auth.uid() deciden qué pedidos ve y puede proponer.
-  const asUser = createUserClient(SUPABASE_URL, ANON_KEY, authorization, timedFetch);
   const models: { id: string; model: LanguageModel }[] = google
     ? [modelId, fallbackModelId].filter((id, i, all) => id && all.indexOf(id) === i).map((id) => ({ id, model: google(id) }))
     : fakeModelFactory
       ? [{ id: "fake-agent", model: fakeModelFactory() }]
       : [];
-  const model = models[0]?.model ?? null;
+  const enabled = models.length > 0 && turnstileSecret !== "" && ipSalt !== "";
+  if (!enabled) {
+    log("error", "agent.disabled", { reason: "GOOGLE_GENERATIVE_AI_API_KEY (o AGENT_FAKE=true), TURNSTILE_SECRET_KEY y AGENT_IP_SALT" });
+    return json({ error: "AGENT_DISABLED" }, 503, corsOpts);
+  }
+
+  const authorization = req.headers.get("Authorization");
+  if (!authorization) return json({ error: "AUTH_REQUIRED" }, 401, corsOpts);
+
+  // Cliente con el JWT de la persona: la RLS y auth.uid() deciden qué pedidos ve y puede proponer.
+  const asUser = createUserClient(SUPABASE_URL, ANON_KEY, authorization, timedFetch);
 
   const verified = await verifyBearerUser(authorization, (jwt) => asUser.auth.getUser(jwt));
   if (!verified.ok) {
@@ -171,27 +178,36 @@ Deno.serve(async (req: Request) => {
 
   async function executeWithFallback(
     chatId: string,
-    run: (selectedModel: LanguageModel, telemetry: TurnTelemetry | undefined) => Promise<AgentTurn>,
+    run: (selectedModel: LanguageModel, timeoutMs: number, telemetry: TurnTelemetry | undefined) => Promise<AgentTurn>,
   ): Promise<AgentTurn> {
     const sessionId = otel ? await sessionHash(chatId, ipSalt) : "";
     let fallbackFrom: string | undefined;
     const { result, modelId: used } = await runWithFallback(
       models,
-      (m) =>
+      (m, remainingMs) =>
         run(
           m,
+          Math.min(AGENT_TURN_TIMEOUT_MS, remainingMs),
           otel ? otel.forTurn({ sessionId, ...(fallbackFrom ? { fallbackFrom } : {}) }) : undefined,
         ),
       (from, to) => {
         fallbackFrom = from;
         log("warn", "agent.fallback", { from, to, reason: "model-busy" });
       },
+      { totalTimeoutMs: AGENT_TOTAL_DEADLINE_MS },
     );
     return { ...result, model: used };
   }
 
+  const onToolError = (toolName: string, error: unknown) => {
+    log("error", "agent.tool_failed", {
+      tool: toolName,
+      error: redact(error instanceof Error ? error.message : String(error)),
+    });
+  };
+
   const deps: HandlerDeps = {
-    enabled: model !== null && turnstileSecret !== "" && ipSalt !== "",
+    enabled,
     ip: clientIp(req.headers),
     ipSalt,
     verifyCaptcha: verifyTurnstile,
@@ -200,7 +216,7 @@ Deno.serve(async (req: Request) => {
       if (error || !data) throw new Error(`start_agent_chat: ${error?.message ?? "empty response"}`);
       return { decision: data.decision, chatId: data.chat_id };
     },
-    model: google ? modelId : "fake-agent",
+    model: models[0]?.id ?? "fake-agent",
     now: () => Date.now(),
     log,
     async startTurn(chatId, ipHash) {
@@ -209,24 +225,28 @@ Deno.serve(async (req: Request) => {
       return { decision: data.decision, turnId: data.turn_id };
     },
     runTurn: (messages, chatId) =>
-      executeWithFallback(chatId, (m, telemetry) =>
+      executeWithFallback(chatId, (m, timeoutMs, telemetry) =>
         runAgentTurn({
           model: m,
           data: dataFor(asUser),
           messages,
+          timeoutMs,
           signal: req.signal,
           telemetry,
+          onToolError,
         })),
     runStreamTurn: (messages, chatId, hooks) =>
-      executeWithFallback(chatId, (m, telemetry) =>
+      executeWithFallback(chatId, (m, timeoutMs, telemetry) =>
         streamAgentTurn({
           model: m,
           data: dataFor(asUser),
           messages,
+          timeoutMs,
           signal: hooks.signal,
           onDelta: hooks.onDelta,
           onProposal: hooks.onProposal,
           telemetry,
+          onToolError,
         })),
     afterResponse: otel
       ? () => {

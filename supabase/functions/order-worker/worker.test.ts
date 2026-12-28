@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { createMailer } from "./adapters.ts";
 import { StepError } from "./errors.ts";
-import { drainQueueBatch, handleQueueMessage, hasReadBudget, type QueueMessage, resolveRefundExecution, type WorkerDeps } from "./worker.ts";
+import { buildWorkerResponse, drainQueueBatch, handleQueueMessage, hasReadBudget, type QueueMessage, resolveRefundExecution, type WorkerDeps } from "./worker.ts";
 
 const ORDER_ID = "11111111-2222-4333-8444-555555555555";
 const msg = (overrides: Partial<QueueMessage> = {}): QueueMessage => ({
@@ -168,5 +168,48 @@ describe("order-worker/worker", () => {
     expect(resolveRefundExecution("stripe", true)).toBe("stripe");
     expect(resolveRefundExecution("fake", false)).toBe("fake");
     expect(() => resolveRefundExecution("misconfigured", true)).toThrow(StepError);
+  });
+
+  it("createMailer recorta espacios en credenciales Brevo y no filtra emails del cuerpo de error 4xx", async () => {
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+      new Response(JSON.stringify({ code: "invalid_parameter", message: "Bad recipient cliente@privado.example" }), { status: 400 }),
+    );
+    try {
+      const mailer = createMailer((k) => ({
+        EMAIL_PROVIDER: "brevo",
+        BREVO_API_KEY: "  xkeysib-test-123  ",
+        SENDER_EMAIL: "  noreply@example.test \n",
+      }[k]));
+      const err = await mailer.send("cliente@privado.example", "hola", "<p>ok</p>").then(() => null, (e: unknown) => e);
+      expect(err).toBeInstanceOf(StepError);
+      expect((err as StepError).message).not.toContain("cliente@privado.example");
+      expect((err as StepError).message).toContain("invalid_parameter");
+      const [, init] = fetchSpy.mock.calls[0] ?? [];
+      expect((init?.headers as Record<string, string>)["api-key"]).toBe("xkeysib-test-123");
+      expect(JSON.parse(String(init?.body)).sender.email).toBe("noreply@example.test");
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
+  it("buildWorkerResponse devuelve 502 con success:false si totals.failed > 0 y redacta secretos en queue.release_failed", async () => {
+    const failRes = buildWorkerResponse({ ack: 1, retry: 0, "dead-letter": 0, released: 0, failed: 1 }, 0);
+    expect(failRes.status).toBe(502);
+    expect(await failRes.json()).toEqual({ success: false, ack: 1, retry: 0, "dead-letter": 0, released: 0, failed: 1, purged: 0 });
+
+    const okRes = buildWorkerResponse({ ack: 2, retry: 0, "dead-letter": 0, released: 0, failed: 0 }, 3);
+    expect(okRes.status).toBe(200);
+    expect(await okRes.json()).toEqual({ success: true, ack: 2, retry: 0, "dead-letter": 0, released: 0, failed: 0, purged: 3 });
+
+    const log = vi.fn();
+    const deps = makeDeps({
+      log,
+      retry: vi.fn(async () => ({ error: { message: "failed with sb_secret_1234567890abcd" } })),
+    });
+    await drainQueueBatch([msg({ msg_id: 21 })], deps, { startedAt: 0, timeBudgetMs: 10, now: () => 20 });
+    expect(log).toHaveBeenCalledWith("error", "queue.release_failed", {
+      msg_id: 21,
+      error: "failed with [redacted]",
+    });
   });
 });

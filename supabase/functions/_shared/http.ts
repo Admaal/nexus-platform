@@ -13,13 +13,13 @@ const SECURITY_HEADERS: Record<string, string> = {
 
 const encoder = new TextEncoder();
 
-function normalizeOrigin(raw: string | undefined): string | null {
+function normalizeOrigin(raw: string | undefined, allowHttp = true): string | null {
   if (!raw) return null;
   const trimmed = raw.trim();
   if (!trimmed) return null;
   try {
     const url = new URL(trimmed);
-    if (url.protocol !== "http:" && url.protocol !== "https:") return null;
+    if (url.protocol !== "https:" && (!allowHttp || url.protocol !== "http:")) return null;
     return url.origin;
   } catch {
     return null;
@@ -29,7 +29,9 @@ function normalizeOrigin(raw: string | undefined): string | null {
 export function allowedOriginsFromEnv(
   env: (key: string) => string | undefined,
   originKeys: readonly string[] = ["STORE_URL", "FLEET_TRACKING_URL"],
+  options: { readonly allowHttp?: boolean } = {},
 ): string[] {
+  const allowHttp = options.allowHttp ?? true;
   const rawList = [
     ...originKeys.map((key) => env(key)),
     ...(env("ALLOWED_ORIGINS")?.split(",") ?? []),
@@ -37,7 +39,7 @@ export function allowedOriginsFromEnv(
   const seen = new Set<string>();
   const origins: string[] = [];
   for (const raw of rawList) {
-    const origin = normalizeOrigin(raw);
+    const origin = normalizeOrigin(raw, allowHttp);
     if (origin && !seen.has(origin)) {
       seen.add(origin);
       origins.push(origin);
@@ -313,7 +315,8 @@ export function redact(text: string): string {
     .replace(/\bBearer\s+[0-9A-Za-z._~+/=-]{8,}/gi, "Bearer [redacted]")
     .replace(/\bBasic\s+[0-9A-Za-z+/=]{8,}/gi, "Basic [redacted]")
     .replace(/(\bX-API-Key\s*[:=]\s*)[^\s"',}]+/gi, "$1[redacted]")
-    .replace(/([?&](?:api_?)?key=)[^&\s"']+/gi, "$1[redacted]");
+    .replace(/([?&](?:api_?)?key=)[^&\s"']+/gi, "$1[redacted]")
+    .replace(/\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g, "[redacted-email]");
 }
 
 function redactValue(value: unknown, depth = 0): unknown {

@@ -159,6 +159,10 @@ async function prepareTurn(rawBody: unknown, deps: HandlerDeps): Promise<Prepare
   const ipHash = await hashIp(deps.ip, deps.ipSalt);
   let chatId = parsed.data.chatId;
   if (!chatId) {
+    // Un chat nuevo solo acepta el primer mensaje del usuario: evita prefill spoofing del asistente en turno 1.
+    if (messages.length !== 1) {
+      return { ok: false, result: { status: 400, body: { error: "INVALID_MESSAGES", reason: "new-chat-single-message" } } };
+    }
     // Un chat nuevo exige Turnstile: así un bot no abre chats en bucle con sesiones anónimas.
     const token = parsed.data.captchaToken;
     if (!token) return { ok: false, result: { status: 400, body: { error: "CAPTCHA_REQUIRED" } } };

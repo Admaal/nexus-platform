@@ -2,7 +2,7 @@
 
 import { z } from "zod";
 import { decideOnFailure, type ErrorClass } from "../../../packages/domain/src/events.ts";
-import { redact } from "../_shared/http.ts";
+import { json, redact } from "../_shared/http.ts";
 import { StepError } from "./errors.ts";
 
 export interface QueuePayload {
@@ -165,7 +165,7 @@ export async function drainQueueBatch(
     if (budget.now() - budget.startedAt >= budget.timeBudgetMs) {
       const { error } = await deps.retry(msg.msg_id, 0);
       if (error) {
-        deps.log("error", "queue.release_failed", { msg_id: msg.msg_id, error: error.message });
+        deps.log("error", "queue.release_failed", { msg_id: msg.msg_id, error: redact(error.message) });
         totals.failed++;
       } else {
         totals.released++;
@@ -178,4 +178,9 @@ export async function drainQueueBatch(
   }
 
   return totals;
+}
+
+export function buildWorkerResponse(totals: BatchTotals, purged: number): Response {
+  const ok = totals.failed === 0;
+  return json({ success: ok, ...totals, purged }, ok ? 200 : 502, { cors: false });
 }

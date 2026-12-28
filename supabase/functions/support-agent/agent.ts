@@ -102,22 +102,32 @@ export function getPartialToolCalls(error: unknown): ToolTrace[] {
   return Array.isArray(raw) ? (raw as ToolTrace[]) : [];
 }
 
+/** Presupuesto total compartido entre modelo primario y respaldo (EF-M3). */
+export const AGENT_TOTAL_DEADLINE_MS = 30_000;
+
 /**
- * Prueba los modelos en orden. Pasa al siguiente solo si el anterior está saturado y no ejecutó ninguna
- * herramienta ni emitió texto. Si todos están saturados, AgentBusyError.
+ * Prueba los modelos en orden dentro de un presupuesto de tiempo compartido. Pasa al siguiente solo si el anterior
+ * está saturado y no ejecutó ninguna herramienta ni emitió texto. Si se agota el tiempo o todos están saturados, AgentBusyError.
  */
 export async function runWithFallback<T>(
   models: readonly { id: string; model: LanguageModel }[],
-  run: (model: LanguageModel) => Promise<T>,
+  run: (model: LanguageModel, remainingMs: number) => Promise<T>,
   onFallback?: (from: string, to: string) => void,
+  options: { readonly totalTimeoutMs?: number; readonly now?: () => number } = {},
 ): Promise<{ result: T; modelId: string }> {
+  const now = options.now ?? Date.now;
+  const totalTimeoutMs = options.totalTimeoutMs ?? AGENT_TOTAL_DEADLINE_MS;
+  const deadline = now() + totalTimeoutMs;
+
   for (const [i, candidate] of models.entries()) {
+    const remainingMs = deadline - now();
+    if (remainingMs <= 0) throw new AgentBusyError();
     try {
-      return { result: await run(candidate.model), modelId: candidate.id };
+      return { result: await run(candidate.model, remainingMs), modelId: candidate.id };
     } catch (error) {
       if (!isModelBusy(error) || (typeof error === "object" && error !== null && turnCommitted.has(error))) throw error;
       const next = models[i + 1];
-      if (next) onFallback?.(candidate.id, next.id);
+      if (next && deadline - now() > 0) onFallback?.(candidate.id, next.id);
     }
   }
   throw new AgentBusyError();
@@ -173,17 +183,25 @@ function telemetryOptions(telemetry?: TurnTelemetry) {
     : { telemetry: { isEnabled: false } };
 }
 
-function buildTools({ data, toolCalls, proposals, telemetry, onProposal }: {
+function buildTools({ data, toolCalls, proposals, telemetry, onProposal, onToolError }: {
   data: AgentData;
   toolCalls: ToolTrace[];
   proposals: Proposal[];
   telemetry?: TurnTelemetry;
   onProposal?: (proposal: Proposal) => void;
+  onToolError?: (name: string, error: unknown) => void;
 }) {
-  const traced = async <T>(name: string, input: unknown, run: () => Promise<T>): Promise<T> => {
-    const output = await run();
-    toolCalls.push({ name, input, output });
-    return output;
+  const traced = async <T>(name: string, input: unknown, run: () => Promise<T>): Promise<T | { readonly error: "TOOL_UNAVAILABLE" }> => {
+    try {
+      const output = await run();
+      toolCalls.push({ name, input, output });
+      return output;
+    } catch (error) {
+      onToolError?.(name, error);
+      const safeOutput = { error: "TOOL_UNAVAILABLE" } as const;
+      toolCalls.push({ name, input, output: safeOutput });
+      return safeOutput;
+    }
   };
   const refInput = z.object({ ref: z.string().max(64).describe("Referencia de 8 caracteres del pedido") });
 
@@ -228,7 +246,7 @@ function buildTools({ data, toolCalls, proposals, telemetry, onProposal }: {
   };
 }
 
-export async function runAgentTurn({ model, data, messages, timeoutMs = AGENT_TURN_TIMEOUT_MS, signal, telemetry }: {
+export async function runAgentTurn({ model, data, messages, timeoutMs = AGENT_TURN_TIMEOUT_MS, signal, telemetry, onToolError }: {
   model: LanguageModel;
   data: AgentData;
   messages: readonly AgentMessage[];
@@ -236,6 +254,7 @@ export async function runAgentTurn({ model, data, messages, timeoutMs = AGENT_TU
   signal?: AbortSignal;
   /** Trazas OTel (ADR 0015): sin texto de la conversación ni salidas de herramientas. */
   telemetry?: TurnTelemetry;
+  onToolError?: (name: string, error: unknown) => void;
 }): Promise<AgentTurn> {
   const toolCalls: ToolTrace[] = [];
   const proposals: Proposal[] = [];
@@ -253,7 +272,7 @@ export async function runAgentTurn({ model, data, messages, timeoutMs = AGENT_TU
       maxRetries: 1,
       abortSignal,
       ...telemetryOptions(telemetry),
-      tools: buildTools({ data, toolCalls, proposals, telemetry }),
+      tools: buildTools({ data, toolCalls, proposals, telemetry, onToolError }),
     });
 
     return {
@@ -286,6 +305,7 @@ export async function streamAgentTurn({
   telemetry,
   onDelta,
   onProposal,
+  onToolError,
 }: {
   model: LanguageModel;
   data: AgentData;
@@ -295,6 +315,7 @@ export async function streamAgentTurn({
   telemetry?: TurnTelemetry;
   onDelta?: (delta: string) => void;
   onProposal?: (proposal: Proposal) => void;
+  onToolError?: (name: string, error: unknown) => void;
 }): Promise<AgentTurn> {
   const toolCalls: ToolTrace[] = [];
   const proposals: Proposal[] = [];
@@ -314,7 +335,7 @@ export async function streamAgentTurn({
       maxRetries: 1,
       abortSignal,
       ...telemetryOptions(telemetry),
-      tools: buildTools({ data, toolCalls, proposals, telemetry, onProposal }),
+      tools: buildTools({ data, toolCalls, proposals, telemetry, onProposal, onToolError }),
     });
 
     for await (const part of result.fullStream) {

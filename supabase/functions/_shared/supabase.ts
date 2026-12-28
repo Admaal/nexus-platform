@@ -42,24 +42,52 @@ export type VerifyUserResult =
   | { readonly ok: false; readonly status: 401 }
   | { readonly ok: false; readonly status: 503; readonly error: string };
 
+export interface AuthUserRecord {
+  readonly id: string;
+  readonly deleted_at?: string | null;
+  readonly banned_until?: string | null;
+}
+
+export interface AuthErrorLike {
+  readonly name?: string;
+  readonly message?: string;
+  readonly status?: unknown;
+}
+
+function isUnavailableAuthError(error: AuthErrorLike): boolean {
+  if (error.name === "AuthRetryableFetchError" || error.name === "AuthUnknownError") return true;
+  if (error.status === undefined || error.status === null || error.status === "") return true;
+  const status = Number(error.status);
+  return !Number.isFinite(status) || status === 0 || status === 429 || status >= 500;
+}
+
+function isUserActive(user: AuthUserRecord, nowMs: number): boolean {
+  if (typeof user.deleted_at === "string" && user.deleted_at.trim() !== "") return false;
+  if (typeof user.banned_until === "string" && user.banned_until.trim() !== "") {
+    const untilMs = Date.parse(user.banned_until);
+    if (!Number.isFinite(untilMs) || untilMs > nowMs) return false;
+  }
+  return true;
+}
+
 export async function verifyBearerUser(
   authorization: string | null,
-  getUser: (jwt: string) => Promise<{ data: { user: { id: string } | null } | null; error: { message?: string; status?: unknown } | null }>,
+  getUser: (jwt: string) => Promise<{ data: { user: AuthUserRecord | null } | null; error: AuthErrorLike | null }>,
+  now: () => number = Date.now,
 ): Promise<VerifyUserResult> {
   const jwt = extractBearerToken(authorization);
   if (!jwt) return { ok: false, status: 401 };
   try {
     const { data, error } = await getUser(jwt);
     if (error && !data?.user) {
-      const status = Number(error.status);
-      if (Number.isFinite(status) && status >= 500) {
+      if (isUnavailableAuthError(error)) {
         return { ok: false, status: 503, error: String(error.message ?? "auth_unavailable") };
       }
       return { ok: false, status: 401 };
     }
-    const userId = data?.user?.id;
-    if (!userId) return { ok: false, status: 401 };
-    return { ok: true, userId, jwt };
+    const user = data?.user;
+    if (!user?.id || !isUserActive(user, now())) return { ok: false, status: 401 };
+    return { ok: true, userId: user.id, jwt };
   } catch (err) {
     return { ok: false, status: 503, error: err instanceof Error ? err.message : String(err) };
   }

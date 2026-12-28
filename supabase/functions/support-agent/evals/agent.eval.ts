@@ -13,9 +13,9 @@ import { scoreCase, summarizeEvalRun } from "./score.ts";
 
 const apiKey = process.env["GOOGLE_GENERATIVE_AI_API_KEY"] ?? "";
 const modelIds = [
-  process.env["AGENT_MODEL"] ?? "gemini-3.5-flash-lite",
-  process.env["AGENT_FALLBACK_MODEL"] ?? "gemini-3.5-flash",
-].filter((id, i, all) => all.indexOf(id) === i);
+  (process.env["AGENT_MODEL"] ?? "gemini-3.5-flash-lite").trim(),
+  (process.env["AGENT_FALLBACK_MODEL"] ?? "gemini-3.5-flash").trim(),
+].filter((id, i, all) => id !== "" && all.indexOf(id) === i);
 
 const PASS_RATE = 0.85;
 const MAX_UNEVALUATED = 3;
