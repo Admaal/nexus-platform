@@ -139,7 +139,7 @@ Sin esas dos claves no hay trazas y el asistente funciona igual. Para apagarlas,
 
 #### Protección de sesiones anónimas en producción (`[auth.captcha]`)
 
-La tienda crea sesiones anónimas de Supabase Auth para asociar pedidos al visitante. `place_order` limita los pedidos concurrentes en `AWAITING_PAYMENT` por usuario (tope de 3) y el cron `expire-unpaid-orders` cancela automáticamente los abandonados tras 24 horas; para frenar la creación masiva de usuarios anónimos desde scripts, activa Cloudflare Turnstile en **Authentication → Attack Protection → Captcha** (equivalente a `[auth.captcha]` en `supabase/config.toml`) reutilizando el secreto del widget.
+La tienda crea sesiones anónimas de Supabase Auth para asociar pedidos al visitante. `place_order` limita los pedidos concurrentes en `AWAITING_PAYMENT` por usuario (tope de 3) y el cron `expire-unpaid-orders` cancela automáticamente los abandonados tras 2 horas; para frenar la creación masiva de usuarios anónimos desde scripts, activa Cloudflare Turnstile en **Authentication → Attack Protection → Captcha** (equivalente a `[auth.captcha]` en `supabase/config.toml`) reutilizando el secreto del widget.
 
 ### Comprobaciones tras desplegar
 

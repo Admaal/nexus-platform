@@ -79,8 +79,13 @@ export function createTurnTelemetry(tracer: Tracer, context: TraceContext): Turn
     startActiveSpan(name: string, ...rest: unknown[]): unknown {
       const fn = rest[rest.length - 1] as (span: Span) => unknown;
       const wrapped = (span: Span) => fn(trackSpan(name, span));
-      // deno-lint-ignore no-explicit-any
-      return (tracer.startActiveSpan as (...args: any[]) => unknown)(name, ...rest.slice(0, -1), wrapped);
+      if (rest.length === 1) {
+        return tracer.startActiveSpan(name, wrapped);
+      }
+      if (rest.length === 2) {
+        return tracer.startActiveSpan(name, rest[0] as SpanOptions, wrapped);
+      }
+      return tracer.startActiveSpan(name, rest[0] as SpanOptions, rest[1] as Context, wrapped);
     },
   };
 

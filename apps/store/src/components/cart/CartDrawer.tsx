@@ -29,7 +29,7 @@ export function CartDrawer({ isOpen, onClose, items, total, onRemove, onUpdateQu
 
   return (
     <>
-      {isOpen && <div className="overlay" onClick={onClose} />}
+      {isOpen && <div className="overlay" aria-hidden="true" onClick={onClose} />}
       <aside
         ref={drawerRef}
         tabIndex={-1}

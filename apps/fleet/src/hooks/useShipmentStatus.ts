@@ -24,6 +24,7 @@ export function useShipmentStatus(trackingId: string | null): ShipmentStatusResu
 
   useEffect(() => {
     if (!trackingId) return undefined;
+    const id = trackingId;
     let cancelled = false;
     let inFlight = false;
     let failures = 0;
@@ -41,38 +42,38 @@ export function useShipmentStatus(trackingId: string | null): ShipmentStatusResu
       if (inFlight || cancelled || terminal) return;
       inFlight = true;
       try {
-        const { data, error } = await getPublicSupabase().rpc("get_shipment", { p_tracking_id: trackingId });
+        const { data, error } = await getPublicSupabase().rpc("get_shipment", { p_tracking_id: id });
         if (cancelled) return;
         if (error) {
           failures += 1;
           setEntry((prev) =>
-            prev?.trackingId === trackingId && prev.kind === "ready"
+            prev?.trackingId === id && prev.kind === "ready"
               ? prev
-              : { trackingId: trackingId!, kind: "error", status: null },
+              : { trackingId: id, kind: "error", status: null },
           );
           scheduleNext(Math.min(BASE_POLL_MS * 2 ** failures, MAX_POLL_MS));
           return;
         }
         failures = 0;
         const row = (data as { status: string }[] | null)?.[0];
-        if (row && trackingId) {
-          setEntry({ trackingId, kind: "ready", status: row.status });
+        if (row) {
+          setEntry({ trackingId: id, kind: "ready", status: row.status });
           if (TERMINAL_STATUSES.has(row.status)) {
             terminal = true;
             clearTimeout(timer);
             return;
           }
-        } else if (trackingId) {
-          setEntry({ trackingId, kind: "not-found", status: null });
+        } else {
+          setEntry({ trackingId: id, kind: "not-found", status: null });
         }
         scheduleNext(BASE_POLL_MS);
       } catch {
         if (cancelled) return;
         failures += 1;
         setEntry((prev) =>
-          prev?.trackingId === trackingId && prev.kind === "ready"
+          prev?.trackingId === id && prev.kind === "ready"
             ? prev
-            : { trackingId: trackingId!, kind: "error", status: null },
+            : { trackingId: id, kind: "error", status: null },
         );
         scheduleNext(Math.min(BASE_POLL_MS * 2 ** failures, MAX_POLL_MS));
       } finally {

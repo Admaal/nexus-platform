@@ -84,12 +84,12 @@ export function useDrawerFocus(isOpen: boolean, containerRef: RefObject<HTMLElem
       const el = containerRef.current;
       if (!el) return;
       const focusables = getVisibleFocusables(el);
-      if (focusables.length === 0) {
+      const first = focusables[0];
+      const last = focusables[focusables.length - 1];
+      if (!first || !last) {
         event.preventDefault();
         return;
       }
-      const first = focusables[0]!;
-      const last = focusables[focusables.length - 1]!;
       const active = document.activeElement;
       if (event.shiftKey) {
         if (active === first || !el.contains(active)) {

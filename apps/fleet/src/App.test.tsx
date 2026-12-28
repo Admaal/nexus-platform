@@ -58,8 +58,9 @@ let sent: [number, number][] = [];
 
 const advance = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
 const at = (index: number) => {
-  const [lat, lon] = route[index]!;
-  return { lat, lon };
+  const point = route[index];
+  if (!point) throw new Error(`Índice de ruta fuera de rango: ${index}`);
+  return { lat: point[0], lon: point[1] };
 };
 
 beforeEach(() => {
@@ -140,7 +141,7 @@ describe("seguimiento de un pedido", () => {
     await advance(10_000);
 
     expect(screen.getByText(DELIVERED_TEXT)).toBeTruthy();
-    expect(screen.getByTestId("map").textContent).toBe(route.at(-1)!.join(","));
+    expect(screen.getByTestId("map").textContent).toBe(route.at(-1)?.join(","));
     expect(sent).toEqual([]);
   });
 
@@ -166,7 +167,7 @@ describe("seguimiento de un pedido", () => {
     server.lastPosition = at(route.length - 1);
     await advance(6000);
 
-    expect(screen.getByTestId("map").textContent).toBe(route.at(-1)!.join(","));
+    expect(screen.getByTestId("map").textContent).toBe(route.at(-1)?.join(","));
   });
 
   it("deja de enviar cuando el envío pasa a entregado a mitad de viaje", async () => {

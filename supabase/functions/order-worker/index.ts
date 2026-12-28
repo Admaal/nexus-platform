@@ -203,14 +203,18 @@ async function processRefund(
     payments: { provider: string; provider_ref: string } | null;
   };
   if (row.status === "succeeded") return;
-  if (!row.payments) throw new StepError("Reembolso sin cobro", "permanent");
+  const payment = row.payments;
+  if (!payment) throw new StepError("Reembolso sin cobro", "permanent");
 
-  const route = refundRoute({ paymentProvider: row.payments.provider, configured: configuredProvider });
+  const route = refundRoute({ paymentProvider: payment.provider, configured: configuredProvider });
   const executionRoute = resolveRefundExecution(route, stripe !== null);
-  const executeProviderRefund = () =>
-    executionRoute === "stripe"
-      ? refundWithStripe(stripe!, { ...row, provider_ref: row.payments!.provider_ref, ...(traceparent ? { traceparent } : {}) })
-      : Promise.resolve(`fake_re_${row.id}`);
+  const executeProviderRefund = () => {
+    if (executionRoute === "stripe") {
+      if (!stripe) throw new StepError("Proveedor de reembolsos Stripe no disponible", "permanent");
+      return refundWithStripe(stripe, { ...row, provider_ref: payment.provider_ref, ...(traceparent ? { traceparent } : {}) });
+    }
+    return Promise.resolve(`fake_re_${row.id}`);
+  };
   const providerRefundId = otel && spanCtx
     ? await otel.withStripeRefundSpan(spanCtx, { refundId: row.id, route: executionRoute }, executeProviderRefund)
     : await executeProviderRefund();
