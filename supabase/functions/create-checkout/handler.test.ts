@@ -2,7 +2,8 @@ import { describe, expect, it, vi } from "vitest";
 import { type CreateCheckoutDeps, handleCreateCheckout } from "./handler.ts";
 
 const ORDER_ID = "11111111-2222-4333-8444-555555555555";
-const ALLOWED = ["https://tienda.example.com"];
+const ALLOWED_ORIGIN = "https://tienda.example.com";
+const ALLOWED = [ALLOWED_ORIGIN];
 
 function req(body: string, extraHeaders: Record<string, string> = {}) {
   return new Request("https://api.test/create-checkout", {
@@ -93,7 +94,7 @@ describe("create-checkout/handler", () => {
 
   it("cubre happy paths stripe/fake y códigos 204, 405, 503, 401, 400, 404, 409", async () => {
     const deps = makeDeps();
-    expect((await handleCreateCheckout(new Request("https://api.test/create-checkout", { method: "OPTIONS", headers: { Origin: ALLOWED[0]! } }), deps)).status).toBe(204);
+    expect((await handleCreateCheckout(new Request("https://api.test/create-checkout", { method: "OPTIONS", headers: { Origin: ALLOWED_ORIGIN } }), deps)).status).toBe(204);
     expect((await handleCreateCheckout(new Request("https://api.test/create-checkout", { method: "GET" }), deps)).status).toBe(405);
     expect((await handleCreateCheckout(req(JSON.stringify({ order_id: ORDER_ID })), makeDeps({ provider: "disabled" }))).status).toBe(503);
     expect((await handleCreateCheckout(new Request("https://api.test/create-checkout", { method: "POST", body: "{}" }), deps)).status).toBe(401);

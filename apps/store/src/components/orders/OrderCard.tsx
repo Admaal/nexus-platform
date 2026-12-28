@@ -5,7 +5,10 @@ import { isCancellable, orderRef, type OrderStep } from "@nexus/domain";
 import { OrderTimeline } from "./OrderTimeline";
 import type { Order } from "../../types";
 
-type ActionOutcome = { error?: { message: string } | null } | void | undefined;
+export type ActionOutcome = { error?: { message: string } | null } | undefined;
+export type ActionHandler<Args extends unknown[]> =
+  | ((...args: Args) => Promise<ActionOutcome> | Promise<void> | ActionOutcome)
+  | ((...args: Args) => void);
 
 function extractErrorMessage(result: unknown): string | null {
   if (result && typeof result === "object" && "error" in result) {
@@ -17,7 +20,7 @@ function extractErrorMessage(result: unknown): string | null {
   return null;
 }
 
-function useAsyncAction<Args extends unknown[]>(action: ((...args: Args) => Promise<ActionOutcome> | ActionOutcome) | undefined) {
+function useAsyncAction<Args extends unknown[]>(action: ActionHandler<Args> | undefined) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -43,10 +46,10 @@ function useAsyncAction<Args extends unknown[]>(action: ((...args: Args) => Prom
 
 interface OrderCardProps {
   order: Order;
-  onRetryProcess?: ((orderId: string) => Promise<ActionOutcome> | ActionOutcome) | undefined;
-  onPay?: ((orderId: string) => Promise<ActionOutcome> | ActionOutcome) | undefined;
-  onCancel?: ((orderId: string) => Promise<ActionOutcome> | ActionOutcome) | undefined;
-  onOpenInvoice?: ((order: Order) => Promise<ActionOutcome> | ActionOutcome) | undefined;
+  onRetryProcess?: ActionHandler<[orderId: string]> | undefined;
+  onPay?: ActionHandler<[orderId: string]> | undefined;
+  onCancel?: ActionHandler<[orderId: string]> | undefined;
+  onOpenInvoice?: ActionHandler<[order: Order]> | undefined;
   steps?: readonly OrderStep[];
 }
 

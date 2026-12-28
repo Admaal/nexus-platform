@@ -1,10 +1,10 @@
 import js from '@eslint/js'
 import tseslint from 'typescript-eslint'
 
-// Pureza de dominio: el dominio no importa framework, cliente de datos ni E/S.
+// Pureza de dominio: el dominio no importa framework, cliente de datos, SDK externos ni E/S.
 const FORBIDDEN = [
   'react', 'react-dom', 'react-*', '@supabase/*', 'pdf-lib', 'node:*', 'fs', 'path',
-  'http', 'https', 'child_process', 'zod',
+  'http', 'https', 'child_process', 'zod', 'stripe', 'ai', '@ai-sdk/*', 'npm:*', 'deno:*',
 ]
 
 export default tseslint.config(
@@ -17,9 +17,21 @@ export default tseslint.config(
     rules: {
       'no-restricted-imports': ['error', { patterns: FORBIDDEN.map((group) => ({
         group: [group],
-        message: 'El dominio es puro: nada de framework, datos ni E/S.',
+        message: 'El dominio es puro: nada de framework, datos, SDK externos ni E/S.',
       })) }],
-      'no-restricted-globals': ['error', 'fetch', 'process', 'window', 'document', 'localStorage'],
+      'no-restricted-globals': [
+        'error',
+        'fetch',
+        'process',
+        'window',
+        'document',
+        'localStorage',
+        'sessionStorage',
+        'WebSocket',
+        'setTimeout',
+        'setInterval',
+        'Deno',
+      ],
     },
   },
 )

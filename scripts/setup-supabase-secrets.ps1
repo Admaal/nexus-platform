@@ -3,14 +3,21 @@ param(
   [Parameter(Mandatory = $true)][string]$OrderWorkerSecret,
   [Parameter(Mandatory = $true)][string]$SenderEmail,
   [Parameter(Mandatory = $true)][string]$BrevoApiKey,
+  [string]$EmailProvider = "",
   [string]$FleetTrackingUrl = "",
   [string]$DemoTruckId = "",
   [string]$StripeSecretKey = "",
   [string]$StripeWebhookSecret = "",
+  [string]$StripeDemoCustomerId = "",
   [string]$StoreUrl = "",
   [string]$GoogleGenerativeAiApiKey = "",
+  [string]$AgentModel = "",
+  [string]$AgentFallbackModel = "",
   [string]$TurnstileSecretKey = "",
   [string]$AgentIpSalt = "",
+  [string]$LangfusePublicKey = "",
+  [string]$LangfuseSecretKey = "",
+  [string]$LangfuseBaseUrl = "",
   [Parameter(Mandatory = $true)][string]$ProjectRef
 )
 
@@ -24,21 +31,50 @@ function Invoke-Supabase {
   }
 }
 
-$secrets = @(
-  "ORDER_WORKER_SECRET=$OrderWorkerSecret",
-  "SENDER_EMAIL=$SenderEmail",
-  "BREVO_API_KEY=$BrevoApiKey"
-)
-if ($FleetTrackingUrl) { $secrets += "FLEET_TRACKING_URL=$FleetTrackingUrl" }
-if ($DemoTruckId) { $secrets += "DEMO_TRUCK_ID=$DemoTruckId" }
-if ($StripeSecretKey) { $secrets += "STRIPE_SECRET_KEY=$StripeSecretKey" }
-if ($StripeWebhookSecret) { $secrets += "STRIPE_WEBHOOK_SECRET=$StripeWebhookSecret" }
-if ($StoreUrl) { $secrets += "STORE_URL=$StoreUrl" }
-if ($GoogleGenerativeAiApiKey) { $secrets += "GOOGLE_GENERATIVE_AI_API_KEY=$GoogleGenerativeAiApiKey" }
-if ($TurnstileSecretKey) { $secrets += "TURNSTILE_SECRET_KEY=$TurnstileSecretKey" }
-if ($AgentIpSalt) { $secrets += "AGENT_IP_SALT=$AgentIpSalt" }
+$entries = [System.Collections.Generic.List[string]]::new()
+function Add-SecretEntry([string]$Key, [string]$Value) {
+  if (-not [string]::IsNullOrEmpty($Value)) {
+    $entries.Add("$Key=$Value")
+  }
+}
 
-Invoke-Supabase (@("secrets", "set", "--project-ref", $ProjectRef) + $secrets)
+Add-SecretEntry "ORDER_WORKER_SECRET" $OrderWorkerSecret
+Add-SecretEntry "SENDER_EMAIL" $SenderEmail
+Add-SecretEntry "BREVO_API_KEY" $BrevoApiKey
+Add-SecretEntry "EMAIL_PROVIDER" $EmailProvider
+Add-SecretEntry "FLEET_TRACKING_URL" $FleetTrackingUrl
+Add-SecretEntry "DEMO_TRUCK_ID" $DemoTruckId
+Add-SecretEntry "STRIPE_SECRET_KEY" $StripeSecretKey
+Add-SecretEntry "STRIPE_WEBHOOK_SECRET" $StripeWebhookSecret
+Add-SecretEntry "STRIPE_DEMO_CUSTOMER_ID" $StripeDemoCustomerId
+Add-SecretEntry "STORE_URL" $StoreUrl
+Add-SecretEntry "GOOGLE_GENERATIVE_AI_API_KEY" $GoogleGenerativeAiApiKey
+Add-SecretEntry "AGENT_MODEL" $AgentModel
+Add-SecretEntry "AGENT_FALLBACK_MODEL" $AgentFallbackModel
+Add-SecretEntry "TURNSTILE_SECRET_KEY" $TurnstileSecretKey
+Add-SecretEntry "AGENT_IP_SALT" $AgentIpSalt
+Add-SecretEntry "LANGFUSE_PUBLIC_KEY" $LangfusePublicKey
+Add-SecretEntry "LANGFUSE_SECRET_KEY" $LangfuseSecretKey
+Add-SecretEntry "LANGFUSE_BASE_URL" $LangfuseBaseUrl
+
+# Pasamos los secretos mediante un fichero temporal privado (no en argumentos CLI visibles en la lista de procesos).
+$envFile = [System.IO.Path]::GetTempFileName()
+try {
+  $acl = Get-Acl $envFile
+  $acl.SetAccessRuleProtection($true, $false)
+  $user = [System.Security.Principal.WindowsIdentity]::GetCurrent().Name
+  $rule = New-Object System.Security.AccessControl.FileSystemAccessRule($user, "FullControl", "Allow")
+  $acl.SetAccessRule($rule)
+  Set-Acl -Path $envFile -AclObject $acl
+
+  $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+  [System.IO.File]::WriteAllLines($envFile, $entries, $utf8NoBom)
+
+  Invoke-Supabase @("secrets", "set", "--project-ref", $ProjectRef, "--env-file", $envFile)
+} finally {
+  Remove-Item -LiteralPath $envFile -Force -ErrorAction SilentlyContinue
+}
+
 # Las migraciones se aplican antes que las funciones para evitar llamadas a RPCs/columnas inexistentes.
 Invoke-Supabase @("db", "push", "--linked")
 Invoke-Supabase @("functions", "deploy", "order-worker", "--project-ref", $ProjectRef, "--no-verify-jwt")

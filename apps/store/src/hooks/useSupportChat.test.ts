@@ -184,7 +184,9 @@ describe("useSupportChat", () => {
     expect(invoke.mock.calls[1]?.[1].body).toEqual({ captchaToken: "tok-2", messages: [{ role: "user", content: "cancela el otro" }] });
     expect(result.current.chats.map((c) => c.title)).toEqual(["cancela el otro", "¿dónde está mi pedido?"]);
 
-    const first = result.current.chats[1]!;
+    const first = result.current.chats[1];
+    expect(first).toBeDefined();
+    if (!first) return;
     act(() => result.current.selectChat(first.id));
     expect(result.current.activeChatId).toBe(first.id);
     expect(result.current.messages[0]).toEqual({ role: "user", content: "¿dónde está mi pedido?" });
@@ -355,7 +357,8 @@ describe("useSupportChat", () => {
     // El chat anterior no recibe el evento del tail porque ya estaba abortado.
     const previousChatId = result.current.chats[1]?.id;
     expect(previousChatId).toBeDefined();
-    act(() => result.current.selectChat(previousChatId!));
+    if (!previousChatId) return;
+    act(() => result.current.selectChat(previousChatId));
     expect(result.current.messages).toEqual([{ role: "user", content: "hola" }]);
   });
 

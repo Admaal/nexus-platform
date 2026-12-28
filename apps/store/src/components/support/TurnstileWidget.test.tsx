@@ -1,4 +1,4 @@
-import { createRef } from "react";
+import { createRef, type RefObject } from "react";
 import { render } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { TURNSTILE_LOAD_TIMEOUT_MS, TURNSTILE_TIMEOUT_MS, TurnstileWidget, type TurnstileHandle } from "./TurnstileWidget";
@@ -19,11 +19,16 @@ function fakeTurnstile(onExecute?: (o: Options) => void) {
       options = o;
       return "w1";
     }),
-    execute: vi.fn(() => (onExecute ? onExecute(options!) : options?.callback("tok-123"))),
+    execute: vi.fn(() => (onExecute && options ? onExecute(options) : options?.callback("tok-123"))),
     reset: vi.fn(),
     remove: vi.fn(),
   };
   return { api, options: () => options };
+}
+
+function getToken(ref: RefObject<TurnstileHandle | null>): Promise<string | null> {
+  if (!ref.current) throw new Error("TurnstileHandle no montado");
+  return ref.current.getToken();
 }
 
 describe("TurnstileWidget", () => {
@@ -37,7 +42,7 @@ describe("TurnstileWidget", () => {
     const ref = createRef<TurnstileHandle>();
     render(<TurnstileWidget ref={ref} siteKey="1x00000000000000000000AA" />);
 
-    await expect(ref.current!.getToken()).resolves.toBe("tok-123");
+    await expect(getToken(ref)).resolves.toBe("tok-123");
     expect(options()).toMatchObject({ sitekey: "1x00000000000000000000AA", execution: "execute", appearance: "interaction-only" });
     expect(api.reset).toHaveBeenCalledWith("w1");
   });
@@ -46,7 +51,7 @@ describe("TurnstileWidget", () => {
     const ref = createRef<TurnstileHandle>();
     render(<TurnstileWidget ref={ref} siteKey="" />);
 
-    await expect(ref.current!.getToken()).resolves.toBeNull();
+    await expect(getToken(ref)).resolves.toBeNull();
     expect(document.querySelector('script[src*="challenges.cloudflare.com"]')).toBeNull();
   });
 
@@ -60,7 +65,7 @@ describe("TurnstileWidget", () => {
     const ref = createRef<TurnstileHandle>();
     render(<TurnstileWidget ref={ref} siteKey="0x4AAA" />);
 
-    await expect(ref.current!.getToken()).resolves.toBe("tok-tras-reintento");
+    await expect(getToken(ref)).resolves.toBe("tok-tras-reintento");
     expect(handled).toBe(true);
   });
 
@@ -70,7 +75,7 @@ describe("TurnstileWidget", () => {
     const ref = createRef<TurnstileHandle>();
     render(<TurnstileWidget ref={ref} siteKey="0x4AAA" />);
 
-    await expect(ref.current!.getToken()).resolves.toBeNull();
+    await expect(getToken(ref)).resolves.toBeNull();
   });
 
   it("un error que no se arregla reintentando (dominio no autorizado) da null", async () => {
@@ -79,7 +84,7 @@ describe("TurnstileWidget", () => {
     const ref = createRef<TurnstileHandle>();
     render(<TurnstileWidget ref={ref} siteKey="0x4AAA" />);
 
-    await expect(ref.current!.getToken()).resolves.toBeNull();
+    await expect(getToken(ref)).resolves.toBeNull();
   });
 
   it("tras tres errores seguidos se rinde y da null", async () => {
@@ -92,7 +97,7 @@ describe("TurnstileWidget", () => {
     const ref = createRef<TurnstileHandle>();
     render(<TurnstileWidget ref={ref} siteKey="0x4AAA" />);
 
-    await expect(ref.current!.getToken()).resolves.toBeNull();
+    await expect(getToken(ref)).resolves.toBeNull();
   });
 
   it("si Cloudflare no da token ni error a tiempo, se rinde con null y prepara un reto nuevo", async () => {
@@ -103,7 +108,7 @@ describe("TurnstileWidget", () => {
       const ref = createRef<TurnstileHandle>();
       render(<TurnstileWidget ref={ref} siteKey="0x4AAA" />);
 
-      const token = ref.current!.getToken();
+      const token = getToken(ref);
       await vi.advanceTimersByTimeAsync(TURNSTILE_TIMEOUT_MS);
 
       await expect(token).resolves.toBeNull();
@@ -119,7 +124,7 @@ describe("TurnstileWidget", () => {
     const ref = createRef<TurnstileHandle>();
     const { unmount } = render(<TurnstileWidget ref={ref} siteKey="0x4AAA" />);
 
-    const pending = ref.current!.getToken();
+    const pending = getToken(ref);
     await vi.waitFor(() => expect(api.execute).toHaveBeenCalledTimes(1));
     unmount();
 
@@ -137,8 +142,8 @@ describe("TurnstileWidget", () => {
     const ref = createRef<TurnstileHandle>();
     render(<TurnstileWidget ref={ref} siteKey="0x4AAA" />);
 
-    const p1 = ref.current!.getToken();
-    const p2 = ref.current!.getToken();
+    const p1 = getToken(ref);
+    const p2 = getToken(ref);
     await vi.waitFor(() => expect(api.execute).toHaveBeenCalledTimes(1));
 
     finish("tok-unico");
@@ -152,7 +157,7 @@ describe("TurnstileWidget", () => {
     try {
       const ref = createRef<TurnstileHandle>();
       render(<TurnstileWidget ref={ref} siteKey="0x4AAA" />);
-      const tokenPromise = ref.current!.getToken();
+      const tokenPromise = getToken(ref);
       await vi.advanceTimersByTimeAsync(TURNSTILE_LOAD_TIMEOUT_MS + 100);
       await expect(tokenPromise).resolves.toBeNull();
     } finally {
@@ -176,7 +181,7 @@ describe("TurnstileWidget", () => {
     const ref = createRef<TurnstileHandle>();
     const { unmount } = render(<TurnstileWidget ref={ref} siteKey="0x4AAA" />);
 
-    await expect(ref.current!.getToken()).resolves.toBeNull();
+    await expect(getToken(ref)).resolves.toBeNull();
     expect(() => unmount()).not.toThrow();
   });
 });

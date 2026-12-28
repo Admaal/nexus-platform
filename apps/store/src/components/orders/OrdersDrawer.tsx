@@ -1,13 +1,13 @@
 import { useRef } from "react";
 import type { OrderStep } from "@nexus/domain";
-import { OrderCard } from "./OrderCard";
+import { OrderCard, type ActionHandler } from "./OrderCard";
 import { useDrawerFocus, useEscapeToClose } from "../../hooks/useDrawer";
 import { Button } from "../ui/Button";
 import { PackageIcon } from "../ui/Icon";
 import type { Order } from "../../types";
 
-type OrderAction = (orderId: string) => Promise<{ error?: { message: string } | null } | void> | { error?: { message: string } | null } | void;
-type InvoiceAction = (order: Order) => Promise<{ error?: { message: string } | null } | void> | { error?: { message: string } | null } | void;
+type OrderAction = ActionHandler<[orderId: string]>;
+type InvoiceAction = ActionHandler<[order: Order]>;
 
 interface OrdersDrawerProps {
   isOpen: boolean;
@@ -42,7 +42,7 @@ export function OrdersDrawer({
 
   return (
     <>
-      {isOpen && <div className="overlay" onClick={onClose} />}
+      {isOpen && <div className="overlay" aria-hidden="true" onClick={onClose} />}
       <aside
         ref={drawerRef}
         tabIndex={-1}

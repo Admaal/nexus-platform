@@ -162,7 +162,7 @@ Deno.serve(async (req: Request) => {
     return json({ error: "INVALID_BODY" }, 400, corsOpts);
   }
   if (!rawText.ok) return json({ error: "PAYLOAD_TOO_LARGE" }, 413, corsOpts);
-  let rawBody: unknown = null;
+  let rawBody: unknown;
   try {
     rawBody = JSON.parse(rawText.text);
   } catch {

@@ -21,8 +21,8 @@ jobs:
       VITE_SUPABASE_URL: https://example.supabase.co
       VITE_SUPABASE_ANON_KEY: ci-placeholder
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 22
           cache: npm
@@ -42,8 +42,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v7
-      - uses: supabase/setup-cli@v3
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: supabase/setup-cli@689adcfb80d947100a1eab127289b97d1fb07b13 # v3
         with:
           version: 3.1.0
       - name: Arrancar Supabase local
@@ -120,13 +120,13 @@ jobs:
     env:
       ORDER_WORKER_SECRET: local-worker-secret
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 22
           cache: npm
       - run: npm ci
-      - uses: supabase/setup-cli@v3
+      - uses: supabase/setup-cli@689adcfb80d947100a1eab127289b97d1fb07b13 # v3
         with:
           version: 3.1.0
       - name: Arrancar Supabase local
@@ -137,7 +137,7 @@ jobs:
       - name: Servir Edge Functions
         run: |
           printf 'ORDER_WORKER_SECRET=local-worker-secret\nEMAIL_PROVIDER=log\nDEMO_TRUCK_ID=demo-truck-1\nFLEET_TRACKING_URL=http://localhost:5174\nPAYMENTS_FAKE=true\nSTRIPE_WEBHOOK_SECRET=whsec_local_test\nSTORE_URL=http://localhost:5173\nAGENT_FAKE=true\nTURNSTILE_SECRET_KEY=1x0000000000000000000000000000000AA\nAGENT_IP_SALT=ci-salt\n' > "$RUNNER_TEMP/fn.env"
-          nohup supabase functions serve --env-file "$RUNNER_TEMP/fn.env" --no-verify-jwt > "$RUNNER_TEMP/serve.log" 2>&1 &
+          nohup supabase functions serve --env-file "$RUNNER_TEMP/fn.env" > "$RUNNER_TEMP/serve.log" 2>&1 &
           for i in $(seq 1 60); do
             code=$(curl -s -o /dev/null -w '%{http_code}' -X POST "$SUPABASE_URL/functions/v1/order-worker" || true)
             [ "$code" = "401" ] && exit 0
@@ -150,7 +150,7 @@ jobs:
       - run: npx playwright install --with-deps chromium
       - name: E2E compra → factura → tracking
         run: npx playwright test
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: failure()
         with:
           name: playwright-report
