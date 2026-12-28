@@ -71,6 +71,8 @@ jobs:
             VALUES ('00000000-0000-4000-8000-000000000099', '00000000-0000-4000-8000-000000000098', 'cancel_order', 'awaiting_approval', 34999, now() + interval '15 minutes', now(), '00-0123456789abcdef0123456789abcdef-0123456789abcdef-01');
           "
           # Bajada en orden inverso comprobando cada estado tras su reversión.
+          run_sql supabase/rollbacks/20261228100000_db_hardening_4.down.sql
+          run_sql supabase/rollbacks/20261228100000_db_hardening_4.verify.sql
           run_sql supabase/rollbacks/20261225100000_db_hardening_3.down.sql
           run_sql supabase/rollbacks/20261225100000_db_hardening_3.verify.sql
           run_sql supabase/rollbacks/20261221160000_realtime_shipments.down.sql
@@ -92,6 +94,7 @@ jobs:
           run_sql supabase/rollbacks/20261213180000_stripe_payments.down.sql
           run_sql supabase/rollbacks/20261213180000_stripe_payments.verify.sql
           run_sql supabase/rollbacks/20261130230000_delivery_and_last_position.sql
+          run_sql supabase/rollbacks/20261130230000_delivery_and_last_position.verify.sql
           run_sql supabase/rollbacks/20261130220000_order_limits_and_retention.down.sql
           run_sql supabase/rollbacks/20261130220000_order_limits_and_retention.verify.sql
           run_sql supabase/rollbacks/20261130210000_private_telemetry.sql
@@ -111,6 +114,7 @@ jobs:
           run_sql supabase/migrations/20261221140000_db_hardening_2.sql
           run_sql supabase/migrations/20261221160000_realtime_shipments.sql
           run_sql supabase/migrations/20261225100000_db_hardening_3.sql
+          run_sql supabase/migrations/20261228100000_db_hardening_4.sql
           supabase test db
 
   e2e:

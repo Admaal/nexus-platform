@@ -10,6 +10,29 @@ BEGIN
      OR to_regclass('pgmq.idx_q_order_events_order_id') IS NOT NULL
      OR to_regclass('public.worker_heartbeat') IS NULL
      OR NOT EXISTS (
+       SELECT 1 FROM pg_policies
+        WHERE schemaname = 'public' AND tablename = 'worker_heartbeat'
+          AND policyname = 'deny_worker_heartbeat_access'
+     )
+     OR has_table_privilege('anon', 'public.orders', 'SELECT')
+     OR pg_get_functiondef('public.check_route_deviation()'::regprocedure) LIKE '%extensions.ST_%'
+     OR EXISTS (
+       SELECT 1 FROM pg_constraint
+        WHERE conname IN (
+          'telemetry_lat_check',
+          'telemetry_lon_check',
+          'agent_chats_turns_check',
+          'orders_redrive_count_check',
+          'payments_provider_ref_nonempty',
+          'stripe_events_event_id_nonempty'
+        )
+     )
+     OR EXISTS (
+       SELECT 1 FROM information_schema.columns
+        WHERE table_schema = 'public' AND table_name = 'invoice_purge_queue'
+          AND column_name IN ('attempts', 'next_retry_at')
+     )
+     OR NOT EXISTS (
        SELECT 1 FROM information_schema.columns
         WHERE table_schema = 'public' AND table_name = 'orders' AND column_name = 'quantity'
      )

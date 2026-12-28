@@ -24,10 +24,23 @@ export function classifyHttpStatus(status: number): ErrorClass {
   return status >= 500 || TRANSIENT_STATUSES.includes(status) ? 'transient' : 'permanent'
 }
 
+const DEFAULT_RETRY_BASE_SECONDS = 5
+const DEFAULT_RETRY_CAP_SECONDS = 300
+
+function positiveFinite(value: number, fallback: number): number {
+  return Number.isFinite(value) && value > 0 ? value : fallback
+}
+
 /** Backoff exponencial: base * 2^(intento-1), con tope. */
-export function retryDelaySeconds(attempt: number, baseSeconds = 5, capSeconds = 300): number {
-  const n = Math.max(1, Math.floor(attempt))
-  return Math.min(baseSeconds * 2 ** (n - 1), capSeconds)
+export function retryDelaySeconds(
+  attempt: number,
+  baseSeconds = DEFAULT_RETRY_BASE_SECONDS,
+  capSeconds = DEFAULT_RETRY_CAP_SECONDS,
+): number {
+  const safeAttempt = Number.isFinite(attempt) ? Math.max(1, Math.floor(attempt)) : 1
+  const safeBase = positiveFinite(baseSeconds, DEFAULT_RETRY_BASE_SECONDS)
+  const safeCap = positiveFinite(capSeconds, DEFAULT_RETRY_CAP_SECONDS)
+  return Math.min(safeBase * 2 ** (safeAttempt - 1), safeCap)
 }
 
 export function decideOnFailure({ readCount, maxAttempts, errorClass }: FailureContext): FailureDecision {

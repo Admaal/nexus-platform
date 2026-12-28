@@ -32,6 +32,13 @@ describe('addToCart', () => {
     expect(addToCart(full, keyboard)).toEqual(full)
   })
 
+  it('normaliza cantidades corruptas existentes al añadir una unidad más', () => {
+    expect(addToCart([{ ...keyboard, quantity: Number.NaN }], keyboard)).toEqual([{ ...keyboard, quantity: 1 }])
+    expect(addToCart([{ ...keyboard, quantity: 0 }], keyboard)).toEqual([{ ...keyboard, quantity: 1 }])
+    expect(addToCart([{ ...keyboard, quantity: -2 }], keyboard)).toEqual([{ ...keyboard, quantity: 1 }])
+    expect(addToCart([{ ...keyboard, quantity: 1.5 }], keyboard)).toEqual([{ ...keyboard, quantity: 1 }])
+  })
+
   it('no muta el carrito original', () => {
     const original = [{ ...keyboard, quantity: 1 }]
     addToCart(original, keyboard)
@@ -77,18 +84,26 @@ describe('removeFromCart', () => {
 })
 
 describe('totales', () => {
-  it('cuenta unidades, no líneas', () => {
+  it('cuenta unidades, no líneas, y rechaza cantidades no válidas', () => {
     expect(cartItemCount([{ quantity: 2 }, { quantity: 3 }])).toBe(5)
     expect(cartItemCount([])).toBe(0)
+    expect(() => cartItemCount([{ quantity: 0 }])).toThrow('INVALID_QUANTITY')
+    expect(() => cartItemCount([{ quantity: -1 }])).toThrow('INVALID_QUANTITY')
+    expect(() => cartItemCount([{ quantity: 1.5 }])).toThrow('INVALID_QUANTITY')
+    expect(() => cartItemCount([{ quantity: Number.NaN }])).toThrow('INVALID_QUANTITY')
   })
 
-  it('suma en céntimos sin errores de coma flotante', () => {
+  it('suma en céntimos sin errores de coma flotante y rechaza cantidades no válidas', () => {
     // 0.1 + 0.2 en flotante es 0.30000000000000004
     expect(cartTotalCents([{ price: 0.1, quantity: 1 }, { price: 0.2, quantity: 1 }])).toBe(30)
     expect(cartTotalCents([{ price: 189.5, quantity: 2 }, { price: 95, quantity: 1 }])).toBe(47400)
     // 1.005 * 100 en IEEE-754 es 100.49999999999999: debe redondear igual que toMinorUnits (101)
     expect(cartTotalCents([{ price: 1.005, quantity: 1 }])).toBe(101)
     expect(cartTotalCents([])).toBe(0)
+    expect(() => cartTotalCents([{ price: 10, quantity: 0 }])).toThrow('INVALID_QUANTITY')
+    expect(() => cartTotalCents([{ price: 10, quantity: -2 }])).toThrow('INVALID_QUANTITY')
+    expect(() => cartTotalCents([{ price: 10, quantity: 1.5 }])).toThrow('INVALID_QUANTITY')
+    expect(() => cartTotalCents([{ price: 10, quantity: Number.NaN }])).toThrow('INVALID_QUANTITY')
   })
 })
 

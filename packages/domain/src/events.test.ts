@@ -28,9 +28,17 @@ describe('retryDelaySeconds', () => {
     expect(retryDelaySeconds(6, 5, 100)).toBe(100)
   })
 
-  it('trata intentos menores que 1 como el primero', () => {
+  it('trata intentos menores que 1 o no finitos como el primero y sanea base/tope inválidos', () => {
     expect(retryDelaySeconds(0)).toBe(5)
     expect(retryDelaySeconds(-3)).toBe(5)
+    expect(retryDelaySeconds(Number.NaN)).toBe(5)
+    expect(retryDelaySeconds(Number.POSITIVE_INFINITY)).toBe(5)
+    expect(retryDelaySeconds(2, Number.NaN, 100)).toBe(10)
+    expect(retryDelaySeconds(2, 0, 100)).toBe(10)
+    expect(retryDelaySeconds(2, -5, 100)).toBe(10)
+    expect(retryDelaySeconds(20, 5, Number.NaN)).toBe(300)
+    expect(retryDelaySeconds(20, 5, 0)).toBe(300)
+    expect(retryDelaySeconds(20, 5, -10)).toBe(300)
   })
 })
 

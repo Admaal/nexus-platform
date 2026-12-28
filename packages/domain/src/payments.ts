@@ -6,6 +6,7 @@ export const PAYMENT_CURRENCY = 'eur'
 
 /** Estados del pedido desde los que ya se cobró: el mismo cobro es un duplicado y otro distinto sobra. */
 const PAID_STATUSES: readonly string[] = ['PENDING', 'PROCESSING', 'COMPLETED', 'FAILED']
+const REFUND_STATUSES: readonly string[] = ['REFUNDING', 'REFUNDED']
 
 export type PaymentDecision =
   | 'mark-paid'
@@ -32,14 +33,19 @@ export interface ReceivedPayment {
 
 /** Euros a céntimos. toFixed(6) absorbe el error binario (1.005 * 100 = 100.4999…). */
 export function toMinorUnits(amount: number): number {
-  if (!Number.isFinite(amount) || amount <= 0) throw new Error('INVALID_AMOUNT')
-  return Math.round(Number((amount * 100).toFixed(6)))
+  const minor = Math.round(Number((amount * 100).toFixed(6)))
+  if (!Number.isSafeInteger(minor) || minor <= 0) throw new Error('INVALID_AMOUNT')
+  return minor
 }
 
 export function decidePayment(order: PayableOrder, payment: ReceivedPayment): PaymentDecision {
   if (PAID_STATUSES.includes(order.status)) {
     const otherCharge = payment.providerRef !== undefined && payment.providerRef !== order.paidProviderRef
     return otherCharge ? 'already-paid' : 'duplicate'
+  }
+  if (REFUND_STATUSES.includes(order.status)) {
+    const sameCharge = payment.providerRef !== undefined && payment.providerRef === order.paidProviderRef
+    return sameCharge ? 'duplicate' : 'not-payable'
   }
   if (order.status !== 'AWAITING_PAYMENT') return 'not-payable'
   if (payment.currency.toLowerCase() !== PAYMENT_CURRENCY) return 'currency-mismatch'

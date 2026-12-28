@@ -100,7 +100,7 @@ RESET ROLE;
 -- [5]
 SELECT is(
   (SELECT refund_minor FROM public.agent_proposals WHERE id = (SELECT id FROM t_stale)),
-  34999,
+  34999::bigint,
   'y actualiza refund_minor al importe real cobrado'
 );
 -- [6]

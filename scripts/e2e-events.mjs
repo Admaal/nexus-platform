@@ -283,13 +283,8 @@ check(
 check((await queuedFor(toCancel.id)) === "REFUNDED", "el pedido cancelado queda REFUNDED");
 const { data: cancelledShipment } = await admin.from("shipments").select("status").eq("order_id", toCancel.id).single();
 check(cancelledShipment?.status === "CANCELLED", "su envío queda cancelado", cancelledShipment?.status);
-// Carrera worker/cancelación, sin depender de tiempos: con los pasos borrados, un order.created
-// que llega tarde (reintento o reenvío) no debe ejecutar ninguno sobre un pedido ya reembolsado.
-const { error: clearStepsError } = await admin.from("order_event_steps").delete().eq("order_id", toCancel.id);
-check(!clearStepsError, "se borran los pasos del pedido cancelado", clearStepsError?.message);
-const { error: lateEventError } = await admin.rpc("enqueue_order_event", { p_order_id: toCancel.id });
-check(!lateEventError, "se reencola su order.created", lateEventError?.message);
-await kickWorker();
+// Carrera worker/cancelación: el order.created encolado al pagar (antes de cancelar) convivía
+// en pgmq con refund.requested; al despertar el worker no debe haber ejecutado ningún paso.
 const { data: stepsAfterLate } = await admin.from("order_event_steps").select("step").eq("order_id", toCancel.id);
 check(
   (stepsAfterLate?.length ?? 0) === 0,
@@ -297,6 +292,12 @@ check(
   stepsAfterLate?.map((s) => s.step).join(","),
 );
 check((await queuedFor(toCancel.id)) === "REFUNDED", "y el pedido sigue REFUNDED");
+const { error: directEnqueueError } = await admin.rpc("enqueue_order_event", { p_order_id: toCancel.id });
+check(
+  directEnqueueError?.code === "42501",
+  "service_role ya no puede invocar enqueue_order_event directamente",
+  directEnqueueError?.code ?? "aceptada",
+);
 
 // Cobro huérfano: cancelar sin pagar y pagar después esa sesión.
 const orphan = await newOrder("Huerfano");

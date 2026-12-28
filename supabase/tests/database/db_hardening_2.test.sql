@@ -217,9 +217,9 @@ SELECT is(
         OR (tablename = 'refunds' AND policyname = 'refunds_select_own')
         OR (tablename = 'agent_proposals' AND policyname = 'agent_proposals_select_own')
       )
-      AND qual LIKE '%SELECT auth.uid()%'),
+      AND qual ~ 'SELECT (public\.)?active_user_id\(\)'),
   6,
-  'las 6 políticas RLS envuelven auth.uid() en (SELECT auth.uid()) (auth_rls_initplan)'
+  'las 6 políticas RLS envuelven active_user_id() en initplan (auth_rls_initplan)'
 );
 -- [18]
 SELECT pg_temp.as_user(:OP);

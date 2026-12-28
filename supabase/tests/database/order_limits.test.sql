@@ -135,11 +135,12 @@ SELECT lives_ok((SELECT q FROM t_sql WHERE k = 'uno'), 'otro destinatario sigue 
 RESET ROLE;
 DELETE FROM public.orders;
 
--- ===== global: 100 en 24 horas =====
+-- ===== global: 100 en 24 horas (pedidos pagados/procesados) =====
 SELECT pg_temp.seed('bbbbbbbb-0000-0000-0000-000000000002', 99, NULL, interval '1 hour');
 SELECT pg_temp.as_user('aaaaaaaa-0000-0000-0000-000000000001');
 SELECT lives_ok((SELECT q FROM t_sql WHERE k = 'uno'), 'el pedido 100 del dia se acepta');
 RESET ROLE;
+UPDATE public.orders SET status = 'COMPLETED' WHERE status = 'AWAITING_PAYMENT';
 SELECT pg_temp.as_user('cccccccc-0000-0000-0000-000000000003');
 SELECT throws_ok((SELECT q FROM t_sql WHERE k = 'victima'), 'PT429', 'RATE_LIMITED', 'el 101 del dia se rechaza');
 RESET ROLE;

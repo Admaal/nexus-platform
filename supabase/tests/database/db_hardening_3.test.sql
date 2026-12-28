@@ -136,9 +136,9 @@ SELECT ok(
     SELECT 1 FROM pg_policies
      WHERE schemaname = 'storage' AND tablename = 'objects'
        AND policyname = 'Leer facturas propias'
-       AND qual LIKE '%SELECT auth.uid()%'
+       AND qual ~ 'SELECT (public\.)?active_user_id\(\)'
   ),
-  'la política Leer facturas propias en storage.objects envuelve auth.uid() en (SELECT auth.uid())'
+  'la política Leer facturas propias en storage.objects envuelve active_user_id() en initplan'
 );
 
 -- ===== 4. DB-M2 & DB-B1: índices de retención y cola =====
