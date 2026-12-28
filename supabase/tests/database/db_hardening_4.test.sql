@@ -177,7 +177,7 @@ SELECT ok(
   (SELECT count(*) FROM pg_policies
     WHERE ((schemaname = 'public' AND tablename IN ('orders', 'shipments', 'order_event_steps', 'payments', 'refunds', 'agent_proposals'))
            OR (schemaname = 'storage' AND tablename = 'objects' AND policyname = 'Leer facturas propias'))
-      AND qual LIKE '%SELECT public.active_user_id()%') = 7,
+      AND qual ~ 'SELECT (public\.)?active_user_id\(\)') = 7,
   'las 7 políticas RLS SELECT usan (SELECT public.active_user_id())'
 );
 

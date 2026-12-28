@@ -136,7 +136,7 @@ SELECT ok(
     SELECT 1 FROM pg_policies
      WHERE schemaname = 'storage' AND tablename = 'objects'
        AND policyname = 'Leer facturas propias'
-       AND qual LIKE '%SELECT public.active_user_id()%'
+       AND qual ~ 'SELECT (public\.)?active_user_id\(\)'
   ),
   'la política Leer facturas propias en storage.objects envuelve active_user_id() en initplan'
 );

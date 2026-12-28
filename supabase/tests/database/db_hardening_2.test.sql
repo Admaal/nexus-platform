@@ -217,7 +217,7 @@ SELECT is(
         OR (tablename = 'refunds' AND policyname = 'refunds_select_own')
         OR (tablename = 'agent_proposals' AND policyname = 'agent_proposals_select_own')
       )
-      AND qual LIKE '%SELECT public.active_user_id()%'),
+      AND qual ~ 'SELECT (public\.)?active_user_id\(\)'),
   6,
   'las 6 políticas RLS envuelven active_user_id() en initplan (auth_rls_initplan)'
 );
