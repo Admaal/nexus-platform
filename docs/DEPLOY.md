@@ -6,13 +6,18 @@ Sustituye `<project-ref>` por el identificador de tu proyecto Supabase.
 ## 1. Supabase
 
 ```bash
+# Enlaza el proyecto una vez (el script comprueba .supabase/project-ref antes de db push)
+npx supabase@3.1.0 link --project-ref <project-ref>
+
 # Secrets de las Edge Functions, despliegue de funciones y migraciones
-PROJECT_REF=<project-ref> ORDER_WORKER_SECRET=... SENDER_EMAIL=... BREVO_API_KEY=... \
-  FLEET_TRACKING_URL=https://tu-fleet.vercel.app DEMO_TRUCK_ID=... \
+# EMAIL_PROVIDER=log es el valor por defecto; BREVO_API_KEY y SENDER_EMAIL solo se exigen con EMAIL_PROVIDER=brevo.
+PROJECT_REF=<project-ref> ORDER_WORKER_SECRET=... AGENT_IP_SALT=... TELEMETRY_IP_SALT=... \
+  STORE_URL=https://tu-tienda.vercel.app FLEET_TRACKING_URL=https://tu-fleet.vercel.app \
+  ALLOWED_ORIGINS=https://tu-tienda.vercel.app,https://tu-fleet.vercel.app DEMO_TRUCK_ID=... \
   bash scripts/setup-supabase-secrets.sh
 ```
 
-(En PowerShell: `scripts/setup-supabase-secrets.ps1` con los mismos valores como parámetros.)
+(En PowerShell: `scripts/setup-supabase-secrets.ps1 -ProjectRef <project-ref> -EnvFile .env.secrets.local` o leyendo las mismas variables desde `$env:...`; nunca se pasan secretos como parámetros CLI.)
 
 El script ejecuta `supabase secrets set`, despliega las Edge Functions (`order-worker`, `telemetry-ingest`, `stripe-webhook` con `--no-verify-jwt`; `create-checkout` y `support-agent` con JWT) y aplica las migraciones con `supabase db push --linked`.
 

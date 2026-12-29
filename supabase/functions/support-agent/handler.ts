@@ -41,7 +41,7 @@ export interface HandlerDeps {
   /** Variante en streaming (SSE) con cancelación por cliente. */
   runStreamTurn?(messages: AgentMessage[], chatId: string, hooks: StreamTurnHooks): Promise<AgentTurn>;
   /** Envío de trazas tras responder (EdgeRuntime.waitUntil). Un fallo aquí nunca rompe la respuesta. */
-  afterResponse?(): void;
+  afterResponse?: (() => void) | undefined;
   audit(row: AuditRow): Promise<void>;
   log(level: "info" | "warn" | "error", msg: string, fields?: Record<string, unknown>): void;
   model: string;

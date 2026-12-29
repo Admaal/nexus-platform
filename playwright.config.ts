@@ -16,6 +16,7 @@ const fleetEnv = {
   VITE_SUPABASE_ANON_KEY: anonKey,
   VITE_TELEMETRY_INGEST_URL: `${supabaseUrl}/functions/v1/telemetry-ingest`,
   VITE_TRUCK_ID: 'demo-truck-1',
+  VITE_STORE_URL: 'http://localhost:5173',
 }
 
 export default defineConfig({

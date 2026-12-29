@@ -29,9 +29,9 @@ interface Row {
   id: string;
   critical: boolean;
   outcome: "pass" | "fail" | "busy";
-  model?: string;
+  model?: string | undefined;
   failures: string[];
-  reply?: string;
+  reply?: string | undefined;
   tools?: string[];
 }
 

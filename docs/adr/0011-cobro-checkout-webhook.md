@@ -35,3 +35,9 @@ Hasta ahora `place_order` encolaba `order.created` al instante: se facturaba, se
 - **Confirmar el pago desde la URL de retorno (`?paid=`):** cualquiera puede escribir esa URL. Solo sirve para abrir la lista de pedidos.
 - **Deduplicar en memoria o con caché en la función:** las Edge Functions no comparten estado entre instancias ni entre arranques.
 - **Payment Element embebido:** daría más control de la interfaz, pero añade más código cliente sin cambiar la parte que interesa aquí.
+
+## Enmienda (2026-12)
+
+- Un cron (`expire_unpaid_orders`) cancela automáticamente los pedidos abandonados en `AWAITING_PAYMENT` tras 2 h y esos pedidos no consumen el cupo global diario del ADR 0009.
+- En CI, `npm run build:store` y `npm run build:fleet` corren antes de `npm test` para que `noStripeSecrets.test.ts` inspeccione también el bundle generado.
+- Reenvíos del mismo `provider_ref` cuando el pedido ya está en `REFUNDING`/`REFUNDED` se clasifican como `duplicate` tanto en el dominio (`decidePayment`) como en `confirm_order_payment`.

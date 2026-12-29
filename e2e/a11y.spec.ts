@@ -51,9 +51,20 @@ test.describe('accesibilidad (axe, WCAG 2.1 A/AA)', () => {
   })
 
   test('fleet: seguimiento de cliente', async ({ page }) => {
-    await page.goto('/')
     await page.goto('http://localhost:5174/?tracking_id=00000000-0000-4000-8000-000000000001')
     await expect(page.getByText('Rastreo de Envío')).toBeVisible()
+    expect(await violations(page)).toEqual([])
+  })
+
+  test('fleet: seguimiento con tracking_id inválido', async ({ page }) => {
+    await page.goto('http://localhost:5174/?tracking_id=invalido')
+    await expect(page.getByRole('heading', { name: 'Enlace de seguimiento no válido' })).toBeVisible()
+    expect(await violations(page)).toEqual([])
+  })
+
+  test('fleet: aprobaciones (inicio de sesión)', async ({ page }) => {
+    await page.goto('http://localhost:5174/aprobaciones')
+    await expect(page.getByLabel('Correo')).toBeVisible()
     expect(await violations(page)).toEqual([])
   })
 

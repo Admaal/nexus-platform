@@ -22,7 +22,7 @@ export function parentContextFromTraceparent(traceparent: unknown): Context {
 
 export interface WorkerTracer {
   withRefundSpan<T>(
-    meta: { traceparent?: string; refundId?: string; orderRef: string; attempt: number },
+    meta: { traceparent?: string | undefined; refundId?: string | undefined; orderRef: string; attempt: number },
     fn: (ctx: Context) => Promise<T>,
   ): Promise<T>;
   withStripeRefundSpan<T>(

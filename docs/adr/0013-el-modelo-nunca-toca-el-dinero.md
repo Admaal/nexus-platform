@@ -49,3 +49,8 @@ La demo es pública y usa el nivel gratuito de Gemini, así que también hay que
   - sin streaming: la respuesta llega entera;
   - el historial vive en el navegador y se pierde al recargar (la auditoría sí queda en el servidor);
   - el tope global puede agotarlo una sola persona con muchas sesiones anónimas, igual que los límites de pedidos del [ADR 0009](0009-limites-y-retencion.md).
+
+## Enmienda (2026-12)
+
+- La respuesta del asistente pasó a **streaming SSE** (`streamText`, con `nexus.agent.ttft_ms` trazado en Langfuse).
+- Primario y respaldo comparten un presupuesto de tiempo total (~30 s) por turno, y las excepciones de herramientas devuelven un código opaco al modelo sin exponer mensajes crudos de Postgres.

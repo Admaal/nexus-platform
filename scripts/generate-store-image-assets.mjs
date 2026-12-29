@@ -35,7 +35,9 @@ function transformedUrl(source, width, format, quality) {
 }
 
 async function downloadAsset(source, destination, width, format, quality) {
-  const response = await fetch(transformedUrl(source, width, format, quality));
+  const response = await fetch(transformedUrl(source, width, format, quality), {
+    signal: AbortSignal.timeout(15_000),
+  });
   if (!response.ok) {
     throw new Error(`No se pudo descargar ${source}: ${response.status}`);
   }

@@ -24,7 +24,7 @@ export interface OrderRecord {
   customer_name: string | null;
   customer_email: string;
   shipping_address: string | null;
-  created_at?: string | null;
+  created_at?: string | null | undefined;
 }
 
 export const orderRecordSchema = z.object({

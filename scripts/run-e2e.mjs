@@ -23,11 +23,19 @@ if (!env.ANON_KEY || !env.SERVICE_ROLE_KEY) {
 }
 env.ORDER_WORKER_SECRET ??= "local-worker-secret";
 
+let probeError = "";
 const probe = await fetch(`${env.SUPABASE_URL ?? "http://127.0.0.1:54321"}/functions/v1/order-worker`, {
   method: "POST",
-}).catch(() => null);
+  signal: AbortSignal.timeout(10_000),
+}).catch((err) => {
+  probeError = err instanceof Error ? err.message : String(err);
+  return null;
+});
 if (!probe || probe.status !== 401) {
-  console.error("order-worker no responde: ejecuta `supabase functions serve --env-file ...` (ver cabecera).");
+  const detail = probe ? `HTTP ${probe.status}` : probeError || "sin respuesta";
+  console.error(
+    `order-worker no responde como se esperaba (${detail}): ejecuta \`supabase functions serve --env-file ...\` (ver cabecera).`,
+  );
   process.exit(1);
 }
 

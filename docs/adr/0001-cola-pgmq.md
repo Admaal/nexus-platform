@@ -20,3 +20,7 @@ Se usa pgmq, la cola sobre Postgres que incluye Supabase. Hay dos colas: order_e
 ## Alternativas descartadas
 
 Google Pub/Sub: más realista a escala, pero exige proyecto GCP, IAM y un endpoint push autenticado. Se descarta para la demo; la migración es directa. Supabase Realtime como cola: no garantiza entrega ni reintentos.
+
+## Enmienda (2026-12)
+
+El `visibility timeout` de lectura de `order_events` se elevó de 60 s a 120 s para cubrir con margen la generación de factura, envío de correo y reembolsos en Stripe sin reentregas prematuras.
