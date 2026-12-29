@@ -86,4 +86,30 @@ describe("useSupabaseRealtime", () => {
     rerender({ id: null, enabled: false });
     expect(channelSpy).not.toHaveBeenCalled();
   });
+
+  it("FLEET-M4: expone connectionState y respeta preserveLive en showPosition sin sobrescribir posición en vivo", () => {
+    const addLog = vi.fn();
+    const { result } = renderHook(() => useSupabaseRealtime(addLog, "truck-live"));
+
+    act(() => {
+      subscribeStatusCb?.("SUBSCRIBED");
+    });
+    expect(result.current.connectionState).toBe("connected");
+
+    act(() => {
+      broadcastCb?.({ payload: { truck_id: "truck-live", lat: 38.0, lon: -3.9, is_deviated: false } });
+    });
+    expect(result.current.truckPosition).toEqual([38.0, -3.9]);
+
+    // Una lectura retrasada con preserveLive no debe retroceder el marcador.
+    act(() => {
+      result.current.showPosition({ lat: 39.8, lon: -4.0 }, { preserveLive: true });
+    });
+    expect(result.current.truckPosition).toEqual([38.0, -3.9]);
+
+    act(() => {
+      subscribeStatusCb?.("CHANNEL_ERROR", new Error("lost"));
+    });
+    expect(result.current.connectionState).toBe("error");
+  });
 });

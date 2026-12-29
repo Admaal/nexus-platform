@@ -20,21 +20,22 @@ function App() {
   const [sidebarOpen, setSidebarOpen] = useState(false);
 
   const urlParams = new URLSearchParams(window.location.search);
-  const rawTrackingId = urlParams.get("tracking_id");
-  const hasTrackingParam = rawTrackingId !== null && rawTrackingId !== "";
-  const invalidTrackingId = hasTrackingParam && !isUuid(rawTrackingId);
-  const trackingId = hasTrackingParam && !invalidTrackingId ? rawTrackingId : null;
+  const hasTrackingParam = urlParams.has("tracking_id");
+  const normalizedTrackingId = urlParams.get("tracking_id")?.trim().toLowerCase() ?? "";
+  const invalidTrackingId = hasTrackingParam && !isUuid(normalizedTrackingId);
+  const trackingId = hasTrackingParam && !invalidTrackingId ? normalizedTrackingId : null;
 
   const shipment = useShipmentStatus(trackingId);
   const shipmentStatus = shipment.status;
+  const isTerminalShipment = shipmentStatus === "DELIVERED" || shipmentStatus === "CANCELLED";
 
   const addLog = useCallback((msg: string, type: LogType = "info") => {
     const time = new Date().toLocaleTimeString();
     setAlertsLog((prev) => [{ id: ++logIdCounter, time, msg, type }, ...prev.slice(0, MAX_LOG_ENTRIES - 1)]);
   }, []);
 
-  const { truckPosition, lastPosition, isDeviated, showPosition, resetPosition, resetDeviation } =
-    useSupabaseRealtime(addLog, trackingId, !invalidTrackingId);
+  const { truckPosition, lastPosition, isDeviated, connectionState, showPosition, resetPosition, resetDeviation } =
+    useSupabaseRealtime(addLog, trackingId, !invalidTrackingId && !isTerminalShipment);
 
   const { isSimulating, isFinished, hasStarted, startSimulation, toggleSimulation, stopSimulation } =
     useSimulation(addLog, trackingId);
@@ -45,7 +46,17 @@ function App() {
     showPosition,
   });
 
-  const progress = trackingProgress(shipmentStatus, { isSimulating, isFinished });
+  const progress = trackingProgress(shipmentStatus, { isSimulating, isFinished }, shipment.kind);
+
+  useEffect(() => {
+    if (invalidTrackingId) {
+      document.title = "Enlace no válido | Nexus Flota";
+    } else if (trackingId !== null) {
+      document.title = `Seguimiento #${orderRef(trackingId)} | Nexus Flota`;
+    } else {
+      document.title = "Panel de flota | Nexus Flota";
+    }
+  }, [invalidTrackingId, trackingId]);
 
   const handleToggle = useCallback(() => {
     if (!isSimulating && !hasStarted) {
@@ -134,11 +145,11 @@ function App() {
       <main className="main-content" inert={sidebarOpen && !isCustomerMode}>
         {/* 3. MODO CLIENTE: Enlace inválido o tarjeta de seguimiento de solo lectura */}
         {invalidTrackingId && (
-          <section className="tracking-card" aria-labelledby="tracking-title" role="alert">
+          <section className="tracking-card" aria-labelledby="tracking-title">
             <h1 className="tracking-card__title" id="tracking-title">
               <PackageIcon className="icon--inline" /> Enlace de seguimiento no válido
             </h1>
-            <p className="tracking-card__shipment">
+            <p className="tracking-card__shipment" role="alert">
               El identificador del pedido no tiene un formato válido. Comprueba el enlace desde tus pedidos.
             </p>
             <a className="tracking-card__link" href={env.STORE_URL}>
@@ -164,6 +175,11 @@ function App() {
             <div className={`tracking-card__status tracking-card__status--${progress.tone}`} role="status" aria-live="polite">
               <span className="tracking-card__label">{progress.label}</span>
             </div>
+            {!isTerminalShipment && connectionState === "error" && (
+              <p className="tracking-card__realtime-warn" role="status">
+                Conexión en tiempo real interrumpida. Los cambios pueden tardar unos segundos.
+              </p>
+            )}
             <a className="tracking-card__link" href={env.STORE_URL}>
               Volver a la tienda
             </a>

@@ -277,4 +277,63 @@ describe("useSimulation: un solo bucle de envío", () => {
     act(() => void result.current.stopSimulation());
     expect(result.current.hasStarted).toBe(false);
   });
+
+  it("FLEET-A2: si el último punto agota los 3 reintentos, NO marca isFinished y conserva el punto pendiente", async () => {
+    respond = () => new Response("error", { status: 503 });
+    const { result } = setup();
+    const lastIndex = route.length - 1;
+
+    act(() => void result.current.startSimulation(lastIndex));
+    await advance(10_000);
+
+    expect(result.current.isFinished).toBe(false);
+    expect(result.current.isSimulating).toBe(false);
+    expect(result.current.resumeIndex).toBe(lastIndex);
+    expect(sent).toEqual([route[lastIndex], route[lastIndex], route[lastIndex]]);
+  });
+
+  it("FLEET-M1: en pause -> resume -> stop aborta también la petición previa en vuelo sin emitir falso error", async () => {
+    let firstAborted = false;
+    vi.stubGlobal("fetch", (_url: string, init: RequestInit) => {
+      const { location } = JSON.parse(String(init.body)) as { location: { lat: number; lon: number } };
+      sent.push([location.lat, location.lon]);
+      return new Promise<Response>((_resolve, reject) => {
+        init.signal?.addEventListener("abort", () => {
+          firstAborted = true;
+          reject(new DOMException("Aborted", "AbortError"));
+        });
+      });
+    });
+
+    const addLog = vi.fn();
+    const { result } = renderHook(() => useSimulation(addLog, null));
+    act(() => void result.current.toggleSimulation());
+    await advance(100);
+    act(() => void result.current.toggleSimulation()); // pause
+    act(() => void result.current.toggleSimulation()); // resume (esperando sendingRef)
+    act(() => void result.current.stopSimulation()); // stop
+
+    expect(firstAborted).toBe(true);
+    await advance(500);
+    expect(addLog).not.toHaveBeenCalledWith(expect.stringMatching(/Error de red tras 3 intentos/), "warning");
+  });
+
+  it("FLEET-M2: respeta Retry-After en HTTP 429 en lugar de reintentar al segundo", async () => {
+    let first = true;
+    respond = () => {
+      if (first) {
+        first = false;
+        return new Response("Too Many Requests", { status: 429, headers: { "Retry-After": "8" } });
+      }
+      return new Response("{}", { status: 200 });
+    };
+    const { result } = setup();
+
+    act(() => void result.current.startSimulation(0));
+    await advance(3000);
+    expect(sent).toEqual([route[0]]);
+
+    await advance(5500);
+    expect(sent.slice(0, 2)).toEqual([route[0], route[0]]);
+  });
 });

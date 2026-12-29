@@ -95,5 +95,6 @@ describe("cabeceras de seguridad de fleet", () => {
     // CARTO y OSM identifican el origen por el Referer: no usar no-referrer.
     expect(headers.get("Referrer-Policy")).toBe("strict-origin-when-cross-origin");
     expect(headers.get("Permissions-Policy")).toBe("camera=(), microphone=(), geolocation=()");
+    expect(headers.get("Cross-Origin-Opener-Policy")).toBe("same-origin");
   });
 });

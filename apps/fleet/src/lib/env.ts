@@ -23,6 +23,7 @@ export interface FleetEnv {
   CARTO_API_KEY: string | undefined;
   TRUCK_ID: string | undefined;
   STORE_URL: string;
+  RAW_STORE_URL?: string | undefined;
 }
 
 export const env: FleetEnv = {
@@ -32,6 +33,7 @@ export const env: FleetEnv = {
   CARTO_API_KEY: import.meta.env.VITE_CARTO_API_KEY?.trim(),
   TRUCK_ID: import.meta.env.VITE_TRUCK_ID?.trim(),
   STORE_URL: parseStoreUrl(import.meta.env.VITE_STORE_URL),
+  RAW_STORE_URL: import.meta.env.VITE_STORE_URL?.trim(),
 };
 
 const VAR_NAMES = {
@@ -61,6 +63,13 @@ export function validateEnv(source: FleetEnv = env): void {
     } else if (URL_KEYS.has(key) && !isHttpUrl(raw)) {
       issues.push(`${VAR_NAMES[key]} (debe ser una URL http/https válida)`);
     }
+  }
+
+  const storeRaw = source.RAW_STORE_URL?.trim() ?? "";
+  if (storeRaw && !isHttpUrl(storeRaw)) {
+    issues.push("VITE_STORE_URL (debe ser una URL http/https válida)");
+  } else if (!source.STORE_URL?.trim() || !isHttpUrl(source.STORE_URL.trim())) {
+    issues.push("VITE_STORE_URL (debe ser una URL http/https válida)");
   }
 
   if (issues.length === 0) return;

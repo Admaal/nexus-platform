@@ -6,20 +6,28 @@ export function MapResizer() {
   const map = useMap();
 
   useEffect(() => {
-    const invalidate = () => map.invalidateSize();
-    const raf = requestAnimationFrame(invalidate);
+    let rafId = 0;
+    const scheduleInvalidate = () => {
+      if (rafId !== 0) return;
+      rafId = requestAnimationFrame(() => {
+        rafId = 0;
+        map.invalidateSize();
+      });
+    };
+
+    scheduleInvalidate();
     const container = map.getContainer();
     const observer =
       typeof ResizeObserver !== "undefined" && container
-        ? new ResizeObserver(invalidate)
+        ? new ResizeObserver(scheduleInvalidate)
         : null;
     if (observer && container) observer.observe(container);
-    window.addEventListener("resize", invalidate);
+    window.addEventListener("resize", scheduleInvalidate);
 
     return () => {
-      cancelAnimationFrame(raf);
+      if (rafId !== 0) cancelAnimationFrame(rafId);
       observer?.disconnect();
-      window.removeEventListener("resize", invalidate);
+      window.removeEventListener("resize", scheduleInvalidate);
     };
   }, [map]);
 

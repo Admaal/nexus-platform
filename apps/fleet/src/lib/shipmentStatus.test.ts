@@ -28,4 +28,10 @@ describe("trackingProgress con el pedido cancelado", () => {
       tone: "waiting",
     });
   });
+
+  it("FLEET-M5: not-found, error y FAILED muestran mensajes coherentes en lugar de Preparando ruta...", () => {
+    expect(trackingProgress(null, { isSimulating: false, isFinished: false }, "not-found").label).not.toBe("Preparando ruta...");
+    expect(trackingProgress(null, { isSimulating: false, isFinished: false }, "error").label).not.toBe("Preparando ruta...");
+    expect(trackingProgress("FAILED", { isSimulating: false, isFinished: false }, "ready").label).not.toBe("Preparando ruta...");
+  });
 });

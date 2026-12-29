@@ -24,5 +24,6 @@ describe("env (fleet)", () => {
     expect(() => validateEnv({ ...valid, SUPABASE_URL: "ftp://bad.test" })).toThrow(ConfigError);
     expect(() => validateEnv({ ...valid, TELEMETRY_INGEST_URL: "not-a-url" })).toThrow(ConfigError);
     expect(() => validateEnv({ ...valid, SUPABASE_ANON_KEY: "   " })).toThrow(ConfigError);
+    expect(() => validateEnv({ ...valid, STORE_URL: "javascript:alert(1)" })).toThrow(ConfigError);
   });
 });
