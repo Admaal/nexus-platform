@@ -4,6 +4,9 @@
   "version": "1.0.0",
   "type": "module",
   "description": "Tokens de diseño, iconos y estilos base compartidos por store y fleet",
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  },
   "exports": {
     "./tokens.css": "./tokens.css",
     "./base.css": "./base.css",

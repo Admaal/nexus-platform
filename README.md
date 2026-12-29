@@ -62,7 +62,7 @@ sequenceDiagram
   H->>DB: confirm_order_payment(event_id, importe)
   Note over DB: Una transacción: descarta event_id repetidos, comprueba el importe,<br/>pasa a PENDING y encola order.created
   DB-)W: pg_net avisa (y pg_cron barre cada minuto)
-  W->>DB: worker_read_events (visibility timeout 60 s)
+  W->>DB: worker_read_events (visibility timeout 120 s)
   loop pasos pendientes: invoice, email, shipment
     W->>X: ejecuta el paso
     W->>DB: registra (order_id, step)
@@ -210,8 +210,9 @@ npx supabase start -x studio,imgproxy,mailpit,logflare,vector,edge-runtime,postg
 npx supabase status -o env        # URL y claves locales
 
 # 2. Edge Functions (worker, telemetría, cobro y asistente), sin correos reales, con el cobro y el asistente en modo fake (`PAYMENTS_FAKE=true`, `AGENT_FAKE=true`)
+# supabase/config.toml fija verify_jwt por función (activo en create-checkout y support-agent).
 cp supabase/.env.local.example supabase/.env.local
-npx supabase functions serve --env-file supabase/.env.local --no-verify-jwt
+npx supabase functions serve --env-file supabase/.env.local
 
 # 3. Variables de las apps: usa la URL y ANON_KEY del paso 1
 cp apps/store/.env.example apps/store/.env
@@ -237,7 +238,7 @@ curl -X POST http://127.0.0.1:54321/functions/v1/order-worker -H "X-API-Key: loc
 | `npm run test:db` | pgTAP: RLS, permisos, Storage, cobro e idempotencia del webhook, cancelación y reembolso, propuestas, propagación `traceparent`, aprobación por operador, chats, cuotas por IP y retención del asistente, cola, DLQ, redrive, límites, retención y privacidad de la telemetría |
 | `node scripts/e2e-events.mjs` | Integración del cobro (firma del webhook, reenvíos, pedido ajeno), de la cancelación (doble pulsación, pedido ajeno, reembolso y cobro huérfano) y del worker: cola, pasos, idempotencia, factura firmada, telemetría y su canal en vivo, límite de pedidos y purga |
 | `npm run test:e2e` | Playwright: compra → factura → seguimiento, compra → cancelar → reembolsado, asistente → propuesta → nuevo chat → volver → confirmar → reembolsado, más de 200 € → operador aprueba en `/aprobaciones` → reembolsado, y auditoría axe WCAG 2.1 AA |
-| `npm run evals:agent` | Evals del asistente contra Gemini real: 15 casos de un turno + 3 conversaciones multi-turno encadenadas (2–3 turnos) con pedidos inventados (dónde está, cancelar, aprobación de operador, pedido ajeno, inyecciones simples y diferidas, importes inventados, idioma). Los casos críticos no pueden fallar y el resto necesita un 85 %. Necesita `GOOGLE_GENERATIVE_AI_API_KEY` |
+| `npm run evals:agent` | Evals del asistente contra Gemini real: 17 casos de un turno + 3 conversaciones multi-turno encadenadas (2–3 turnos) con pedidos inventados (dónde está, cancelar, aprobación de operador, pedido ajeno, inyecciones simples, prefill y diferidas, importes inventados, idioma). Los casos críticos no pueden fallar y el resto necesita un 85 %. Necesita `GOOGLE_GENERATIVE_AI_API_KEY` |
 
 El CI corre todo lo anterior salvo las evals, más lint y builds, en tres jobs (`gates`, `db-tests`, `e2e`) y un job agregador, `Gate obligatorio`.
 

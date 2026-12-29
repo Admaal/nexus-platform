@@ -43,3 +43,8 @@ La auditoría (`agent_turns`) guarda lo que escribe cada persona y no caducaba.
 - Se pierde:
   - el historial al recargar;
   - la auditoría a los 30 días. Las evals de la fase 4 usarán casos propios, no esa auditoría.
+
+## Enmienda (2026-12)
+
+- `purge_agent_data()` conserva las propuestas en estado `awaiting_approval` para no descartar reembolsos pendientes de decisión de un operador.
+- En producción, `create-checkout` y `telemetry-ingest` también exigen `AGENT_IP_SALT` / `TELEMETRY_IP_SALT` (fail-closed `503`) para evitar hashes reversibles sin sal.

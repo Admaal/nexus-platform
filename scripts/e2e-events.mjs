@@ -12,7 +12,7 @@
 import { createHmac } from "node:crypto";
 import { createClient } from "@supabase/supabase-js";
 
-const API = process.env.LOCAL_API_URL ?? "http://127.0.0.1:54321";
+const API = process.env.SUPABASE_URL ?? process.env.LOCAL_API_URL ?? "http://127.0.0.1:54321";
 const {
   ANON_KEY,
   SERVICE_ROLE_KEY,
@@ -34,12 +34,17 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const user = createClient(API, ANON_KEY);
 const admin = createClient(API, SERVICE_ROLE_KEY);
 
-const kickWorker = () =>
-  fetch(`${API}/functions/v1/order-worker`, {
+const kickWorker = async () => {
+  const res = await fetch(`${API}/functions/v1/order-worker`, {
     method: "POST",
     headers: { "X-API-Key": ORDER_WORKER_SECRET, "Content-Type": "application/json" },
     body: "{}",
-  }).then((r) => r.json());
+  });
+  if (!res.ok) {
+    throw new Error(`order-worker devolvió HTTP ${res.status}: ${await res.text()}`);
+  }
+  return res.json();
+};
 
 async function waitForStatus(orderId, status, timeoutMs = 20_000) {
   const until = Date.now() + timeoutMs;
@@ -338,12 +343,22 @@ check((await post({ truck_id: "demo-truck-1", location: { lat: 39.86, lon: -4.02
 const listed = await createClient(API, ANON_KEY).from("telemetry").select("truck_id");
 check(listed.error?.code === "42501", "anon no puede listar telemetry", listed.error?.message ?? `${listed.data?.length} filas`);
 
-async function join(truckId) {
+async function join(truckId, timeoutMs = 15_000) {
   const channel = createClient(API, ANON_KEY).channel(`telemetry:${truckId}`, { config: { private: true } });
   const received = [];
   channel.on("broadcast", { event: "position" }, ({ payload }) => received.push(payload));
   const status = await new Promise((resolve) => {
-    channel.subscribe((s) => s !== "CLOSED" && resolve(s));
+    let settled = false;
+    const finish = (s) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(s);
+    };
+    const timer = setTimeout(() => finish("TIMED_OUT"), timeoutMs);
+    channel.subscribe((s) => {
+      if (s !== "CLOSED") finish(s);
+    });
   });
   return { channel, received, status };
 }
@@ -384,9 +399,15 @@ check(
   "un cliente no puede publicar posiciones en el canal",
 );
 
+// El límite por defecto es 60/min por ventana fija de minuto: 125 peticiones en ráfagas paralelas
+// garantizan >60 en al menos una ventana aunque el test cruce el segundo :00.
 let limited = false;
-for (let i = 0; i < 70 && !limited; i++) {
-  limited = (await post({ truck_id: orderId, location: { lat: 39.86, lon: -4.02 } })).status === 429;
+for (let sent = 0; sent < 125 && !limited; sent += 15) {
+  const batch = Math.min(15, 125 - sent);
+  const responses = await Promise.all(
+    Array.from({ length: batch }, () => post({ truck_id: orderId, location: { lat: 39.86, lon: -4.02 } })),
+  );
+  limited = responses.some((r) => r.status === 429);
 }
 check(limited, "rate limit devuelve 429 al superar el límite");
 

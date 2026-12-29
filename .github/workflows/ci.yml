@@ -28,6 +28,10 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run lint
+      - name: Sincronía de versiones Deno y cobertura de rollbacks
+        run: |
+          node scripts/check-deno-versions.mjs
+          node scripts/check-rollbacks.mjs
       - run: npm run typecheck
       - name: Builds
         run: |
@@ -55,7 +59,8 @@ jobs:
         run: |
           DB_URL=$(supabase status -o env | grep '^DB_URL=' | cut -d'"' -f2)
           run_sql() { psql "$DB_URL" -v ON_ERROR_STOP=1 -q -f "$1"; }
-          # Semilla en estados nuevos (REFUNDING + envío CANCELLED + pago + reembolso + propuesta awaiting_approval con traceparent) para probar los rollbacks sobre filas reales.
+          # Semilla en estados nuevos (REFUNDING + envío CANCELLED + pago + evento Stripe + reembolso +
+          # chat/turno/propuesta del asistente + cola de purga de factura) para probar los rollbacks sobre filas reales.
           psql "$DB_URL" -v ON_ERROR_STOP=1 -q -c "
             INSERT INTO auth.users (id, instance_id, aud, role, email, raw_app_meta_data)
             VALUES ('00000000-0000-4000-8000-000000000098', '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated', 'rollback-ci@example.com', '{}')
@@ -63,12 +68,20 @@ jobs:
             INSERT INTO public.orders (id, user_id, customer_email, status, customer_name, total)
             VALUES ('00000000-0000-4000-8000-000000000099', '00000000-0000-4000-8000-000000000098', 'rollback-ci@example.com', 'REFUNDING', 'Rollback CI', 349.99);
             UPDATE public.shipments SET status = 'CANCELLED' WHERE order_id = '00000000-0000-4000-8000-000000000099';
+            INSERT INTO public.stripe_events (event_id, type, order_id)
+            VALUES ('evt_rollback_ci', 'checkout.session.completed', '00000000-0000-4000-8000-000000000099');
             INSERT INTO public.payments (id, order_id, provider, provider_ref, amount_minor, currency, status)
             VALUES ('00000000-0000-4000-8000-000000000097', '00000000-0000-4000-8000-000000000099', 'fake', 'cs_rollback_ci', 34999, 'eur', 'succeeded');
             INSERT INTO public.refunds (order_id, payment_id, amount_minor, reason, status)
             VALUES ('00000000-0000-4000-8000-000000000099', '00000000-0000-4000-8000-000000000097', 34999, 'USER_CANCELLED', 'pending');
+            INSERT INTO public.agent_chats (id, user_id, ip_hash, turns)
+            VALUES ('00000000-0000-4000-8000-000000000096', '00000000-0000-4000-8000-000000000098', repeat('a', 64), 1);
+            INSERT INTO public.agent_turns (user_id, chat_id, ip_hash, outcome, user_message, reply)
+            VALUES ('00000000-0000-4000-8000-000000000098', '00000000-0000-4000-8000-000000000096', repeat('a', 64), 'ok', 'hola', 'ok');
             INSERT INTO public.agent_proposals (order_id, user_id, action, status, refund_minor, expires_at, awaiting_since, traceparent)
             VALUES ('00000000-0000-4000-8000-000000000099', '00000000-0000-4000-8000-000000000098', 'cancel_order', 'awaiting_approval', 34999, now() + interval '15 minutes', now(), '00-0123456789abcdef0123456789abcdef-0123456789abcdef-01');
+            INSERT INTO public.invoice_purge_queue (path, attempts, next_retry_at)
+            VALUES ('00000000-0000-4000-8000-000000000098/00000000-0000-4000-8000-000000000099.pdf', 1, now());
           "
           # Bajada en orden inverso comprobando cada estado tras su reversión.
           run_sql supabase/rollbacks/20261228100000_db_hardening_4.down.sql
@@ -135,10 +148,22 @@ jobs:
           version: 3.1.0
       - name: Arrancar Supabase local
         run: supabase start -x studio,imgproxy,mailpit,logflare,vector,edge-runtime,postgres-meta,supavisor
-      - name: Exportar claves locales
+      - name: Capturar claves locales (acotadas a outputs)
+        id: local-env
         run: |
-          supabase status -o env | sed 's/^API_URL=/SUPABASE_URL=/' | tr -d '"' >> "$GITHUB_ENV"
+          status_env="$(supabase status -o env)"
+          url="$(printf '%s\n' "$status_env" | sed -n 's/^API_URL="\(.*\)"$/\1/p')"
+          anon="$(printf '%s\n' "$status_env" | sed -n 's/^ANON_KEY="\(.*\)"$/\1/p')"
+          service="$(printf '%s\n' "$status_env" | sed -n 's/^SERVICE_ROLE_KEY="\(.*\)"$/\1/p')"
+          echo "::add-mask::$service"
+          {
+            echo "supabase_url=$url"
+            echo "anon_key=$anon"
+            echo "service_role_key=$service"
+          } >> "$GITHUB_OUTPUT"
       - name: Servir Edge Functions
+        env:
+          SUPABASE_URL: ${{ steps.local-env.outputs.supabase_url }}
         run: |
           printf 'ORDER_WORKER_SECRET=local-worker-secret\nEMAIL_PROVIDER=log\nDEMO_TRUCK_ID=demo-truck-1\nFLEET_TRACKING_URL=http://localhost:5174\nPAYMENTS_FAKE=true\nSTRIPE_WEBHOOK_SECRET=whsec_local_test\nSTORE_URL=http://localhost:5173\nAGENT_FAKE=true\nTURNSTILE_SECRET_KEY=1x0000000000000000000000000000000AA\nAGENT_IP_SALT=ci-salt\n' > "$RUNNER_TEMP/fn.env"
           nohup supabase functions serve --env-file "$RUNNER_TEMP/fn.env" > "$RUNNER_TEMP/serve.log" 2>&1 &
@@ -150,9 +175,17 @@ jobs:
           cat "$RUNNER_TEMP/serve.log"
           exit 1
       - name: Integración del worker (cola, pasos, telemetría)
+        env:
+          SUPABASE_URL: ${{ steps.local-env.outputs.supabase_url }}
+          ANON_KEY: ${{ steps.local-env.outputs.anon_key }}
+          SERVICE_ROLE_KEY: ${{ steps.local-env.outputs.service_role_key }}
         run: node scripts/e2e-events.mjs
       - run: npx playwright install --with-deps chromium
       - name: E2E compra → factura → tracking
+        env:
+          SUPABASE_URL: ${{ steps.local-env.outputs.supabase_url }}
+          ANON_KEY: ${{ steps.local-env.outputs.anon_key }}
+          SERVICE_ROLE_KEY: ${{ steps.local-env.outputs.service_role_key }}
         run: npx playwright test
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: failure()
@@ -165,6 +198,7 @@ jobs:
 
   gate:
     name: Gate obligatorio
+    permissions: {}
     if: ${{ always() }}
     needs: [gates, db-tests, e2e]
     runs-on: ubuntu-latest

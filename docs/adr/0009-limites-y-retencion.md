@@ -40,3 +40,8 @@ Storage no permite borrar objetos por SQL: al borrar un pedido, un trigger anota
 ## Alternativas descartadas
 
 Captcha o límite por IP: exige un servicio o un proxy delante. Verificar la propiedad del email: rompe la compra anónima de la demo. Lista de destinatarios permitidos: innecesaria mientras la demo no envíe correo.
+
+## Enmienda (2026-12)
+
+- El cupo global de `place_order` (100/24 h) solo cuenta pedidos que avanzaron más allá de `AWAITING_PAYMENT` (desacoplado de un tope independiente sobre `AWAITING_PAYMENT` activos), de modo que los abandonos expirados cada 2 h (`expire_unpaid_orders`) no bloquean a otros usuarios.
+- `purge_expired_data()` conserva `stripe_events` vinculados a pedidos vivos y no purga pedidos con propuestas en `awaiting_approval`; `invoice_purge_queue` aplica `attempts` y `next_retry_at` con backoff exponencial.

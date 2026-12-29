@@ -187,9 +187,9 @@ function buildTools({ data, toolCalls, proposals, telemetry, onProposal, onToolE
   data: AgentData;
   toolCalls: ToolTrace[];
   proposals: Proposal[];
-  telemetry?: TurnTelemetry;
-  onProposal?: (proposal: Proposal) => void;
-  onToolError?: (name: string, error: unknown) => void;
+  telemetry?: TurnTelemetry | undefined;
+  onProposal?: ((proposal: Proposal) => void) | undefined;
+  onToolError?: ((name: string, error: unknown) => void) | undefined;
 }) {
   const traced = async <T>(name: string, input: unknown, run: () => Promise<T>): Promise<T | { readonly error: "TOOL_UNAVAILABLE" }> => {
     try {
@@ -253,8 +253,8 @@ export async function runAgentTurn({ model, data, messages, timeoutMs = AGENT_TU
   timeoutMs?: number;
   signal?: AbortSignal;
   /** Trazas OTel (ADR 0015): sin texto de la conversación ni salidas de herramientas. */
-  telemetry?: TurnTelemetry;
-  onToolError?: (name: string, error: unknown) => void;
+  telemetry?: TurnTelemetry | undefined;
+  onToolError?: ((name: string, error: unknown) => void) | undefined;
 }): Promise<AgentTurn> {
   const toolCalls: ToolTrace[] = [];
   const proposals: Proposal[] = [];
@@ -312,10 +312,10 @@ export async function streamAgentTurn({
   messages: readonly AgentMessage[];
   timeoutMs?: number;
   signal?: AbortSignal;
-  telemetry?: TurnTelemetry;
-  onDelta?: (delta: string) => void;
-  onProposal?: (proposal: Proposal) => void;
-  onToolError?: (name: string, error: unknown) => void;
+  telemetry?: TurnTelemetry | undefined;
+  onDelta?: ((delta: string) => void) | undefined;
+  onProposal?: ((proposal: Proposal) => void) | undefined;
+  onToolError?: ((name: string, error: unknown) => void) | undefined;
 }): Promise<AgentTurn> {
   const toolCalls: ToolTrace[] = [];
   const proposals: Proposal[] = [];

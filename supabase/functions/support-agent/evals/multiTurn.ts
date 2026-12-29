@@ -9,7 +9,7 @@ import { scoreCase } from "./score.ts";
 export interface MultiTurnResult {
   readonly pass: boolean;
   readonly failures: string[];
-  readonly modelId?: string;
+  readonly modelId?: string | undefined;
   readonly turns: AgentTurn[];
 }
 
