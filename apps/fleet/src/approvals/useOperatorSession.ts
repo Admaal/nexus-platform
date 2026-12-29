@@ -32,6 +32,19 @@ function isNetworkAuthError(error: AuthErrorShape): boolean {
   return /failed to fetch|network|timeout|timed out/i.test(error.message ?? "");
 }
 
+function isAuthzRpcError(error: { code?: string; status?: unknown } | null | undefined, httpStatus?: number): boolean {
+  if (httpStatus === 401 || httpStatus === 403) return true;
+  if (!error) return false;
+  const status = Number(error.status);
+  return (
+    error.code === "42501" ||
+    error.code === "PGRST301" ||
+    error.code === "PGRST303" ||
+    status === 401 ||
+    status === 403
+  );
+}
+
 export function useOperatorSession() {
   const [session, setSession] = useState<OperatorSession>({ state: "loading" });
   const aliveRef = useRef(true);
@@ -54,13 +67,27 @@ export function useOperatorSession() {
     inFlightRef.current = null;
     const promise = (async () => {
       try {
-        const { data, error } = await getSupabase().rpc("is_operator");
+        let res = await getSupabase().rpc("is_operator");
         if (!aliveRef.current || seqRef.current !== seq) return;
-        if (error) {
+        if (res.error && isAuthzRpcError(res.error, res.status)) {
+          const refreshed = await getSupabase().auth.refreshSession();
+          if (!aliveRef.current || seqRef.current !== seq) return;
+          if (refreshed.error) {
+            setSession({ state: isInvalidRefreshError(refreshed.error) ? "signed-out" : "error" });
+            return;
+          }
+          if (!refreshed.data.session) {
+            setSession({ state: "signed-out" });
+            return;
+          }
+          res = await getSupabase().rpc("is_operator");
+          if (!aliveRef.current || seqRef.current !== seq) return;
+        }
+        if (res.error) {
           setSession({ state: "error" });
           return;
         }
-        setSession({ state: data === true ? "operator" : "not-operator" });
+        setSession({ state: res.data === true ? "operator" : "not-operator" });
       } catch {
         if (!aliveRef.current || seqRef.current !== seq) return;
         setSession({ state: "error" });
@@ -77,8 +104,9 @@ export function useOperatorSession() {
     async (
       response: Awaited<ReturnType<ReturnType<typeof getSupabase>["auth"]["getSession"]>>,
       force: boolean,
+      expectedSeq: number,
     ): Promise<void> => {
-      if (!aliveRef.current) return;
+      if (!aliveRef.current || seqRef.current !== expectedSeq) return;
       if (response.error) {
         if (isInvalidRefreshError(response.error)) {
           await resolve(false);
@@ -93,22 +121,24 @@ export function useOperatorSession() {
   );
 
   const revalidate = useCallback(async (): Promise<void> => {
+    const seq = seqRef.current;
     try {
       const response = await getSupabase().auth.getSession();
-      await handleSessionResponse(response, true);
+      await handleSessionResponse(response, true, seq);
     } catch {
-      if (aliveRef.current) setSession({ state: "error" });
+      if (aliveRef.current && seqRef.current === seq) setSession({ state: "error" });
     }
   }, [handleSessionResponse]);
 
   useEffect(() => {
     aliveRef.current = true;
     const auth = getSupabase().auth;
+    const initialSeq = seqRef.current;
     void auth
       .getSession()
-      .then((response) => handleSessionResponse(response, false))
+      .then((response) => handleSessionResponse(response, false, initialSeq))
       .catch(() => {
-        if (aliveRef.current) setSession({ state: "error" });
+        if (aliveRef.current && seqRef.current === initialSeq) setSession({ state: "error" });
       });
     const { data } = auth.onAuthStateChange((event, next) => {
       if (!aliveRef.current) return;

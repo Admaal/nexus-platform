@@ -89,7 +89,18 @@ function App() {
       if (event.key === "Escape") closeSidebar();
     };
     document.addEventListener("keydown", onKeyDown);
-    return () => document.removeEventListener("keydown", onKeyDown);
+
+    // Al ensanchar a escritorio (> 40rem) desaparecen el overlay y el botón de cierre: cerramos el cajón para no atrapar <main inert>.
+    const mql = typeof window.matchMedia === "function" ? window.matchMedia("(max-width: 40rem)") : null;
+    const onViewportChange = (event: MediaQueryListEvent) => {
+      if (!event.matches) closeSidebar();
+    };
+    mql?.addEventListener("change", onViewportChange);
+
+    return () => {
+      document.removeEventListener("keydown", onKeyDown);
+      mql?.removeEventListener("change", onViewportChange);
+    };
   }, [sidebarOpen, closeSidebar]);
 
   const isCustomerMode = hasTrackingParam;

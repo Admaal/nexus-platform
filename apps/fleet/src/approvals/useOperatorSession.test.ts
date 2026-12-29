@@ -5,6 +5,7 @@ import { useOperatorSession } from "./useOperatorSession";
 
 const mocks = vi.hoisted(() => ({
   getSession: vi.fn(),
+  refreshSession: vi.fn(),
   onAuthStateChange: vi.fn(),
   signInWithPassword: vi.fn(),
   signOut: vi.fn(),
@@ -16,6 +17,7 @@ vi.mock("../lib/supabase", () => ({
   getSupabase: () => ({
     auth: {
       getSession: mocks.getSession,
+      refreshSession: mocks.refreshSession,
       onAuthStateChange: (cb: (event: string, session: unknown) => void) => {
         mocks.authListener = cb;
         return mocks.onAuthStateChange(cb);
@@ -32,6 +34,7 @@ describe("useOperatorSession", () => {
     vi.clearAllMocks();
     mocks.authListener = null;
     mocks.getSession.mockResolvedValue({ data: { session: null } });
+    mocks.refreshSession.mockResolvedValue({ data: { session: null }, error: null });
     mocks.onAuthStateChange.mockReturnValue({
       data: { subscription: { unsubscribe: vi.fn() } },
     });
@@ -152,5 +155,53 @@ describe("useOperatorSession", () => {
     mocks.getSession.mockResolvedValueOnce({ data: { session: null }, error: { message: "network", status: 503 } });
     const second = renderHook(() => useOperatorSession());
     await waitFor(() => expect(second.result.current.session.state).toBe("error"));
+  });
+
+  it("FLEET-A1: ante rechazo JWT en is_operator intenta refreshSession una vez y pasa a signed-out si el refresh es inválido", async () => {
+    mocks.getSession.mockResolvedValue({ data: { session: { user: { id: "op" } } }, error: null });
+    mocks.rpc
+      .mockResolvedValueOnce({ data: true, error: null })
+      // En revalidate: is_operator falla con JWT rechazado (PGRST301 / 401), tras refreshSession() funciona.
+      .mockResolvedValueOnce({ data: null, error: { code: "PGRST301", message: "JWT expired" }, status: 401 })
+      .mockResolvedValueOnce({ data: true, error: null })
+      // Segundo revalidate: is_operator falla con 401 y refreshSession falla con 401 -> signed-out.
+      .mockResolvedValueOnce({ data: null, error: { code: "PGRST303", message: "JWT invalid" }, status: 401 });
+    mocks.refreshSession
+      .mockResolvedValueOnce({ data: { session: { user: { id: "op" } } }, error: null })
+      .mockResolvedValueOnce({ data: { session: null }, error: { message: "Invalid Refresh Token", status: 400 } });
+
+    const { result } = renderHook(() => useOperatorSession());
+    await waitFor(() => expect(result.current.session.state).toBe("operator"));
+
+    await act(async () => {
+      await result.current.revalidate();
+    });
+    expect(mocks.refreshSession).toHaveBeenCalledTimes(1);
+    expect(result.current.session.state).toBe("operator");
+
+    await act(async () => {
+      await result.current.revalidate();
+    });
+    expect(mocks.refreshSession).toHaveBeenCalledTimes(2);
+    expect(result.current.session.state).toBe("signed-out");
+  });
+
+  it("FLEET-M1: un getSession() lento en vuelo no sobrescribe un signOut() posterior", async () => {
+    let resolveSession!: (v: { data: { session: null }; error: { message: string; status: number } }) => void;
+    mocks.getSession.mockImplementationOnce(
+      () => new Promise((resolve) => { resolveSession = resolve; }),
+    );
+
+    const { result } = renderHook(() => useOperatorSession());
+    await act(async () => {
+      await result.current.signOut();
+    });
+    expect(result.current.session.state).toBe("signed-out");
+
+    await act(async () => {
+      resolveSession({ data: { session: null }, error: { message: "network", status: 503 } });
+      await Promise.resolve();
+    });
+    expect(result.current.session.state).toBe("signed-out");
   });
 });

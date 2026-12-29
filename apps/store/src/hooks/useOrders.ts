@@ -81,8 +81,9 @@ export function useOrders() {
     setOrdersError(null);
   }
 
-  const fetchSteps = useCallback(async (ids?: readonly string[]) => {
-    if (!userId) return;
+  const fetchSteps = useCallback(async (ids?: readonly string[], overrideUserId?: string) => {
+    const activeUserId = overrideUserId ?? userId;
+    if (!activeUserId) return;
     const targetIds = ids ?? orderIdsRef.current;
     const seq = ++stepsSeqRef.current;
     if (targetIds.length === 0) {
@@ -110,8 +111,9 @@ export function useOrders() {
     }
   }, [userId]);
 
-  const fetchOrders = useCallback(async () => {
-    if (!userId) return;
+  const fetchOrders = useCallback(async (overrideUserId?: string) => {
+    const activeUserId = overrideUserId ?? userId;
+    if (!activeUserId) return;
     const seq = ++ordersSeqRef.current;
 
     try {
@@ -133,7 +135,7 @@ export function useOrders() {
         const ids = loaded.map((order) => order.id);
         orderIdsRef.current = ids;
         setOrders(loaded);
-        void fetchSteps(ids);
+        void fetchSteps(ids, activeUserId);
       }
     } catch (error) {
       if (!isMounted.current || seq !== ordersSeqRef.current) return;
@@ -227,7 +229,7 @@ export function useOrders() {
         .eq("id", orderId as string)
         .single();
 
-      await fetchOrders();
+      await fetchOrders(activeUser.id);
 
       if (checkout === "failed") {
         return { error: null, warning: PAYMENT_NOT_STARTED, ...(data ? { order: data as Order } : {}) };

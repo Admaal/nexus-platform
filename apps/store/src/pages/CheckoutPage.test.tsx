@@ -301,4 +301,22 @@ describe("CheckoutPage", () => {
     await userEvent.click(screen.getByRole("button", { name: /Pedidos/ }));
     expect(screen.queryByText("No se pudo iniciar la pasarela")).not.toBeInTheDocument();
   });
+
+  it("STORE-A1 y STORE-A2: en redirecting mantiene landmark <main> limpio y recupera al volver por bfcache (pageshow)", async () => {
+    const createOrder = vi.fn<Orders["createOrder"]>(() => Promise.resolve({ error: null, redirecting: true }));
+    const cart = makeCart([item]);
+    renderCheckout(cart, makeOrders(createOrder));
+
+    await fillForm();
+    await userEvent.click(screen.getByRole("button", { name: /Confirmar Pedido/ }));
+
+    const heading = await screen.findByRole("heading", { name: "Redirigiendo a la pasarela de pago…" });
+    expect(heading.closest('[role="status"]')).not.toBeNull();
+    expect(screen.getByRole("main")).not.toHaveAttribute("role");
+
+    const ev = Object.assign(new Event("pageshow"), { persisted: true });
+    window.dispatchEvent(ev);
+
+    expect(await screen.findByRole("heading", { name: "Finalizar compra" })).toBeInTheDocument();
+  });
 });

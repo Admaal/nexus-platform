@@ -248,4 +248,45 @@ describe("seguimiento de un pedido", () => {
     await advance(6000);
     expect(server.channelSpy).not.toHaveBeenCalled();
   });
+
+  it("FLEET-A2: cierra el cajón admin y quita inert de <main> al cruzar de móvil a escritorio (> 40rem)", async () => {
+    let listener: ((event: MediaQueryListEvent) => void) | null = null;
+    const mql = {
+      matches: true,
+      media: "(max-width: 40rem)",
+      addEventListener: vi.fn((_event: string, cb: (e: MediaQueryListEvent) => void) => {
+        listener = cb;
+      }),
+      removeEventListener: vi.fn(),
+    };
+    const originalMatchMedia = window.matchMedia;
+    Object.defineProperty(window, "matchMedia", {
+      configurable: true,
+      writable: true,
+      value: vi.fn(() => mql),
+    });
+
+    try {
+      window.history.replaceState({}, "", "/");
+      render(<App />);
+
+      const toggle = screen.getByRole("button", { name: "Abrir menú" });
+      await act(async () => {
+        toggle.click();
+      });
+      expect(screen.getByRole("main").hasAttribute("inert")).toBe(true);
+
+      await act(async () => {
+        mql.matches = false;
+        listener?.({ matches: false } as MediaQueryListEvent);
+      });
+      expect(screen.getByRole("main").hasAttribute("inert")).toBe(false);
+    } finally {
+      Object.defineProperty(window, "matchMedia", {
+        configurable: true,
+        writable: true,
+        value: originalMatchMedia,
+      });
+    }
+  });
 });
