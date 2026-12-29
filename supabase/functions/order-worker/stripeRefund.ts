@@ -23,10 +23,22 @@ export interface RefundToExecute {
   traceparent?: string;
 }
 
-/** Errores de Stripe: por código HTTP; sin código (red, timeout) se reintenta. */
+/** Errores de Stripe: por código HTTP/error; sin código (red, timeout) o concurrencia/rate-limit se reintenta. */
 export function stripeError(context: string, error: unknown): StepError {
-  const status = Number((error as { statusCode?: unknown })?.statusCode);
+  const errObj = error as { statusCode?: unknown; code?: unknown; type?: unknown } | null | undefined;
+  const status = Number(errObj?.statusCode);
+  const code = typeof errObj?.code === "string" ? errObj.code : "";
+  const type = typeof errObj?.type === "string" ? errObj.type : "";
   const detail = error instanceof Error ? error.message : String(error);
+  if (
+    status === 409 ||
+    code === "lock_timeout" ||
+    code === "rate_limit" ||
+    type === "StripeRateLimitError" ||
+    type === "StripeConnectionError"
+  ) {
+    return new StepError(`${context}: ${detail}`, "transient");
+  }
   return Number.isFinite(status) && status > 0
     ? errorFromStatus(context, status, detail)
     : new StepError(`${context}: ${detail}`, "transient");
@@ -70,10 +82,10 @@ export async function refundWithStripe(stripe: StripeRefundClient, refund: Refun
     if (resolved.status === "failed" || resolved.status === "canceled" || resolved.status === "requires_action") {
       throw new StepError(`Stripe rechazó el reembolso ${resolved.id}: ${resolved.status}`, "permanent");
     }
-    if (resolved.status === "pending") {
-      throw new StepError(`Reembolso ${resolved.id} pendiente en Stripe`, "transient");
+    if (resolved.status === "succeeded") {
+      return resolved.id;
     }
-    return resolved.id;
+    throw new StepError(`Reembolso ${resolved.id} sin confirmar en Stripe (${resolved.status ?? "sin estado"})`, "transient");
   } catch (error) {
     if (error instanceof StepError) throw error;
     throw stripeError("Crear reembolso", error);

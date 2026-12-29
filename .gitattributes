@@ -1,0 +1,2 @@
+# Garantiza LF en scripts bash aunque core.autocrlf esté activo en Windows.
+*.sh text eol=lf

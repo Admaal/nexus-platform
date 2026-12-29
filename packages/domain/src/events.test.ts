@@ -71,6 +71,23 @@ describe('decideOnFailure', () => {
       reason: 'MAX_ATTEMPTS_EXCEEDED',
     })
   })
+
+  it.each([
+    { readCount: Number.NaN, maxAttempts: 5 },
+    { readCount: Number.NEGATIVE_INFINITY, maxAttempts: 5 },
+    { readCount: 1, maxAttempts: Number.NaN },
+    { readCount: 1, maxAttempts: Number.POSITIVE_INFINITY },
+    { readCount: 1, maxAttempts: 0 },
+    { readCount: 0, maxAttempts: 0 },
+    { readCount: -1, maxAttempts: 0 },
+    { readCount: -5, maxAttempts: -2 },
+    { readCount: 1, maxAttempts: -2 },
+  ])('falla cerrado a DLQ con contadores o límites inválidos ($readCount / $maxAttempts)', ({ readCount, maxAttempts }) => {
+    expect(decideOnFailure({ readCount, maxAttempts, errorClass: 'transient' })).toEqual({
+      action: 'dead-letter',
+      reason: 'MAX_ATTEMPTS_EXCEEDED',
+    })
+  })
 })
 
 describe('pendingSteps', () => {

@@ -334,6 +334,8 @@ export async function streamAgentTurn({
       stopWhen: isStepCount(AGENT_LIMITS.maxSteps),
       maxRetries: 1,
       abortSignal,
+      // Evita que el SDK vuelque el APICallError completo (con requestBodyValues/PII) a console.error.
+      onError: () => {},
       ...telemetryOptions(telemetry),
       tools: buildTools({ data, toolCalls, proposals, telemetry, onProposal, onToolError }),
     });

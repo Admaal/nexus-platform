@@ -435,16 +435,23 @@ describe("streamAgentTurn", () => {
     });
     const backupStream = vi.fn(async () => streamChunks(["respaldo"]));
 
-    await expect(
-      runWithFallback(
-        [
-          { id: "principal", model: primary },
-          { id: "respaldo", model: new MockLanguageModelV4({ doStream: backupStream }) },
-        ],
-        (model) => streamAgentTurn({ model, data, messages: [{ role: "user", content: "hola" }] }),
-      ),
-    ).rejects.not.toBeInstanceOf(AgentBusyError);
-    expect(backupStream).not.toHaveBeenCalled();
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      await expect(
+        runWithFallback(
+          [
+            { id: "principal", model: primary },
+            { id: "respaldo", model: new MockLanguageModelV4({ doStream: backupStream }) },
+          ],
+          (model) => streamAgentTurn({ model, data, messages: [{ role: "user", content: "hola" }] }),
+        ),
+      ).rejects.not.toBeInstanceOf(AgentBusyError);
+      expect(backupStream).not.toHaveBeenCalled();
+      // EF-A1: streamText no debe volcar el APICallError completo (con requestBodyValues/PII) a console.error.
+      expect(errorSpy).not.toHaveBeenCalled();
+    } finally {
+      errorSpy.mockRestore();
+    }
   });
 
   it("pasa el traceparent activo a proposeCancellation y registra nexus.agent.ttft_ms en el span", async () => {
