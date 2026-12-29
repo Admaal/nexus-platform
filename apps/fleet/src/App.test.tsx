@@ -215,4 +215,37 @@ describe("seguimiento de un pedido", () => {
     expect(server.rpcSpy).not.toHaveBeenCalled();
     expect(sent).toEqual([]);
   });
+
+  it("FLEET-A1, FLEET-M7, FLEET-B1: tracking_id vacío no abre modo admin, role=alert vive en <p> y actualiza document.title", async () => {
+    window.history.replaceState({}, "", "/?tracking_id=");
+    render(<App />);
+    await advance(1000);
+
+    expect(screen.queryByRole("button", { name: "Abrir menú" })).toBeNull();
+    const alert = screen.getByRole("alert");
+    expect(alert.tagName).toBe("P");
+    expect(document.title).toBe("Enlace no válido | Nexus Flota");
+  });
+
+  it("FLEET-A1, FLEET-B1: normaliza tracking_id en mayúsculas a minúsculas para Realtime/RPC y actualiza document.title", async () => {
+    window.history.replaceState({}, "", `/?tracking_id=${TRACKING_ID.toUpperCase()}`);
+    render(<App />);
+    await advance(1000);
+
+    expect(server.rpcSpy).toHaveBeenCalledWith("get_shipment", { p_tracking_id: TRACKING_ID });
+    expect(server.channelSpy).toHaveBeenCalledWith(`telemetry:${TRACKING_ID}`, expect.anything());
+    expect(document.title).toBe("Seguimiento #CCCCCCCC | Nexus Flota");
+  });
+
+  it("FLEET-M4: en estado terminal DELIVERED cierra el canal Realtime en modo cliente", async () => {
+    server.status = "DELIVERED";
+    server.lastPosition = at(route.length - 1);
+    render(<App />);
+    await advance(1000);
+
+    // Tras recibir DELIVERED, no debe permanecer suscrito a un canal nuevo.
+    server.channelSpy.mockClear();
+    await advance(6000);
+    expect(server.channelSpy).not.toHaveBeenCalled();
+  });
 });

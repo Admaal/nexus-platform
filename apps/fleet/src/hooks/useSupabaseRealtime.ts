@@ -4,12 +4,16 @@ import { env } from "../lib/env";
 import { readPosition, telemetryTopic, TELEMETRY_EVENT, type Position } from "../lib/telemetryChannel";
 import type { AddLog, LatLon } from "../types";
 
+export type RealtimeConnectionState = "connecting" | "connected" | "error";
+
 export function useSupabaseRealtime(addLog: AddLog, trackingId: string | null, enabled = true) {
   const activeTruckId = trackingId || env.TRUCK_ID || "";
   const [trackedTruckId, setTrackedTruckId] = useState(activeTruckId);
   const [lastPosition, setLastPosition] = useState<Position | null>(null);
   const [isDeviated, setIsDeviated] = useState(false);
+  const [connectionState, setConnectionState] = useState<RealtimeConnectionState>("connecting");
   const addLogRef = useRef(addLog);
+  const hasLivePositionRef = useRef(false);
 
   useEffect(() => {
     addLogRef.current = addLog;
@@ -19,7 +23,12 @@ export function useSupabaseRealtime(addLog: AddLog, trackingId: string | null, e
     setTrackedTruckId(activeTruckId);
     setLastPosition(null);
     setIsDeviated(false);
+    setConnectionState("connecting");
   }
+
+  useEffect(() => {
+    hasLivePositionRef.current = false;
+  }, [activeTruckId]);
 
   useEffect(() => {
     if (!enabled || !activeTruckId) return undefined;
@@ -32,6 +41,7 @@ export function useSupabaseRealtime(addLog: AddLog, trackingId: string | null, e
         const position = readPosition(payload, activeTruckId);
         if (!position) return;
 
+        hasLivePositionRef.current = true;
         setLastPosition(position);
         setIsDeviated(position.isDeviated);
 
@@ -43,7 +53,12 @@ export function useSupabaseRealtime(addLog: AddLog, trackingId: string | null, e
         }
       })
       .subscribe((status, err) => {
+        if (status === "SUBSCRIBED") {
+          setConnectionState("connected");
+          return;
+        }
         if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
+          setConnectionState("error");
           addLogRef.current(
             `Conexión en tiempo real interrumpida (${status})${err ? `: ${err.message}` : ""}.`,
             "warning",
@@ -62,17 +77,30 @@ export function useSupabaseRealtime(addLog: AddLog, trackingId: string | null, e
   );
 
   // Posición guardada en el servidor: se aplica al abrir y al entregarse, por si en vivo no llegó.
-  const showPosition = useCallback(({ lat, lon }: { lat: number; lon: number }) => {
-    setLastPosition({ lat, lon, isDeviated: false });
-    setIsDeviated(false);
-  }, []);
+  const showPosition = useCallback(
+    ({ lat, lon }: { lat: number; lon: number }, options?: { preserveLive?: boolean }) => {
+      if (options?.preserveLive && hasLivePositionRef.current) return;
+      setLastPosition({ lat, lon, isDeviated: false });
+      setIsDeviated(false);
+    },
+    [],
+  );
 
   const resetPosition = useCallback(() => {
+    hasLivePositionRef.current = false;
     setLastPosition(null);
     setIsDeviated(false);
   }, []);
 
   const resetDeviation = useCallback(() => setIsDeviated(false), []);
 
-  return { truckPosition, lastPosition, isDeviated, showPosition, resetPosition, resetDeviation };
+  return {
+    truckPosition,
+    lastPosition,
+    isDeviated,
+    connectionState: enabled ? connectionState : "connecting",
+    showPosition,
+    resetPosition,
+    resetDeviation,
+  };
 }

@@ -9,6 +9,29 @@ export type OperatorSession =
   | { readonly state: "operator" }
   | { readonly state: "error" };
 
+export type SignInOutcome = "ok" | "invalid-credentials" | "network-error";
+
+interface AuthErrorShape {
+  readonly name?: string;
+  readonly message?: string;
+  readonly status?: unknown;
+}
+
+function isInvalidRefreshError(error: AuthErrorShape): boolean {
+  const status = Number(error.status);
+  if (status === 400 || status === 401) return true;
+  return /invalid refresh token|refresh_token_not_found|session_not_found/i.test(error.message ?? "");
+}
+
+function isNetworkAuthError(error: AuthErrorShape): boolean {
+  if (error.name === "AuthRetryableFetchError" || error.name === "AuthUnknownError") return true;
+  if (error.status !== undefined && error.status !== null && error.status !== "") {
+    const status = Number(error.status);
+    if (!Number.isFinite(status) || status === 0 || status === 429 || status >= 500) return true;
+  }
+  return /failed to fetch|network|timeout|timed out/i.test(error.message ?? "");
+}
+
 export function useOperatorSession() {
   const [session, setSession] = useState<OperatorSession>({ state: "loading" });
   const aliveRef = useRef(true);
@@ -16,18 +39,19 @@ export function useOperatorSession() {
   const inFlightRef = useRef<{ seq: number; promise: Promise<void> } | null>(null);
 
   // El rol se pregunta a la BD (is_operator), no se lee del token: es lo que comprueban las RPC.
-  const resolve = useCallback((signedIn: boolean): Promise<void> => {
+  const resolve = useCallback((signedIn: boolean, force = false): Promise<void> => {
     if (!signedIn) {
       seqRef.current += 1;
       inFlightRef.current = null;
       if (aliveRef.current) setSession({ state: "signed-out" });
       return Promise.resolve();
     }
-    if (inFlightRef.current && inFlightRef.current.seq === seqRef.current) {
+    if (!force && inFlightRef.current && inFlightRef.current.seq === seqRef.current) {
       return inFlightRef.current.promise;
     }
 
     const seq = ++seqRef.current;
+    inFlightRef.current = null;
     const promise = (async () => {
       try {
         const { data, error } = await getSupabase().rpc("is_operator");
@@ -49,36 +73,49 @@ export function useOperatorSession() {
     return promise;
   }, []);
 
-  const revalidate = useCallback(async (): Promise<void> => {
-    try {
-      const { data, error } = await getSupabase().auth.getSession();
+  const handleSessionResponse = useCallback(
+    async (
+      response: Awaited<ReturnType<ReturnType<typeof getSupabase>["auth"]["getSession"]>>,
+      force: boolean,
+    ): Promise<void> => {
       if (!aliveRef.current) return;
-      if (error) {
-        setSession({ state: "error" });
+      if (response.error) {
+        if (isInvalidRefreshError(response.error)) {
+          await resolve(false);
+        } else {
+          setSession({ state: "error" });
+        }
         return;
       }
-      await resolve(data.session !== null);
+      await resolve(response.data.session !== null, force);
+    },
+    [resolve],
+  );
+
+  const revalidate = useCallback(async (): Promise<void> => {
+    try {
+      const response = await getSupabase().auth.getSession();
+      await handleSessionResponse(response, true);
     } catch {
       if (aliveRef.current) setSession({ state: "error" });
     }
-  }, [resolve]);
+  }, [handleSessionResponse]);
 
   useEffect(() => {
     aliveRef.current = true;
     const auth = getSupabase().auth;
     void auth
       .getSession()
-      .then(({ data }) => {
-        if (aliveRef.current) void resolve(data.session !== null);
-      })
+      .then((response) => handleSessionResponse(response, false))
       .catch(() => {
         if (aliveRef.current) setSession({ state: "error" });
       });
     const { data } = auth.onAuthStateChange((event, next) => {
       if (!aliveRef.current) return;
       if (event === "SIGNED_OUT") void resolve(false);
-      else if (event === "SIGNED_IN" || event === "TOKEN_REFRESHED" || event === "USER_UPDATED") {
-        void resolve(next !== null);
+      else if (event === "SIGNED_IN") void resolve(next !== null, false);
+      else if (event === "TOKEN_REFRESHED" || event === "USER_UPDATED") {
+        void resolve(next !== null, true);
       }
     });
     return () => {
@@ -87,16 +124,17 @@ export function useOperatorSession() {
       inFlightRef.current = null;
       data.subscription.unsubscribe();
     };
-  }, [resolve]);
+  }, [handleSessionResponse, resolve]);
 
-  const signIn = useCallback(async (email: string, password: string): Promise<boolean> => {
+  const signIn = useCallback(async (email: string, password: string): Promise<SignInOutcome> => {
     try {
       const { data, error } = await getSupabase().auth.signInWithPassword({ email, password });
-      if (error || !data.session) return false;
-      await resolve(true);
-      return true;
+      if (error) return isNetworkAuthError(error) ? "network-error" : "invalid-credentials";
+      if (!data.session) return "invalid-credentials";
+      await resolve(true, false);
+      return "ok";
     } catch {
-      return false;
+      return "network-error";
     }
   }, [resolve]);
 

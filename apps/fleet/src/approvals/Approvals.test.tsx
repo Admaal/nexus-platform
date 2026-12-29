@@ -219,7 +219,7 @@ describe("Aprobaciones", () => {
     expect((await screen.findByRole("alert")).textContent).toBe("Esta cuenta no es de operador.");
   });
 
-  it("si signInWithPassword rechaza la promesa, rehabilita el botón Entrar y muestra alerta", async () => {
+  it("si signInWithPassword rechaza la promesa, rehabilita el botón Entrar y distingue error de red vs credenciales (FLEET-B4)", async () => {
     fake.session = null;
     fake.signIn = vi.fn(async () => {
       throw new Error("network down");
@@ -231,7 +231,7 @@ describe("Aprobaciones", () => {
     const submitBtn = screen.getByRole("button", { name: "Entrar" });
     fireEvent.click(submitBtn);
 
-    expect((await screen.findByRole("alert")).textContent).toBe("Correo o contraseña incorrectos.");
+    expect((await screen.findByRole("alert")).textContent).toMatch(/conexión|conectar/i);
     expect((submitBtn as HTMLButtonElement).disabled).toBe(false);
   });
 
@@ -300,5 +300,55 @@ describe("Aprobaciones", () => {
     expect((await screen.findByRole("alert")).textContent).toContain("No se pudo verificar");
     fireEvent.click(screen.getByRole("button", { name: "Reintentar" }));
     expect(await screen.findByText("3F2A9C1E")).toBeTruthy();
+  });
+
+  it("FLEET-A3: PGRST301 (JWT caducado) revalida la sesión del operador", async () => {
+    let checks = 0;
+    fake.rpc = vi.fn(async (name: string) => {
+      if (name === "is_operator") {
+        checks += 1;
+        return { data: checks === 1, error: null };
+      }
+      if (name === "list_pending_approvals") {
+        return { data: null, error: { code: "PGRST301", message: "JWT expired" } };
+      }
+      return { data: null, error: null };
+    });
+    render(<Approvals />);
+
+    expect((await screen.findByRole("alert")).textContent).toBe("Esta cuenta no es de operador.");
+  });
+
+  it("FLEET-M3, FLEET-M7, FLEET-B1: muestra Procesando… en Rechazar (no en Aprobar), soporta Escape devolviendo foco y fija document.title", async () => {
+    let resolveReject: ((v: { data: string; error: null }) => void) | undefined;
+    fake.rpc = vi.fn((name: string) => {
+      if (name === "is_operator") return Promise.resolve({ data: true, error: null });
+      if (name === "list_pending_approvals") return Promise.resolve({ data: [ROW], error: null });
+      if (name === "decide_agent_approval") {
+        return new Promise((resolve) => { resolveReject = resolve; });
+      }
+      return Promise.resolve({ data: null, error: null });
+    });
+
+    render(<Approvals />);
+    const approveBtn = await screen.findByRole("button", { name: "Aprobar el reembolso del pedido 3F2A9C1E" });
+    expect(document.title).toBe("Aprobaciones | Nexus Flota");
+
+    // Confirmación inline -> Escape cierra y devuelve el foco al botón Aprobar.
+    fireEvent.click(approveBtn);
+    expect(screen.getByRole("button", { name: /Confirmar aprobación/i })).toBeTruthy();
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(screen.queryByRole("button", { name: /Confirmar aprobación/i })).toBeNull();
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Aprobar el reembolso del pedido 3F2A9C1E" }));
+
+    // Al pulsar Rechazar, "Procesando…" se muestra en Rechazar y NO en Aprobar.
+    const rejectBtn = screen.getByRole("button", { name: "Rechazar el reembolso del pedido 3F2A9C1E" });
+    fireEvent.click(rejectBtn);
+    expect(rejectBtn.textContent).toBe("Procesando…");
+    expect(screen.getByRole("button", { name: "Aprobar el reembolso del pedido 3F2A9C1E" }).textContent).toBe("Aprobar");
+
+    resolveReject?.({ data: "declined", error: null });
+    await waitFor(() => expect(screen.queryByText("3F2A9C1E")).toBeNull());
+    expect(document.activeElement).toBe(screen.getByRole("status"));
   });
 });

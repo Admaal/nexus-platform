@@ -78,7 +78,7 @@ describe("useOperatorSession", () => {
     const { result } = renderHook(() => useOperatorSession());
     await waitFor(() => expect(result.current.session.state).toBe("signed-out"));
 
-    let signInPromise!: Promise<boolean>;
+    let signInPromise!: Promise<string>;
     act(() => {
       signInPromise = result.current.signIn("op@nexus.test", "secret");
     });
@@ -122,5 +122,35 @@ describe("useOperatorSession", () => {
     });
     expect(mocks.signOut).toHaveBeenCalledWith({ scope: "local" });
     expect(result.current.session.state).toBe("signed-out");
+  });
+
+  it("FLEET-A3: revalidate() fuerza una nueva llamada a is_operator aunque haya una previa en vuelo y maneja error en getSession()", async () => {
+    let resolveFirst!: (v: { data: boolean; error: null }) => void;
+    let calls = 0;
+    mocks.getSession.mockResolvedValue({ data: { session: { user: { id: "op" } } }, error: null });
+    mocks.rpc.mockImplementation(() => {
+      calls += 1;
+      if (calls === 1) return new Promise((resolve) => { resolveFirst = resolve; });
+      return Promise.resolve({ data: false, error: null });
+    });
+
+    const { result } = renderHook(() => useOperatorSession());
+    await waitFor(() => expect(mocks.rpc).toHaveBeenCalledTimes(1));
+
+    await act(async () => {
+      await result.current.revalidate();
+    });
+    expect(mocks.rpc).toHaveBeenCalledTimes(2);
+    expect(result.current.session.state).toBe("not-operator");
+
+    await act(async () => {
+      resolveFirst({ data: true, error: null });
+      await Promise.resolve();
+    });
+    expect(result.current.session.state).toBe("not-operator");
+
+    mocks.getSession.mockResolvedValueOnce({ data: { session: null }, error: { message: "network", status: 503 } });
+    const second = renderHook(() => useOperatorSession());
+    await waitFor(() => expect(second.result.current.session.state).toBe("error"));
   });
 });

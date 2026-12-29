@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from "react"
 import { AGENT_LIMITS, formatEurFromMinor } from "@nexus/domain";
 import { getSupabase } from "../lib/supabase";
 import { shipmentLabel } from "../lib/shipmentStatus";
-import { useOperatorSession } from "./useOperatorSession";
+import { useOperatorSession, type SignInOutcome } from "./useOperatorSession";
 
 /** Fila de list_pending_approvals: sin datos de la persona, solo el pedido y el importe. */
 interface PendingApproval {
@@ -40,29 +40,41 @@ function decisionMessage(ref: string, result: string): string {
   return `Pedido ${ref}: ya no estaba pendiente.`;
 }
 
-function isAuthzError(error: { code?: string } | null | undefined): boolean {
-  return error?.code === "42501";
+function isAuthzError(error: { code?: string; status?: number } | null | undefined): boolean {
+  if (!error) return false;
+  return (
+    error.code === "42501" ||
+    error.code === "PGRST301" ||
+    error.code === "PGRST303" ||
+    error.status === 401 ||
+    error.status === 403
+  );
 }
 
-function SignInForm({ onSignIn }: { onSignIn: (email: string, password: string) => Promise<boolean> }) {
+function SignInForm({ onSignIn }: { onSignIn: (email: string, password: string) => Promise<SignInOutcome> }) {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const busyRef = useRef(false);
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
+    if (busyRef.current) return;
+    busyRef.current = true;
     setBusy(true);
     setError(null);
-    let ok = false;
+    let outcome: SignInOutcome;
     try {
-      ok = await onSignIn(email.trim(), password);
+      outcome = await onSignIn(email.trim(), password);
     } catch {
-      // ok permanece en false; mostramos el mismo mensaje de error abajo.
+      outcome = "network-error";
     } finally {
+      busyRef.current = false;
       setBusy(false);
     }
-    if (!ok) setError("Correo o contraseña incorrectos.");
+    if (outcome === "invalid-credentials") setError("Correo o contraseña incorrectos.");
+    else if (outcome === "network-error") setError("No se pudo conectar para iniciar sesión. Inténtalo de nuevo.");
   };
 
   return (
@@ -87,16 +99,52 @@ function PendingList({ onSessionInvalid }: { onSessionInvalid: () => Promise<voi
   const [rows, setRows] = useState<PendingApproval[]>([]);
   const [loading, setLoading] = useState(true);
   const [reloading, setReloading] = useState(false);
-  const [busyId, setBusyId] = useState<string | null>(null);
+  const [busyAction, setBusyAction] = useState<{ id: string; action: "approve" | "reject" } | null>(null);
   const [confirmId, setConfirmId] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const requestSeqRef = useRef(0);
+  const mountedRef = useRef(true);
+  const inFlightRef = useRef(false);
   const confirmBtnRef = useRef<HTMLButtonElement>(null);
+  const noticeRef = useRef<HTMLParagraphElement>(null);
+  const approveBtnRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
+  const restoreApproveIdRef = useRef<string | null>(null);
+  const focusNoticeRef = useRef(false);
 
   useEffect(() => {
-    if (confirmId) confirmBtnRef.current?.focus();
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (confirmId) {
+      confirmBtnRef.current?.focus();
+      const onKeyDown = (event: KeyboardEvent) => {
+        if (event.key === "Escape") {
+          restoreApproveIdRef.current = confirmId;
+          setConfirmId(null);
+        }
+      };
+      document.addEventListener("keydown", onKeyDown);
+      return () => document.removeEventListener("keydown", onKeyDown);
+    }
+    if (restoreApproveIdRef.current) {
+      const targetId = restoreApproveIdRef.current;
+      restoreApproveIdRef.current = null;
+      approveBtnRefs.current.get(targetId)?.focus();
+    }
+    return undefined;
   }, [confirmId]);
+
+  useEffect(() => {
+    if (focusNoticeRef.current && notice) {
+      focusNoticeRef.current = false;
+      noticeRef.current?.focus();
+    }
+  }, [notice, rows]);
 
   const apply = useCallback((data: unknown, failed: boolean) => {
     setLoading(false);
@@ -109,21 +157,25 @@ function PendingList({ onSessionInvalid }: { onSessionInvalid: () => Promise<voi
   }, []);
 
   const load = async () => {
-    if (reloading || busyId !== null) return;
+    if (inFlightRef.current) return;
+    inFlightRef.current = true;
     const seq = ++requestSeqRef.current;
     setReloading(true);
+    setNotice(null);
+    setConfirmId(null);
     try {
       const { data, error: rpcError } = await getSupabase().rpc("list_pending_approvals");
-      if (seq !== requestSeqRef.current) return;
+      if (!mountedRef.current || seq !== requestSeqRef.current) return;
       if (isAuthzError(rpcError)) {
         await onSessionInvalid();
         return;
       }
       apply(data, rpcError !== null);
     } catch {
-      if (seq === requestSeqRef.current) apply(null, true);
+      if (mountedRef.current && seq === requestSeqRef.current) apply(null, true);
     } finally {
-      setReloading(false);
+      inFlightRef.current = false;
+      if (mountedRef.current) setReloading(false);
     }
   };
 
@@ -132,7 +184,7 @@ function PendingList({ onSessionInvalid }: { onSessionInvalid: () => Promise<voi
     const seq = ++requestSeqRef.current;
     void Promise.resolve(getSupabase().rpc("list_pending_approvals"))
       .then(({ data, error: rpcError }) => {
-        if (!alive || seq !== requestSeqRef.current) return;
+        if (!alive || !mountedRef.current || seq !== requestSeqRef.current) return;
         if (isAuthzError(rpcError)) {
           void onSessionInvalid();
           return;
@@ -140,7 +192,7 @@ function PendingList({ onSessionInvalid }: { onSessionInvalid: () => Promise<voi
         apply(data, rpcError !== null);
       })
       .catch(() => {
-        if (alive && seq === requestSeqRef.current) apply(null, true);
+        if (alive && mountedRef.current && seq === requestSeqRef.current) apply(null, true);
       });
     return () => {
       alive = false;
@@ -148,9 +200,10 @@ function PendingList({ onSessionInvalid }: { onSessionInvalid: () => Promise<voi
   }, [apply, onSessionInvalid]);
 
   const decide = async (row: PendingApproval, approve: boolean) => {
-    if (busyId !== null || reloading) return;
+    if (inFlightRef.current) return;
+    inFlightRef.current = true;
     requestSeqRef.current += 1;
-    setBusyId(row.proposal_id);
+    setBusyAction({ id: row.proposal_id, action: approve ? "approve" : "reject" });
     setConfirmId(null);
     setError(null);
     try {
@@ -158,6 +211,7 @@ function PendingList({ onSessionInvalid }: { onSessionInvalid: () => Promise<voi
         p_proposal_id: row.proposal_id,
         p_approve: approve,
       });
+      if (!mountedRef.current) return;
       if (data === "forbidden" || isAuthzError(rpcError)) {
         await onSessionInvalid();
         return;
@@ -167,15 +221,18 @@ function PendingList({ onSessionInvalid }: { onSessionInvalid: () => Promise<voi
         return;
       }
       requestSeqRef.current += 1;
+      focusNoticeRef.current = true;
       setRows((current) => current.filter((r) => r.proposal_id !== row.proposal_id));
       setNotice(decisionMessage(row.order_ref, String(data)));
     } catch {
-      setError("No se pudo guardar la decisión. Inténtalo de nuevo.");
+      if (mountedRef.current) setError("No se pudo guardar la decisión. Inténtalo de nuevo.");
     } finally {
-      setBusyId(null);
+      inFlightRef.current = false;
+      if (mountedRef.current) setBusyAction(null);
     }
   };
 
+  const isBusy = busyAction !== null;
   const countText = loading
     ? "Cargando…"
     : error && rows.length === 0
@@ -191,14 +248,14 @@ function PendingList({ onSessionInvalid }: { onSessionInvalid: () => Promise<voi
         <button
           type="button"
           className="btn-secondary"
-          disabled={reloading || busyId !== null}
+          disabled={reloading || isBusy}
           aria-busy={reloading}
           onClick={() => void load()}
         >
           {reloading ? "Recargando…" : "Recargar"}
         </button>
       </div>
-      <p role="status" className="approvals__notice">{notice}</p>
+      <p ref={noticeRef} tabIndex={-1} role="status" className="approvals__notice">{notice}</p>
       {error && <p role="alert" className="approvals__error">{error}</p>}
       {rows.length > 0 && (
         <table className="approvals__table">
@@ -215,7 +272,8 @@ function PendingList({ onSessionInvalid }: { onSessionInvalid: () => Promise<voi
           </thead>
           <tbody>
             {rows.map((row) => {
-              const isRowBusy = busyId === row.proposal_id;
+              const isRowApproving = busyAction?.id === row.proposal_id && busyAction.action === "approve";
+              const isRowRejecting = busyAction?.id === row.proposal_id && busyAction.action === "reject";
               const isConfirming = confirmId === row.proposal_id;
               const formattedAmount = formatEurFromMinor(row.refund_minor);
               const shipmentText = row.shipment_status ? shipmentLabel(row.shipment_status) : "Sin envío";
@@ -236,8 +294,8 @@ function PendingList({ onSessionInvalid }: { onSessionInvalid: () => Promise<voi
                             ref={confirmBtnRef}
                             type="button"
                             className="btn-primary btn-start"
-                            disabled={busyId !== null || reloading}
-                            aria-busy={isRowBusy}
+                            disabled={isBusy || reloading}
+                            aria-busy={isRowApproving}
                             aria-label={`Confirmar aprobación del reembolso del pedido ${row.order_ref}`}
                             onClick={() => void decide(row, true)}
                           >
@@ -246,8 +304,11 @@ function PendingList({ onSessionInvalid }: { onSessionInvalid: () => Promise<voi
                           <button
                             type="button"
                             className="btn-secondary"
-                            disabled={busyId !== null || reloading}
-                            onClick={() => setConfirmId(null)}
+                            disabled={isBusy || reloading}
+                            onClick={() => {
+                              restoreApproveIdRef.current = row.proposal_id;
+                              setConfirmId(null);
+                            }}
                           >
                             Cancelar
                           </button>
@@ -256,24 +317,28 @@ function PendingList({ onSessionInvalid }: { onSessionInvalid: () => Promise<voi
                     ) : (
                       <div className="approvals__buttons">
                         <button
+                          ref={(el) => {
+                            if (el) approveBtnRefs.current.set(row.proposal_id, el);
+                            else approveBtnRefs.current.delete(row.proposal_id);
+                          }}
                           type="button"
                           className="btn-primary btn-start"
-                          disabled={busyId !== null || reloading}
-                          aria-busy={isRowBusy}
+                          disabled={isBusy || reloading}
+                          aria-busy={isRowApproving}
                           aria-label={`Aprobar el reembolso del pedido ${row.order_ref}`}
                           onClick={() => setConfirmId(row.proposal_id)}
                         >
-                          {isRowBusy ? "Procesando…" : "Aprobar"}
+                          {isRowApproving ? "Procesando…" : "Aprobar"}
                         </button>
                         <button
                           type="button"
                           className="btn-secondary"
-                          disabled={busyId !== null || reloading}
-                          aria-busy={isRowBusy}
+                          disabled={isBusy || reloading}
+                          aria-busy={isRowRejecting}
                           aria-label={`Rechazar el reembolso del pedido ${row.order_ref}`}
                           onClick={() => void decide(row, false)}
                         >
-                          Rechazar
+                          {isRowRejecting ? "Procesando…" : "Rechazar"}
                         </button>
                       </div>
                     )}
@@ -291,6 +356,21 @@ function PendingList({ onSessionInvalid }: { onSessionInvalid: () => Promise<voi
 /** /aprobaciones: el operador aprueba o rechaza los reembolsos grandes del asistente (ADR 0016). */
 export function Approvals() {
   const { session, signIn, signOut, revalidate } = useOperatorSession();
+  const [signingOut, setSigningOut] = useState(false);
+
+  useEffect(() => {
+    document.title = "Aprobaciones | Nexus Flota";
+  }, []);
+
+  const handleSignOut = async () => {
+    if (signingOut) return;
+    setSigningOut(true);
+    try {
+      await signOut();
+    } finally {
+      setSigningOut(false);
+    }
+  };
 
   return (
     <main className="approvals">
@@ -299,7 +379,15 @@ export function Approvals() {
         <div className="approvals__head-actions">
           <a className="approvals__back" href="/">Panel de flota</a>
           {(session.state === "operator" || session.state === "not-operator" || session.state === "error") && (
-            <button type="button" className="btn-secondary" onClick={() => void signOut()}>Cerrar sesión</button>
+            <button
+              type="button"
+              className="btn-secondary"
+              disabled={signingOut}
+              aria-busy={signingOut}
+              onClick={() => void handleSignOut()}
+            >
+              {signingOut ? "Cerrando sesión…" : "Cerrar sesión"}
+            </button>
           )}
         </div>
       </header>
