@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useCallback, useEffect } from "react";
 import { useLocation } from "react-router-dom";
 import { Footer } from "../components/layout/Footer";
 import { HeroSection } from "../components/sections/HeroSection";
@@ -15,7 +15,7 @@ function scrollBehavior(): ScrollBehavior {
 export function StorePage({ cart }: { cart: Cart }) {
   const { products, loading, error, reload } = useProducts();
   const { syncWithCatalog } = cart;
-  const { hash } = useLocation();
+  const { hash, key } = useLocation();
 
   useEffect(() => {
     if (products.length > 0) syncWithCatalog(products);
@@ -25,11 +25,11 @@ export function StorePage({ cart }: { cart: Cart }) {
     if (!hash) return;
     const id = hash.slice(1);
     document.getElementById(id)?.scrollIntoView({ behavior: scrollBehavior() });
-  }, [hash]);
+  }, [hash, key]);
 
-  const scrollToProducts = () => {
+  const scrollToProducts = useCallback(() => {
     document.getElementById("productos")?.scrollIntoView({ behavior: scrollBehavior() });
-  };
+  }, []);
 
   return (
     <>

@@ -1,3 +1,4 @@
+import { memo } from "react";
 import { FileIcon, TruckIcon } from "../ui/Icon";
 
 const FEATURES = [
@@ -30,7 +31,7 @@ const PAPER_STEPS = [
   { label: "Envío en marcha", event: "shipment.started" },
 ];
 
-export function FeaturesSection() {
+export const FeaturesSection = memo(function FeaturesSection() {
   return (
     <section className="section features" aria-labelledby="features-title">
       <div className="container features__grid">
@@ -76,4 +77,4 @@ export function FeaturesSection() {
       </div>
     </section>
   );
-}
+});

@@ -1,4 +1,4 @@
-import { lazy, Suspense } from "react";
+import { lazy, Suspense, useEffect } from "react";
 import { BrowserRouter, Link, Routes, Route, useLocation } from "react-router-dom";
 import { useCart } from "./hooks/useCart";
 import { useCartCatalogSync } from "./hooks/useCartCatalogSync";
@@ -11,6 +11,11 @@ import { AuthProvider } from "./contexts/AuthContext";
 const CheckoutPage = lazy(() =>
   import("./pages/CheckoutPage").then((m) => ({ default: m.CheckoutPage })),
 );
+
+const ROUTE_TITLES: Record<string, string> = {
+  "/": "Nexus Commerce | Equipamiento Premium",
+  "/checkout": "Finalizar compra | Nexus Commerce",
+};
 
 function NotFoundPage() {
   return (
@@ -28,6 +33,10 @@ export function AppRoutes() {
   const { pathname } = useLocation();
   // En "/" el catálogo ya lo carga StorePage y sincroniza el carrito sin duplicar la consulta.
   useCartCatalogSync(pathname, cart.items.length > 0, cart.syncWithCatalog, pathname === "/");
+
+  useEffect(() => {
+    document.title = ROUTE_TITLES[pathname] ?? "Página no encontrada | Nexus Commerce";
+  }, [pathname]);
 
   return (
     <Routes>

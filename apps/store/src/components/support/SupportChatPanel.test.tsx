@@ -5,11 +5,12 @@ import { SupportChatPanel } from "./SupportChatPanel";
 import type { SupportChat } from "../../hooks/useSupportChat";
 
 const getToken = vi.hoisted(() => vi.fn(async () => "tok-turnstile"));
+const cancelTurnstile = vi.hoisted(() => vi.fn());
 vi.mock("./TurnstileWidget", async () => {
   const { forwardRef, useImperativeHandle } = await import("react");
   return {
     TurnstileWidget: forwardRef(function TurnstileWidget(_props, ref) {
-      useImperativeHandle(ref, () => ({ getToken }));
+      useImperativeHandle(ref, () => ({ getToken, cancel: cancelTurnstile }));
       return <div data-testid="turnstile" />;
     }),
   };
@@ -248,20 +249,42 @@ describe("SupportChatPanel", () => {
     expect(screen.getByTestId("turnstile")).toBeInTheDocument();
   });
 
-  it("si se cambia de chat mientras verifica Turnstile, cancela el envío al chat anterior", async () => {
-    let finish: (token: string) => void = () => undefined;
-    getToken.mockImplementationOnce(() => new Promise<string>((resolve) => (finish = resolve)));
+  it("si se cambia de chat mientras verifica Turnstile, cancela inmediatamente sin esperar al timeout (STORE-M1)", async () => {
+    cancelTurnstile.mockClear();
+    getToken.mockImplementationOnce(() => new Promise<string>(() => undefined));
     const c = chat({ needsCaptcha: true, activeChatId: "chat-1" });
     render(<SupportChatPanel isOpen onClose={vi.fn()} chat={c} />);
 
     await userEvent.type(screen.getByLabelText("Tu mensaje"), "mensaje original");
     await userEvent.click(screen.getByRole("button", { name: "Enviar" }));
+    expect(screen.getByRole("status")).toHaveTextContent("Comprobando que no eres un bot…");
 
     await userEvent.click(screen.getByRole("button", { name: "Nuevo chat" }));
-    finish("tok-tarde");
 
-    await vi.waitFor(() => expect(screen.queryByText("Comprobando que no eres un bot…")).not.toBeInTheDocument());
+    expect(cancelTurnstile).toHaveBeenCalled();
+    expect(screen.queryByText("Comprobando que no eres un bot…")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Enviar" })).toBeEnabled();
     expect(c.send).not.toHaveBeenCalled();
+  });
+
+  it("ante un error transitorio en una propuesta mantiene botones habilitados y anuncia el error con role=alert (STORE-A3)", async () => {
+    const c = chat({
+      messages: [{
+        role: "assistant",
+        content: "¿Lo cancelo?",
+        proposals: [{ ...proposal, state: "open", error: "No se pudo confirmar. Inténtalo de nuevo." }],
+      }],
+    });
+    render(<SupportChatPanel isOpen onClose={vi.fn()} chat={c} />);
+
+    const confirmBtn = screen.getByRole("button", { name: "Confirmar cancelación" });
+    const rejectBtn = screen.getByRole("button", { name: "No, gracias" });
+    expect(confirmBtn).toBeEnabled();
+    expect(rejectBtn).toBeEnabled();
+    expect(screen.getByRole("alert")).toHaveTextContent("No se pudo confirmar. Inténtalo de nuevo.");
+
+    await userEvent.click(confirmBtn);
+    expect(c.confirm).toHaveBeenCalledWith("p1");
   });
 
   it("no cierra el panel con Escape si hay un cajón modal abierto encima", async () => {

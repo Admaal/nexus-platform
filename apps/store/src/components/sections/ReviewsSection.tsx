@@ -1,3 +1,4 @@
+import { memo } from "react";
 import { StarIcon } from "../ui/Icon";
 
 const REVIEWS = [
@@ -31,7 +32,7 @@ function Stars({ count }: { count: number }) {
   );
 }
 
-export function ReviewsSection() {
+export const ReviewsSection = memo(function ReviewsSection() {
   return (
     <section className="section reviews" aria-labelledby="reviews-title">
       <div className="container">
@@ -53,4 +54,4 @@ export function ReviewsSection() {
       </div>
     </section>
   );
-}
+});

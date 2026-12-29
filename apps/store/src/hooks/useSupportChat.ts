@@ -18,6 +18,8 @@ export interface ProposalCard extends AgentProposal {
   /** review: más de 200 €, espera a un operador (ADR 0016). */
   state: "open" | "working" | "done" | "review" | "failed" | "rejected";
   note?: string;
+  /** Error transitorio de red/RPC: los botones siguen disponibles para reintentar. */
+  error?: string | undefined;
 }
 
 export interface ChatMessage {
@@ -82,6 +84,7 @@ export function useSupportChat({ onOrdersChanged }: { onOrdersChanged?: () => un
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const abortRef = useRef<AbortController | null>(null);
+  const workingProposalsRef = useRef<Set<string>>(new Set());
   const userId = user?.id ?? null;
   const [trackedUserId, setTrackedUserId] = useState<string | null>(userId);
   const prevUserIdRef = useRef<string | null>(userId);
@@ -280,37 +283,45 @@ export function useSupportChat({ onOrdersChanged }: { onOrdersChanged?: () => un
   }, [cancelInFlight, ensureAuth, patchChat]);
 
   const confirm = useCallback(async (proposalId: string) => {
-    updateProposal(proposalId, { state: "working" });
+    if (workingProposalsRef.current.has(proposalId)) return;
+    workingProposalsRef.current.add(proposalId);
+    updateProposal(proposalId, { state: "working", error: undefined });
     try {
       const { data, error: rpcError } = await supabase.rpc("confirm_agent_proposal", { p_proposal_id: proposalId });
       if (rpcError) {
-        updateProposal(proposalId, { state: "failed", note: "No se pudo confirmar. Inténtalo de nuevo." });
+        updateProposal(proposalId, { state: "open", error: "No se pudo confirmar. Inténtalo de nuevo." });
         return;
       }
       const decision = String(data);
-      updateProposal(proposalId, (card) => proposalOutcome(decision, card.refundMinor));
+      updateProposal(proposalId, (card) => ({ ...proposalOutcome(decision, card.refundMinor), error: undefined }));
       if (proposalOutcome(decision, 0).state === "done") await onOrdersChanged?.();
     } catch {
-      updateProposal(proposalId, { state: "failed", note: "No se pudo confirmar. Inténtalo de nuevo." });
+      updateProposal(proposalId, { state: "open", error: "No se pudo confirmar. Inténtalo de nuevo." });
+    } finally {
+      workingProposalsRef.current.delete(proposalId);
     }
   }, [updateProposal, onOrdersChanged]);
 
   const reject = useCallback(async (proposalId: string) => {
-    updateProposal(proposalId, { state: "working" });
+    if (workingProposalsRef.current.has(proposalId)) return;
+    workingProposalsRef.current.add(proposalId);
+    updateProposal(proposalId, { state: "working", error: undefined });
     try {
       const { data, error: rpcError } = await supabase.rpc("reject_agent_proposal", { p_proposal_id: proposalId });
       if (rpcError) {
-        updateProposal(proposalId, { state: "failed", note: "No se pudo rechazar. Inténtalo de nuevo." });
+        updateProposal(proposalId, { state: "open", error: "No se pudo rechazar. Inténtalo de nuevo." });
         return;
       }
       updateProposal(
         proposalId,
         data === "rejected"
-          ? { state: "rejected", note: "Vale, no se cancela." }
-          : { state: "failed", note: "Esta propuesta ya se decidió." },
+          ? { state: "rejected", note: "Vale, no se cancela.", error: undefined }
+          : { state: "failed", note: "Esta propuesta ya se decidió.", error: undefined },
       );
     } catch {
-      updateProposal(proposalId, { state: "failed", note: "No se pudo rechazar. Inténtalo de nuevo." });
+      updateProposal(proposalId, { state: "open", error: "No se pudo rechazar. Inténtalo de nuevo." });
+    } finally {
+      workingProposalsRef.current.delete(proposalId);
     }
   }, [updateProposal]);
 

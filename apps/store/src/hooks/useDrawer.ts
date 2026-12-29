@@ -36,9 +36,18 @@ export function useEscapeToClose(isOpen: boolean, onClose: () => void): void {
 }
 
 /** Gestiona el foco en un drawer modal: entra al abrir, atrapa Tab, bloquea fondo/scroll y restaura al cerrar. */
-export function useDrawerFocus(isOpen: boolean, containerRef: RefObject<HTMLElement | null>): void {
+export function useDrawerFocus(
+  isOpen: boolean,
+  containerRef: RefObject<HTMLElement | null>,
+  options?: { shouldRestoreFocus?: () => boolean },
+): void {
   const previousFocusRef = useRef<HTMLElement | null>(null);
   const wasOpenRef = useRef(false);
+  const shouldRestoreFocusRef = useRef(options?.shouldRestoreFocus);
+
+  useEffect(() => {
+    shouldRestoreFocusRef.current = options?.shouldRestoreFocus;
+  }, [options?.shouldRestoreFocus]);
 
   useEffect(() => {
     if (!isOpen) {
@@ -46,7 +55,8 @@ export function useDrawerFocus(isOpen: boolean, containerRef: RefObject<HTMLElem
         wasOpenRef.current = false;
         const previous = previousFocusRef.current;
         previousFocusRef.current = null;
-        if (previous && previous.isConnected) previous.focus();
+        const shouldRestore = shouldRestoreFocusRef.current ? shouldRestoreFocusRef.current() : true;
+        if (shouldRestore && previous && previous.isConnected) previous.focus();
       }
       return undefined;
     }

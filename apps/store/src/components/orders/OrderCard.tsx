@@ -5,10 +5,19 @@ import { isCancellable, orderRef, type OrderStep } from "@nexus/domain";
 import { OrderTimeline } from "./OrderTimeline";
 import type { Order } from "../../types";
 
-export type ActionOutcome = { error?: { message: string } | null } | undefined;
+export type ActionOutcome = { error?: { message: string } | null; redirecting?: boolean } | undefined;
 export type ActionHandler<Args extends unknown[]> =
   | ((...args: Args) => Promise<ActionOutcome> | Promise<void> | ActionOutcome)
   | ((...args: Args) => void);
+
+function isRedirectingOutcome(result: unknown): boolean {
+  return Boolean(
+    result &&
+      typeof result === "object" &&
+      "redirecting" in result &&
+      (result as { redirecting?: unknown }).redirecting === true,
+  );
+}
 
 function extractErrorMessage(result: unknown): string | null {
   if (result && typeof result === "object" && "error" in result) {
@@ -23,23 +32,30 @@ function extractErrorMessage(result: unknown): string | null {
 function useAsyncAction<Args extends unknown[]>(action: ActionHandler<Args> | undefined) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const busyRef = useRef(false);
 
   const run = useCallback(async (...args: Args): Promise<boolean> => {
-    if (!action || busy) return false;
+    if (!action || busyRef.current) return false;
+    busyRef.current = true;
     setBusy(true);
     setError(null);
+    let keepBusy = false;
     try {
       const result = await action(...args);
       const message = extractErrorMessage(result);
       setError(message);
+      keepBusy = message === null && isRedirectingOutcome(result);
       return message === null;
     } catch {
       setError("No se pudo completar la operación. Inténtalo de nuevo.");
       return false;
     } finally {
-      setBusy(false);
+      if (!keepBusy) {
+        busyRef.current = false;
+        setBusy(false);
+      }
     }
-  }, [action, busy]);
+  }, [action]);
 
   return { busy, error, run };
 }
@@ -61,33 +77,40 @@ export function OrderCard({ order, onRetryProcess, onPay, onCancel, onOpenInvoic
   const cancelAction = useAsyncAction(onCancel);
   const invoiceAction = useAsyncAction(onOpenInvoice);
   const [confirming, setConfirming] = useState(false);
+  const cardRef = useRef<HTMLDivElement>(null);
   const cancelButton = useRef<HTMLButtonElement>(null);
   const confirmButton = useRef<HTMLButtonElement>(null);
-  const reopenFocus = useRef(false);
+  const closeFocusTarget = useRef<"cancel" | "card" | null>(null);
   const confirmTitleId = useId();
   const firstItem = order.items[0];
   const canCancel = !!onCancel && isCancellable({ orderStatus: order.status, shipmentStatus: order.shipments?.status });
   const isPaid = order.status !== "AWAITING_PAYMENT";
 
-  // Al abrir la confirmación el foco va a «Sí, cancelar»; al cerrarla vuelve a «Cancelar pedido».
+  // Al abrir la confirmación el foco va a «Sí, cancelar»; al cerrarla vuelve a «Cancelar pedido» o a la tarjeta.
   useEffect(() => {
-    if (confirming) confirmButton.current?.focus();
-    else if (reopenFocus.current) cancelButton.current?.focus();
-    reopenFocus.current = false;
+    if (confirming) {
+      confirmButton.current?.focus();
+    } else if (closeFocusTarget.current === "cancel") {
+      (cancelButton.current ?? cardRef.current)?.focus();
+    } else if (closeFocusTarget.current === "card") {
+      cardRef.current?.focus();
+    }
+    closeFocusTarget.current = null;
   }, [confirming]);
 
   const closeConfirm = () => {
-    reopenFocus.current = true;
+    closeFocusTarget.current = "cancel";
     setConfirming(false);
   };
 
   const handleCancel = async () => {
-    await cancelAction.run(order.id);
+    const ok = await cancelAction.run(order.id);
+    closeFocusTarget.current = ok ? "card" : "cancel";
     setConfirming(false);
   };
 
   return (
-    <div className="order-card">
+    <div ref={cardRef} tabIndex={-1} className="order-card">
       <div className="order-card__header">
         <strong className="order-card__name">
           {firstItem

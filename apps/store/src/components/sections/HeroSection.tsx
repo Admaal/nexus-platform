@@ -1,3 +1,4 @@
+import { memo } from "react";
 import { ResponsiveImage } from "../ui/ResponsiveImage";
 
 const HERO_IMAGE = {
@@ -8,7 +9,7 @@ const HERO_IMAGE = {
   fallbackSrc: "/images/hero/hero-fallback.jpg",
 };
 
-export function HeroSection({ onShopClick }: { onShopClick: () => void }) {
+export const HeroSection = memo(function HeroSection({ onShopClick }: { onShopClick: () => void }) {
   return (
     <section className="hero" aria-labelledby="hero-title">
       <ResponsiveImage
@@ -34,4 +35,4 @@ export function HeroSection({ onShopClick }: { onShopClick: () => void }) {
       </div>
     </section>
   );
-}
+});

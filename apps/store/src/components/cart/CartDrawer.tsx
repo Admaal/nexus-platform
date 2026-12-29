@@ -14,15 +14,24 @@ interface CartDrawerProps {
   onRemove: (id: string) => void;
   onUpdateQuantity: (id: string, quantity: number) => void;
   notice?: string | null;
+  onDismissNotice?: () => void;
 }
 
-export function CartDrawer({ isOpen, onClose, items, total, onRemove, onUpdateQuantity, notice }: CartDrawerProps) {
+export function CartDrawer({ isOpen, onClose, items, total, onRemove, onUpdateQuantity, notice, onDismissNotice }: CartDrawerProps) {
   const navigate = useNavigate();
   const drawerRef = useRef<HTMLElement>(null);
+  const navigatingToCheckoutRef = useRef(false);
   useEscapeToClose(isOpen, onClose);
-  useDrawerFocus(isOpen, drawerRef);
+  useDrawerFocus(isOpen, drawerRef, {
+    shouldRestoreFocus: () => {
+      if (!navigatingToCheckoutRef.current) return true;
+      navigatingToCheckoutRef.current = false;
+      return false;
+    },
+  });
 
   const handleCheckout = () => {
+    navigatingToCheckoutRef.current = true;
     onClose();
     navigate("/checkout");
   };
@@ -45,7 +54,21 @@ export function CartDrawer({ isOpen, onClose, items, total, onRemove, onUpdateQu
         </div>
 
         <div className="drawer__body">
-          {notice && <p className="cart-notice" role="status">{notice}</p>}
+          {notice && (
+            <div className="cart-notice" role="status">
+              <span>{notice}</span>
+              {onDismissNotice && (
+                <button
+                  type="button"
+                  className="cart-notice__dismiss"
+                  onClick={onDismissNotice}
+                  aria-label="Descartar aviso"
+                >
+                  ×
+                </button>
+              )}
+            </div>
+          )}
           {items.length === 0 ? (
             <div className="drawer__empty">
               <CartIcon className="drawer__empty-icon" />

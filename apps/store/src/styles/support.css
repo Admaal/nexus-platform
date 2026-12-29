@@ -216,7 +216,7 @@
   gap: var(--space-2xs);
   margin: 0 var(--space-md) var(--space-md);
   padding: var(--space-2xs) var(--space-2xs) var(--space-2xs) var(--space-md);
-  border: 1px solid var(--color-rule-2);
+  border: 1px solid var(--color-muted);
   border-radius: var(--radius-pill);
   background: var(--color-paper-2);
   transition: border-color var(--dur-micro) var(--ease-out), background-color var(--dur-micro) var(--ease-out);

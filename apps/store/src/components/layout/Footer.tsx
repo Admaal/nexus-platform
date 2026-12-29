@@ -1,8 +1,9 @@
+import { memo } from "react";
 import { Link } from "react-router-dom";
 import { WarningIcon } from "../ui/Icon";
 import { NewsletterSection } from "../sections/NewsletterSection";
 
-export function Footer() {
+export const Footer = memo(function Footer() {
   return (
     <footer className="footer">
       <div className="container footer__inner">
@@ -55,4 +56,4 @@ export function Footer() {
       </div>
     </footer>
   );
-}
+});

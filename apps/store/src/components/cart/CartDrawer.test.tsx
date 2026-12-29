@@ -72,14 +72,26 @@ describe("CartDrawer (accesibilidad)", () => {
 });
 
 describe("CartDrawer (aviso del catálogo)", () => {
-  it("muestra el aviso como estado", () => {
+  it("muestra el aviso como estado y permite descartarlo con onDismissNotice (STORE-B3)", async () => {
+    const onDismissNotice = vi.fn();
     render(
       <MemoryRouter>
-        <CartDrawer isOpen onClose={vi.fn()} items={[]} total={0} onRemove={vi.fn()} onUpdateQuantity={vi.fn()} notice="Ya no está disponible: Ratón." />
+        <CartDrawer
+          isOpen
+          onClose={vi.fn()}
+          items={[]}
+          total={0}
+          onRemove={vi.fn()}
+          onUpdateQuantity={vi.fn()}
+          notice="Ya no está disponible: Ratón."
+          onDismissNotice={onDismissNotice}
+        />
       </MemoryRouter>,
     );
 
     expect(screen.getByRole("status")).toHaveTextContent("Ya no está disponible: Ratón.");
+    await userEvent.click(screen.getByRole("button", { name: "Descartar aviso" }));
+    expect(onDismissNotice).toHaveBeenCalledOnce();
   });
 
   it("bloquea el scroll del body al abrir, aplica inert al contenido hermano y deshabilita botones de cantidad en los límites", () => {

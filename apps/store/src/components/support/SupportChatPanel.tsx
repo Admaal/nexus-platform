@@ -33,10 +33,15 @@ function Proposal({ proposal, onConfirm, onReject }: {
           : "No hay nada que devolver: el pedido no está pagado."}
       </p>
       {proposal.state === "open" || working ? (
-        <div className="support-proposal__actions">
-          <Button size="sm" disabled={working} onClick={() => onConfirm(proposal.id)}>Confirmar cancelación</Button>
-          <Button size="sm" variant="ghost" disabled={working} onClick={() => onReject(proposal.id)}>No, gracias</Button>
-        </div>
+        <>
+          <div className="support-proposal__actions">
+            <Button size="sm" disabled={working} onClick={() => onConfirm(proposal.id)}>Confirmar cancelación</Button>
+            <Button size="sm" variant="ghost" disabled={working} onClick={() => onReject(proposal.id)}>No, gracias</Button>
+          </div>
+          {proposal.error && (
+            <p className="support-proposal__note support-proposal__note--failed" role="alert">{proposal.error}</p>
+          )}
+        </>
       ) : (
         <p className={`support-proposal__note support-proposal__note--${proposal.state}`}>{proposal.note}</p>
       )}
@@ -58,6 +63,28 @@ export function SupportChatPanel({ id, isOpen, onClose, chat }: SupportChatPanel
   const generationRef = useRef(0);
   const activeChatIdRef = useRef(chat.activeChatId);
   const isOpenRef = useRef(isOpen);
+  const [trackedOpen, setTrackedOpen] = useState(isOpen);
+  const [trackedChatId, setTrackedChatId] = useState(chat.activeChatId);
+
+  if (trackedOpen !== isOpen) {
+    setTrackedOpen(isOpen);
+    if (!isOpen) {
+      setVerifying(false);
+      setCaptchaError(null);
+    }
+  }
+  if (trackedChatId !== chat.activeChatId) {
+    setTrackedChatId(chat.activeChatId);
+    setVerifying(false);
+    setCaptchaError(null);
+  }
+
+  const cancelVerification = useCallback(() => {
+    generationRef.current += 1;
+    turnstile.current?.cancel();
+    setVerifying(false);
+    setCaptchaError(null);
+  }, []);
 
   const handleEscape = useCallback(() => {
     if (document.querySelector('[aria-modal="true"]:not([inert])')) return;
@@ -68,6 +95,7 @@ export function SupportChatPanel({ id, isOpen, onClose, chat }: SupportChatPanel
     isOpenRef.current = isOpen;
     if (!isOpen) {
       generationRef.current += 1;
+      turnstile.current?.cancel();
     }
   }, [isOpen]);
 
@@ -80,6 +108,7 @@ export function SupportChatPanel({ id, isOpen, onClose, chat }: SupportChatPanel
   useEffect(() => {
     activeChatIdRef.current = chat.activeChatId;
     generationRef.current += 1;
+    turnstile.current?.cancel();
     stickyBottomRef.current = true;
   }, [chat.activeChatId]);
 
@@ -110,7 +139,7 @@ export function SupportChatPanel({ id, isOpen, onClose, chat }: SupportChatPanel
       try {
         token = (await turnstile.current?.getToken()) ?? undefined;
       } finally {
-        setVerifying(false);
+        if (generationRef.current === startedGen) setVerifying(false);
       }
       if (generationRef.current !== startedGen || activeChatIdRef.current !== startedChatId || !isOpenRef.current) {
         return;
@@ -125,8 +154,7 @@ export function SupportChatPanel({ id, isOpen, onClose, chat }: SupportChatPanel
   };
 
   const pick = (id: string) => {
-    generationRef.current += 1;
-    setCaptchaError(null);
+    cancelVerification();
     chat.selectChat(id);
     setShowChats(false);
   };
@@ -145,7 +173,7 @@ export function SupportChatPanel({ id, isOpen, onClose, chat }: SupportChatPanel
               className="support-icon-btn"
               aria-label="Nuevo chat"
               title="Nuevo chat"
-              onClick={() => { generationRef.current += 1; setCaptchaError(null); chat.newChat(); setShowChats(false); }}
+              onClick={() => { cancelVerification(); chat.newChat(); setShowChats(false); }}
             >
               <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
                 <path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" />
