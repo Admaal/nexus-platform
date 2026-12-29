@@ -1,4 +1,4 @@
-import { forwardRef, useEffect, useImperativeHandle, useRef } from "react";
+import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef } from "react";
 
 // Cloudflare Turnstile en modo explícito (ADR 0014): el script solo se carga con el panel abierto,
 // el reto se ejecuta al enviar el primer mensaje de un chat y solo se ve si hace falta interacción.
@@ -102,28 +102,39 @@ function loadTurnstile(): Promise<TurnstileApi> {
 export interface TurnstileHandle {
   /** Token de un solo uso, o null si no hay sitekey o el reto falla. */
   getToken(): Promise<string | null>;
+  /** Cancela cualquier verificación pendiente y resetea el widget. */
+  cancel(): void;
 }
 
 export const TurnstileWidget = forwardRef<TurnstileHandle, { siteKey: string }>(function TurnstileWidget({ siteKey }, ref) {
   const container = useRef<HTMLDivElement>(null);
   const widget = useRef<{ api: TurnstileApi; id: string } | null>(null);
   const waiting = useRef<((token: string | null) => void) | null>(null);
+  const execTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const inFlight = useRef<Promise<string | null> | null>(null);
-  const ready = useRef<Promise<void> | null>(null);
+  const ready = useRef<Promise<{ api: TurnstileApi; id: string } | null> | null>(null);
+  const mounted = useRef(false);
+  const errorsRef = useRef(0);
 
-  useEffect(() => {
-    if (!siteKey || !container.current) return undefined;
+  const settle = useCallback((token: string | null) => {
+    errorsRef.current = 0;
+    clearTimeout(execTimer.current);
+    execTimer.current = undefined;
+    const resolve = waiting.current;
+    waiting.current = null;
+    resolve?.(token);
+  }, []);
+
+  const ensureWidget = useCallback((): Promise<{ api: TurnstileApi; id: string } | null> => {
+    if (!siteKey || !container.current || !mounted.current) return Promise.resolve(null);
+    if (widget.current) return Promise.resolve(widget.current);
+    if (ready.current) return ready.current;
+
     const el = container.current;
-    let cancelled = false;
-    let errors = 0;
-    const settle = (token: string | null) => {
-      errors = 0;
-      waiting.current?.(token);
-      waiting.current = null;
-    };
-    ready.current = loadTurnstile()
+    const loading = loadTurnstile()
       .then((api) => {
-        if (cancelled) return;
+        if (!mounted.current || container.current !== el) return null;
+        if (widget.current) return widget.current;
         try {
           const id = api.render(el, {
             sitekey: siteKey,
@@ -131,20 +142,39 @@ export const TurnstileWidget = forwardRef<TurnstileHandle, { siteKey: string }>(
             appearance: "interaction-only",
             callback: (token) => settle(token),
             "error-callback": (code) => {
-              errors += 1;
-              if (isFatal(code) || errors >= MAX_ERRORS) settle(null);
+              errorsRef.current += 1;
+              if (isFatal(code) || errorsRef.current >= MAX_ERRORS) settle(null);
               return true;
             },
             "timeout-callback": () => settle(null),
           });
-          widget.current = { api, id };
+          const created = { api, id };
+          widget.current = created;
+          return created;
         } catch {
           widget.current = null;
+          return null;
         }
       })
-      .catch(() => undefined);
+      .catch(() => null)
+      .finally(() => {
+        if (ready.current === loading) ready.current = null;
+      });
+
+    ready.current = loading;
+    return loading;
+  }, [siteKey, settle]);
+
+  useEffect(() => {
+    mounted.current = true;
+    errorsRef.current = 0;
+    if (siteKey && container.current) {
+      void ensureWidget();
+    }
     return () => {
-      cancelled = true;
+      mounted.current = false;
+      ready.current = null;
+      inFlight.current = null;
       settle(null);
       const current = widget.current;
       widget.current = null;
@@ -156,35 +186,54 @@ export const TurnstileWidget = forwardRef<TurnstileHandle, { siteKey: string }>(
         }
       }
     };
-  }, [siteKey]);
+  }, [siteKey, ensureWidget, settle]);
 
   useImperativeHandle(ref, () => ({
+    cancel() {
+      inFlight.current = null;
+      settle(null);
+      const current = widget.current;
+      if (current) {
+        try {
+          current.api.reset(current.id);
+        } catch {
+          // Ignorar fallo de reset si el script no respondió.
+        }
+      }
+    },
     getToken() {
       if (!siteKey) return Promise.resolve(null);
       if (inFlight.current) return inFlight.current;
 
-      const request = (async () => {
-        await ready.current;
-        const current = widget.current;
-        if (!current) return null;
-        let timer: ReturnType<typeof setTimeout> | undefined;
+      let request: Promise<string | null> | null = null;
+      request = (async () => {
+        const current = await ensureWidget();
+        if (!current || !mounted.current || inFlight.current !== request) return null;
         let token: string | null;
         try {
           token = await new Promise<string | null>((resolve) => {
             waiting.current = resolve;
-            timer = setTimeout(() => {
-              if (waiting.current === resolve) waiting.current = null;
+            execTimer.current = setTimeout(() => {
+              if (waiting.current === resolve) {
+                waiting.current = null;
+                execTimer.current = undefined;
+              }
               resolve(null);
             }, TURNSTILE_TIMEOUT_MS);
             try {
               current.api.execute(current.id);
             } catch {
-              if (waiting.current === resolve) waiting.current = null;
+              if (waiting.current === resolve) {
+                waiting.current = null;
+                clearTimeout(execTimer.current);
+                execTimer.current = undefined;
+              }
               resolve(null);
             }
           });
         } finally {
-          clearTimeout(timer);
+          clearTimeout(execTimer.current);
+          execTimer.current = undefined;
         }
         // Un token vale una vez: se prepara el siguiente solo si el widget sigue montado.
         if (widget.current === current) {
@@ -196,13 +245,13 @@ export const TurnstileWidget = forwardRef<TurnstileHandle, { siteKey: string }>(
         }
         return token;
       })().finally(() => {
-        inFlight.current = null;
+        if (inFlight.current === request) inFlight.current = null;
       });
 
       inFlight.current = request;
       return request;
     },
-  }), [siteKey]);
+  }), [siteKey, ensureWidget, settle]);
 
   return <div ref={container} className="support-turnstile" />;
 });

@@ -306,7 +306,7 @@ describe("useSupportChat", () => {
     expect(result.current.messages[1]).toEqual({ role: "assistant", content: "Todo bien." });
   });
 
-  it("al rechazar una propuesta, un error de red muestra un mensaje reintentable y no «ya se decidió»", async () => {
+  it("al rechazar una propuesta, un error de red mantiene el estado abierto con error reintentable (STORE-A3)", async () => {
     invoke.mockResolvedValue({ data: { chatId: "c1", reply: "Confirma.", proposals: [proposal] }, error: null });
     rpc.mockResolvedValue({ data: null, error: { message: "Failed to fetch" } });
     const { result } = renderHook(() => useSupportChat());
@@ -315,8 +315,8 @@ describe("useSupportChat", () => {
     await act(() => result.current.reject("p1"));
 
     expect(result.current.messages[1]?.proposals?.[0]).toMatchObject({
-      state: "failed",
-      note: "No se pudo rechazar. Inténtalo de nuevo.",
+      state: "open",
+      error: "No se pudo rechazar. Inténtalo de nuevo.",
     });
   });
 
@@ -391,18 +391,31 @@ describe("useSupportChat", () => {
     expect(result.current.messages).toEqual([{ role: "user", content: "hola" }]);
   });
 
-  it("resetea chats al cambiar o cerrar sesión y captura rechazos en confirm/reject", async () => {
+  it("resetea chats al cambiar o cerrar sesión y permite reintentar tras error de red en confirm/reject (STORE-A3)", async () => {
     invoke.mockResolvedValue({ data: { chatId: "c1", reply: "¿Lo cancelo?", proposals: [proposal] }, error: null });
     rpc.mockRejectedValueOnce(new Error("confirm network error"));
     const { result, rerender } = renderHook(() => useSupportChat());
 
     await act(() => result.current.send("cancela", "tok-1"));
     await act(() => result.current.confirm("p1"));
-    expect(result.current.messages[1]?.proposals?.[0]?.state).toBe("failed");
+    expect(result.current.messages[1]?.proposals?.[0]).toMatchObject({
+      state: "open",
+      error: "No se pudo confirmar. Inténtalo de nuevo.",
+    });
 
     rpc.mockRejectedValueOnce(new Error("reject network error"));
     await act(() => result.current.reject("p1"));
-    expect(result.current.messages[1]?.proposals?.[0]?.state).toBe("failed");
+    expect(result.current.messages[1]?.proposals?.[0]).toMatchObject({
+      state: "open",
+      error: "No se pudo rechazar. Inténtalo de nuevo.",
+    });
+
+    rpc.mockResolvedValueOnce({ data: "cancel-and-refund", error: null });
+    await act(() => result.current.confirm("p1"));
+    expect(result.current.messages[1]?.proposals?.[0]).toMatchObject({
+      state: "done",
+      error: undefined,
+    });
 
     authState.user = null;
     rerender();

@@ -1,6 +1,6 @@
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { useOrders } from "./useOrders";
+import { isSafeInvoiceUrl, useOrders } from "./useOrders";
 
 const rpc = vi.hoisted(() => vi.fn());
 const invoke = vi.hoisted(() => vi.fn());
@@ -8,6 +8,7 @@ const single = vi.hoisted(() => vi.fn());
 const createSignedUrl = vi.hoisted(() => vi.fn());
 const ordersQuery = vi.hoisted(() => vi.fn());
 const stepsQuery = vi.hoisted(() => vi.fn());
+const stepsIn = vi.hoisted(() => vi.fn());
 const removeChannel = vi.hoisted(() => vi.fn());
 const channelFactory = vi.hoisted(() => vi.fn());
 const authState = vi.hoisted(() => ({ user: null as { id: string } | null }));
@@ -28,7 +29,16 @@ vi.mock("../lib/supabase", () => ({
     removeChannel,
     from: (table: string) => {
       if (table === "order_event_steps") {
-        return { select: () => stepsQuery() };
+        return {
+          select: () => ({
+            in: (col: string, ids: string[]) => {
+              stepsIn(col, ids);
+              return stepsQuery();
+            },
+            then: (onFulfilled: (v: unknown) => unknown, onRejected?: (r: unknown) => unknown) =>
+              Promise.resolve(stepsQuery()).then(onFulfilled, onRejected),
+          }),
+        };
       }
       return {
         select: () => ({
@@ -155,14 +165,31 @@ describe("useOrders: cobro", () => {
     expect(outcome.warning).toBe("Pedido creado, pero no se pudo iniciar el pago. Puedes pagarlo desde Mis Pedidos.");
   });
 
-  it("payOrder reintenta el cobro de un pedido pendiente de pago", async () => {
+  it("payOrder reintenta el cobro de un pedido pendiente de pago y señala redirecting en Stripe (STORE-M5)", async () => {
     invoke.mockResolvedValue({ data: { mode: "stripe", url: "https://checkout.stripe.com/c/pay/cs_test_2" }, error: null });
     const { result } = renderHook(() => useOrders());
 
-    await act(() => result.current.payOrder("o9"));
+    const outcome = await act(() => result.current.payOrder("o9"));
 
     expect(invoke).toHaveBeenCalledWith("create-checkout", { body: { order_id: "o9" } });
     expect(assign).toHaveBeenCalledWith("https://checkout.stripe.com/c/pay/cs_test_2");
+    expect(outcome).toEqual({ error: null, redirecting: true });
+  });
+
+  it("startCheckout/payOrder/retryProcessOrder/cancelOrder capturan rechazos lanzados por red (STORE-M5)", async () => {
+    invoke.mockRejectedValueOnce(new Error("network down"));
+    rpc.mockRejectedValueOnce(new Error("retry down"));
+    rpc.mockRejectedValueOnce(new Error("cancel down"));
+    const { result } = renderHook(() => useOrders());
+
+    const payRes = await act(() => result.current.payOrder("o1"));
+    expect(payRes.error?.message).toBeTruthy();
+
+    const retryRes = await act(() => result.current.retryProcessOrder("o1"));
+    expect(retryRes.error?.message).toBeTruthy();
+
+    const cancelRes = await act(() => result.current.cancelOrder("o1"));
+    expect(cancelRes.error?.message).toBeTruthy();
   });
 });
 
@@ -275,6 +302,11 @@ describe("useOrders: factura", () => {
     expect(popup2.location.replace).not.toHaveBeenCalled();
     expect(res2.error).not.toBeNull();
   });
+  it("isSafeInvoiceUrl falla cerrado si no hay origen Supabase configurado (STORE-B1)", () => {
+    expect(isSafeInvoiceUrl("https://example.supabase.co/storage/v1/object/sign/invoices/a.pdf", "https://example.supabase.co")).toBe(true);
+    expect(isSafeInvoiceUrl("https://evil.example/invoice.pdf", null)).toBe(false);
+    expect(isSafeInvoiceUrl("https://evil.example/invoice.pdf", "")).toBe(false);
+  });
 });
 
 describe("useOrders: sesión, carrera y errores de lectura", () => {
@@ -282,8 +314,42 @@ describe("useOrders: sesión, carrera y errores de lectura", () => {
     authState.user = null;
     ordersQuery.mockReset();
     stepsQuery.mockReset().mockResolvedValue({ data: [], error: null });
+    stepsIn.mockReset();
     channelFactory.mockReset();
     removeChannel.mockReset();
+  });
+
+  it("cancela la microtask inicial si desmonta antes de ejecutarse y acota fetchSteps a los IDs cargados (STORE-M4)", async () => {
+    authState.user = { id: "u-unmount" };
+    const { unmount } = renderHook(() => useOrders());
+    unmount();
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(ordersQuery).not.toHaveBeenCalled();
+
+    ordersQuery.mockResolvedValueOnce({
+      data: [{
+        id: "o-1",
+        customer_email: "ada@mail.com",
+        customer_name: "Ada",
+        shipping_address: "Calle 1",
+        invoice_path: null,
+        failure_reason: null,
+        status: "PENDING",
+        created_at: "2026-01-01T00:00:00Z",
+        total: 50,
+        items: [],
+        user_id: "u-scoped",
+      }],
+      error: null,
+    });
+    stepsQuery.mockResolvedValueOnce({ data: [{ order_id: "o-1", step: "invoice" }], error: null });
+    authState.user = { id: "u-scoped" };
+    const { result } = renderHook(() => useOrders());
+
+    await waitFor(() => expect(result.current.steps).toEqual({ "o-1": ["invoice"] }));
+    expect(stepsIn).toHaveBeenCalledWith("order_id", ["o-1"]);
   });
 
   it("descarta un fetchOrders en vuelo tras logout y limpia pedidos/pasos (sin fuga PII)", async () => {

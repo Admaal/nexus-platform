@@ -62,4 +62,29 @@ describe("ErrorBoundary, validateEnv y rutas de App", () => {
     expect(screen.getByRole("dialog", { name: "Mis pedidos" })).toBeInTheDocument();
     await waitFor(() => expect(lastSearch).toBe(""));
   });
+
+  it("actualiza document.title según la ruta activa (STORE-B4)", async () => {
+    const { unmount } = render(
+      <MemoryRouter initialEntries={["/"]}>
+        <AppRoutes />
+      </MemoryRouter>,
+    );
+    expect(document.title).toBe("Nexus Commerce | Equipamiento Premium");
+    unmount();
+
+    const checkout = render(
+      <MemoryRouter initialEntries={["/checkout"]}>
+        <AppRoutes />
+      </MemoryRouter>,
+    );
+    await waitFor(() => expect(document.title).toBe("Finalizar compra | Nexus Commerce"));
+    checkout.unmount();
+
+    render(
+      <MemoryRouter initialEntries={["/desconocida"]}>
+        <AppRoutes />
+      </MemoryRouter>,
+    );
+    await waitFor(() => expect(document.title).toBe("Página no encontrada | Nexus Commerce"));
+  });
 });

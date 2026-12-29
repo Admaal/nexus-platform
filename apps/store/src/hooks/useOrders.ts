@@ -31,13 +31,13 @@ function isStripeCheckoutUrl(url: unknown): url is string {
   }
 }
 
-/** Valida que la URL firmada de la factura apunte al origen de Supabase configurado. */
-function isSafeInvoiceUrl(url: unknown): url is string {
-  if (typeof url !== "string") return false;
+/** Valida que la URL firmada de la factura apunte al origen de Supabase configurado (fail-closed). */
+export function isSafeInvoiceUrl(url: unknown, expectedOrigin: string | null = SUPABASE_ORIGIN): url is string {
+  if (typeof url !== "string" || !expectedOrigin) return false;
   try {
     const parsed = new URL(url);
     if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return false;
-    return SUPABASE_ORIGIN ? parsed.origin === SUPABASE_ORIGIN : true;
+    return parsed.origin === expectedOrigin;
   } catch {
     return false;
   }
@@ -45,15 +45,19 @@ function isSafeInvoiceUrl(url: unknown): url is string {
 
 /** Inicia el cobro: con Stripe redirige a Checkout; en modo de prueba el servidor ya lo confirma. */
 async function startCheckout(orderId: string): Promise<CheckoutOutcome> {
-  const { data, error } = await supabase.functions.invoke("create-checkout", { body: { order_id: orderId } });
-  if (error || !data) return "failed";
-  const body = data as { mode?: string; url?: unknown; result?: string };
-  if (body.mode === "stripe") {
-    if (!isStripeCheckoutUrl(body.url)) return "failed";
-    window.location.assign(body.url);
-    return "redirecting";
+  try {
+    const { data, error } = await supabase.functions.invoke("create-checkout", { body: { order_id: orderId } });
+    if (error || !data) return "failed";
+    const body = data as { mode?: string; url?: unknown; result?: string };
+    if (body.mode === "stripe") {
+      if (!isStripeCheckoutUrl(body.url)) return "failed";
+      window.location.assign(body.url);
+      return "redirecting";
+    }
+    return body.mode === "fake" && body.result === "mark-paid" ? "paid" : "failed";
+  } catch {
+    return "failed";
   }
-  return body.mode === "fake" && body.result === "mark-paid" ? "paid" : "failed";
 }
 
 export type Orders = ReturnType<typeof useOrders>;
@@ -65,6 +69,7 @@ export function useOrders() {
   const isMounted = useRef(true);
   const ordersSeqRef = useRef(0);
   const stepsSeqRef = useRef(0);
+  const orderIdsRef = useRef<string[]>([]);
   const { user, ensureAuth } = useAuth();
   const userId = user?.id ?? null;
   const [trackedUserId, setTrackedUserId] = useState<string | null>(userId);
@@ -75,6 +80,35 @@ export function useOrders() {
     setSteps({});
     setOrdersError(null);
   }
+
+  const fetchSteps = useCallback(async (ids?: readonly string[]) => {
+    if (!userId) return;
+    const targetIds = ids ?? orderIdsRef.current;
+    const seq = ++stepsSeqRef.current;
+    if (targetIds.length === 0) {
+      setSteps({});
+      return;
+    }
+    try {
+      const { data, error } = await supabase
+        .from("order_event_steps")
+        .select("order_id, step")
+        .in("order_id", [...targetIds]);
+      if (!isMounted.current || seq !== stepsSeqRef.current) return;
+      if (error) {
+        console.error(error);
+        return;
+      }
+      const grouped: Record<string, OrderStep[]> = {};
+      for (const row of (data ?? []) as { order_id: string; step: OrderStep }[]) {
+        (grouped[row.order_id] ??= []).push(row.step);
+      }
+      setSteps(grouped);
+    } catch (error) {
+      if (!isMounted.current || seq !== stepsSeqRef.current) return;
+      console.error(error);
+    }
+  }, [userId]);
 
   const fetchOrders = useCallback(async () => {
     if (!userId) return;
@@ -94,42 +128,30 @@ export function useOrders() {
         return;
       }
       setOrdersError(null);
-      if (data) setOrders(data as Order[]);
+      if (data) {
+        const loaded = data as Order[];
+        const ids = loaded.map((order) => order.id);
+        orderIdsRef.current = ids;
+        setOrders(loaded);
+        void fetchSteps(ids);
+      }
     } catch (error) {
       if (!isMounted.current || seq !== ordersSeqRef.current) return;
       console.error(error);
       setOrdersError("No pudimos cargar tus pedidos. Inténtalo de nuevo.");
     }
-  }, [userId]);
-
-  const fetchSteps = useCallback(async () => {
-    if (!userId) return;
-    const seq = ++stepsSeqRef.current;
-    try {
-      const { data, error } = await supabase.from("order_event_steps").select("order_id, step");
-      if (!isMounted.current || seq !== stepsSeqRef.current) return;
-      if (error) {
-        console.error(error);
-        return;
-      }
-      const grouped: Record<string, OrderStep[]> = {};
-      for (const row of (data ?? []) as { order_id: string; step: OrderStep }[]) {
-        (grouped[row.order_id] ??= []).push(row.step);
-      }
-      setSteps(grouped);
-    } catch (error) {
-      if (!isMounted.current || seq !== stepsSeqRef.current) return;
-      console.error(error);
-    }
-  }, [userId]);
+  }, [userId, fetchSteps]);
 
   useEffect(() => {
     isMounted.current = true;
     ordersSeqRef.current += 1;
     stepsSeqRef.current += 1;
+    orderIdsRef.current = [];
+    let cancelled = false;
 
     if (!userId) {
       return () => {
+        cancelled = true;
         isMounted.current = false;
         ordersSeqRef.current += 1;
         stepsSeqRef.current += 1;
@@ -137,8 +159,8 @@ export function useOrders() {
     }
 
     void Promise.resolve().then(() => {
+      if (cancelled) return;
       void fetchOrders();
-      void fetchSteps();
     });
 
     let ordersTimer: ReturnType<typeof setTimeout> | undefined;
@@ -160,6 +182,7 @@ export function useOrders() {
       .subscribe();
 
     return () => {
+      cancelled = true;
       isMounted.current = false;
       ordersSeqRef.current += 1;
       stepsSeqRef.current += 1;
@@ -221,29 +244,42 @@ export function useOrders() {
 
   /** Pide al servidor que vuelva a procesar el pedido (solo el propietario). */
   const retryProcessOrder = useCallback(async (orderId: string) => {
-    const { error } = await supabase.rpc("request_order_processing", { p_order_id: orderId });
-    if (error) return { data: null, error: { message: orderErrorMessage(error.message) } };
-    await fetchOrders();
-    return { data: { requested: true }, error: null };
+    try {
+      const { error } = await supabase.rpc("request_order_processing", { p_order_id: orderId });
+      if (error) return { data: null, error: { message: orderErrorMessage(error.message) } };
+      await fetchOrders();
+      return { data: { requested: true }, error: null };
+    } catch {
+      return { data: null, error: { message: "No se pudo completar la operación. Inténtalo de nuevo." } };
+    }
   }, [fetchOrders]);
 
   /** Reintenta el cobro de un pedido que se quedó sin pagar. */
   const payOrder = useCallback(async (orderId: string) => {
-    const checkout = await startCheckout(orderId);
-    if (checkout === "failed") return { error: { message: "No se pudo iniciar el pago. Inténtalo de nuevo." } };
-    if (checkout === "paid") await fetchOrders();
-    return { error: null };
+    try {
+      const checkout = await startCheckout(orderId);
+      if (checkout === "failed") return { error: { message: "No se pudo iniciar el pago. Inténtalo de nuevo." } };
+      if (checkout === "redirecting") return { error: null, redirecting: true };
+      if (checkout === "paid") await fetchOrders();
+      return { error: null };
+    } catch {
+      return { error: { message: "No se pudo iniciar el pago. Inténtalo de nuevo." } };
+    }
   }, [fetchOrders]);
 
   /** Cancela el pedido (solo el propietario); si ya estaba pagado, el servidor encola el reembolso. */
   const cancelOrder = useCallback(async (orderId: string) => {
-    const { data, error } = await supabase.rpc("request_order_cancellation", { p_order_id: orderId });
-    if (error) return { error: { message: orderErrorMessage(error.message) } };
-    const decision = String(data);
-    const refusal = cancelRefusalMessage(decision);
-    if (refusal) return { error: { message: refusal } };
-    await fetchOrders();
-    return { error: null, result: decision };
+    try {
+      const { data, error } = await supabase.rpc("request_order_cancellation", { p_order_id: orderId });
+      if (error) return { error: { message: orderErrorMessage(error.message) } };
+      const decision = String(data);
+      const refusal = cancelRefusalMessage(decision);
+      if (refusal) return { error: { message: refusal } };
+      await fetchOrders();
+      return { error: null, result: decision };
+    } catch {
+      return { error: { message: "No se pudo completar la operación. Inténtalo de nuevo." } };
+    }
   }, [fetchOrders]);
 
   /** Abre la factura con una URL firmada de corta duración y origen verificado. */

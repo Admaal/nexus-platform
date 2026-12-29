@@ -184,4 +184,43 @@ describe("TurnstileWidget", () => {
     await expect(getToken(ref)).resolves.toBeNull();
     expect(() => unmount()).not.toThrow();
   });
+
+  it("reintenta cargar el script en getToken tras un fallo inicial de carga (STORE-A2)", async () => {
+    try {
+      const ref = createRef<TurnstileHandle>();
+      render(<TurnstileWidget ref={ref} siteKey="0x4AAA" />);
+
+      const firstScript = document.querySelector<HTMLScriptElement>('script[src*="challenges.cloudflare.com"]');
+      expect(firstScript).not.toBeNull();
+      firstScript?.dispatchEvent(new Event("error"));
+
+      await expect(getToken(ref)).resolves.toBeNull();
+
+      const { api } = fakeTurnstile();
+      const retryPromise = getToken(ref);
+      const secondScript = document.querySelector<HTMLScriptElement>('script[src*="challenges.cloudflare.com"]');
+      expect(secondScript).not.toBeNull();
+      (window as { turnstile?: unknown }).turnstile = api;
+      secondScript?.dispatchEvent(new Event("load"));
+
+      await expect(retryPromise).resolves.toBe("tok-123");
+    } finally {
+      document.querySelectorAll('script[src*="challenges.cloudflare.com"]').forEach((el) => el.remove());
+    }
+  });
+
+  it("cancel() resuelve a null un getToken pendiente y resetea el widget (STORE-M1)", async () => {
+    const { api } = fakeTurnstile(() => undefined);
+    (window as { turnstile?: unknown }).turnstile = api;
+    const ref = createRef<TurnstileHandle>();
+    render(<TurnstileWidget ref={ref} siteKey="0x4AAA" />);
+
+    const pending = getToken(ref);
+    await vi.waitFor(() => expect(api.execute).toHaveBeenCalledTimes(1));
+
+    ref.current?.cancel();
+
+    await expect(pending).resolves.toBeNull();
+    expect(api.reset).toHaveBeenCalledWith("w1");
+  });
 });
