@@ -111,6 +111,33 @@ describe("refundWithStripe", () => {
     expect((await failure(refundWithStripe(failedLater.client, refund))).errorClass).toBe("permanent");
   });
 
+  it.each([null, "unknown_status"])(
+    "EF-A2: falla cerrado (transient) si Stripe devuelve status %s sin confirmar succeeded",
+    async (status) => {
+      const fromCreate = fakeStripe({ create: () => Promise.resolve({ id: "re_null", status }) });
+      expect((await failure(refundWithStripe(fromCreate.client, refund))).errorClass).toBe("transient");
+
+      const fromRetrieve = fakeStripe({
+        create: () => Promise.resolve({ id: "re_p_null", status: "pending" }),
+        retrieveRefund: () => Promise.resolve({ id: "re_p_null", status }),
+      });
+      expect((await failure(refundWithStripe(fromRetrieve.client, refund))).errorClass).toBe("transient");
+    },
+  );
+
+  it.each([
+    { label: "HTTP 409 lock_timeout", extra: { statusCode: 409, code: "lock_timeout" } },
+    { label: "HTTP 409 genérico", extra: { statusCode: 409 } },
+    { label: "HTTP 400 rate_limit", extra: { statusCode: 400, code: "rate_limit" } },
+    { label: "StripeRateLimitError", extra: { statusCode: 400, type: "StripeRateLimitError" } },
+    { label: "StripeConnectionError", extra: { statusCode: 400, type: "StripeConnectionError" } },
+  ])("EF-M1: clasifica $label como error transitorio", async ({ extra }) => {
+    const stripe = fakeStripe({
+      create: () => Promise.reject(Object.assign(new Error("stripe transient"), extra)),
+    });
+    expect((await failure(refundWithStripe(stripe.client, refund))).errorClass).toBe("transient");
+  });
+
   it("si llega traceparent válido, añade trace_id a metadata y mantiene idempotencyKey en reintentos", async () => {
     const stripe = fakeStripe();
     const traceparent = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01";

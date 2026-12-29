@@ -45,7 +45,9 @@ export function retryDelaySeconds(
 
 export function decideOnFailure({ readCount, maxAttempts, errorClass }: FailureContext): FailureDecision {
   if (errorClass === 'permanent') return { action: 'dead-letter', reason: 'PERMANENT_ERROR' }
-  if (readCount >= maxAttempts) return { action: 'dead-letter', reason: 'MAX_ATTEMPTS_EXCEEDED' }
+  if (!Number.isFinite(readCount) || !Number.isFinite(maxAttempts) || maxAttempts <= 0 || readCount >= maxAttempts) {
+    return { action: 'dead-letter', reason: 'MAX_ATTEMPTS_EXCEEDED' }
+  }
   return { action: 'retry', delaySeconds: retryDelaySeconds(readCount) }
 }
 

@@ -84,6 +84,8 @@ jobs:
             VALUES ('00000000-0000-4000-8000-000000000098/00000000-0000-4000-8000-000000000099.pdf', 1, now());
           "
           # Bajada en orden inverso comprobando cada estado tras su reversión.
+          run_sql supabase/rollbacks/20261229100000_db_hardening_5.down.sql
+          run_sql supabase/rollbacks/20261229100000_db_hardening_5.verify.sql
           run_sql supabase/rollbacks/20261228100000_db_hardening_4.down.sql
           run_sql supabase/rollbacks/20261228100000_db_hardening_4.verify.sql
           run_sql supabase/rollbacks/20261225100000_db_hardening_3.down.sql
@@ -128,6 +130,7 @@ jobs:
           run_sql supabase/migrations/20261221160000_realtime_shipments.sql
           run_sql supabase/migrations/20261225100000_db_hardening_3.sql
           run_sql supabase/migrations/20261228100000_db_hardening_4.sql
+          run_sql supabase/migrations/20261229100000_db_hardening_5.sql
           supabase test db
 
   e2e:
