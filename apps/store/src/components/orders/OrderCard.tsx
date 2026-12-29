@@ -34,6 +34,18 @@ function useAsyncAction<Args extends unknown[]>(action: ActionHandler<Args> | un
   const [error, setError] = useState<string | null>(null);
   const busyRef = useRef(false);
 
+  // Al volver atrás desde Stripe Checkout por bfcache, rehabilitamos el botón retenido por keepBusy.
+  useEffect(() => {
+    const onPageShow = (event: PageTransitionEvent) => {
+      if (event.persisted) {
+        busyRef.current = false;
+        setBusy(false);
+      }
+    };
+    window.addEventListener("pageshow", onPageShow);
+    return () => window.removeEventListener("pageshow", onPageShow);
+  }, []);
+
   const run = useCallback(async (...args: Args): Promise<boolean> => {
     if (!action || busyRef.current) return false;
     busyRef.current = true;

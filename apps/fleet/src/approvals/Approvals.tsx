@@ -40,7 +40,8 @@ function decisionMessage(ref: string, result: string): string {
   return `Pedido ${ref}: ya no estaba pendiente.`;
 }
 
-function isAuthzError(error: { code?: string; status?: number } | null | undefined): boolean {
+function isAuthzError(error: { code?: string; status?: number } | null | undefined, httpStatus?: number): boolean {
+  if (httpStatus === 401 || httpStatus === 403) return true;
   if (!error) return false;
   return (
     error.code === "42501" ||
@@ -164,9 +165,9 @@ function PendingList({ onSessionInvalid }: { onSessionInvalid: () => Promise<voi
     setNotice(null);
     setConfirmId(null);
     try {
-      const { data, error: rpcError } = await getSupabase().rpc("list_pending_approvals");
+      const { data, error: rpcError, status } = await getSupabase().rpc("list_pending_approvals");
       if (!mountedRef.current || seq !== requestSeqRef.current) return;
-      if (isAuthzError(rpcError)) {
+      if (isAuthzError(rpcError, status)) {
         await onSessionInvalid();
         return;
       }
@@ -183,9 +184,9 @@ function PendingList({ onSessionInvalid }: { onSessionInvalid: () => Promise<voi
     let alive = true;
     const seq = ++requestSeqRef.current;
     void Promise.resolve(getSupabase().rpc("list_pending_approvals"))
-      .then(({ data, error: rpcError }) => {
+      .then(({ data, error: rpcError, status }) => {
         if (!alive || !mountedRef.current || seq !== requestSeqRef.current) return;
-        if (isAuthzError(rpcError)) {
+        if (isAuthzError(rpcError, status)) {
           void onSessionInvalid();
           return;
         }
@@ -207,12 +208,12 @@ function PendingList({ onSessionInvalid }: { onSessionInvalid: () => Promise<voi
     setConfirmId(null);
     setError(null);
     try {
-      const { data, error: rpcError } = await getSupabase().rpc("decide_agent_approval", {
+      const { data, error: rpcError, status } = await getSupabase().rpc("decide_agent_approval", {
         p_proposal_id: row.proposal_id,
         p_approve: approve,
       });
       if (!mountedRef.current) return;
-      if (data === "forbidden" || isAuthzError(rpcError)) {
+      if (data === "forbidden" || isAuthzError(rpcError, status)) {
         await onSessionInvalid();
         return;
       }

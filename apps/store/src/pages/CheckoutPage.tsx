@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -39,6 +39,15 @@ export function CheckoutPage({ cart, orders }: { cart: Cart; orders: Orders }) {
   const [globalError, setGlobalError] = useState<string | null>(null);
   const [redirecting, setRedirecting] = useState(false);
 
+  // Si el usuario vuelve atrás desde Stripe Checkout por bfcache, salimos del estado «Redirigiendo…».
+  useEffect(() => {
+    const onPageShow = (event: PageTransitionEvent) => {
+      if (event.persisted) setRedirecting(false);
+    };
+    window.addEventListener("pageshow", onPageShow);
+    return () => window.removeEventListener("pageshow", onPageShow);
+  }, []);
+
   const {
     register,
     handleSubmit,
@@ -73,8 +82,10 @@ export function CheckoutPage({ cart, orders }: { cart: Cart; orders: Orders }) {
 
   if (redirecting) {
     return (
-      <main className="container checkout-empty" role="status" aria-live="polite">
-        <h1>Redirigiendo a la pasarela de pago…</h1>
+      <main className="container checkout-empty">
+        <div role="status" aria-live="polite">
+          <h1>Redirigiendo a la pasarela de pago…</h1>
+        </div>
       </main>
     );
   }

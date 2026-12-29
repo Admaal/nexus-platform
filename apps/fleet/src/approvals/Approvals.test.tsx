@@ -19,6 +19,7 @@ vi.mock("../lib/supabase", () => ({
   getSupabase: () => ({
     auth: {
       getSession: async () => ({ data: { session: fake.session } }),
+      refreshSession: async () => ({ data: { session: fake.session }, error: null }),
       onAuthStateChange: () => ({ data: { subscription: { unsubscribe: () => {} } } }),
       signInWithPassword: fake.signIn,
       signOut: fake.signOut,
@@ -348,7 +349,28 @@ describe("Aprobaciones", () => {
     expect(screen.getByRole("button", { name: "Aprobar el reembolso del pedido 3F2A9C1E" }).textContent).toBe("Aprobar");
 
     resolveReject?.({ data: "declined", error: null });
-    await waitFor(() => expect(screen.queryByText("3F2A9C1E")).toBeNull());
-    expect(document.activeElement).toBe(screen.getByRole("status"));
+    await waitFor(() => {
+      expect(screen.queryByText("3F2A9C1E")).toBeNull();
+      expect(document.activeElement).toBe(screen.getByRole("status"));
+    });
+  });
+
+  it("FLEET-A1: revalida sesión cuando la respuesta PostgREST trae HTTP status 401 sin error.code", async () => {
+    let calls = 0;
+    fake.rpc = vi.fn(async (name: string) => {
+      if (name === "is_operator") {
+        calls += 1;
+        return { data: calls === 1, error: null };
+      }
+      if (name === "list_pending_approvals") {
+        return { data: null, error: { message: "JWT expired" }, status: 401 };
+      }
+      return { data: null, error: null };
+    });
+
+    render(<Approvals />);
+
+    expect(await screen.findByText("Esta cuenta no es de operador.")).toBeTruthy();
+    expect(calls).toBe(2);
   });
 });

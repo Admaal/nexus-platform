@@ -400,4 +400,32 @@ describe("useOrders: sesión, carrera y errores de lectura", () => {
     await waitFor(() => expect(result.current.ordersError).toBeTruthy());
     errSpy.mockRestore();
   });
+
+  it("STORE-A3: createOrder refresca los pedidos aunque user empezase en null antes de ensureAuth()", async () => {
+    authState.user = null;
+    rpc.mockResolvedValueOnce({ data: "o-new", error: null });
+    invoke.mockResolvedValueOnce({ data: null, error: { message: "checkout down" } });
+    const createdRow = {
+      id: "o-new",
+      customer_email: "ada@mail.com",
+      customer_name: "Ada",
+      shipping_address: "Calle Mayor 1",
+      invoice_path: null,
+      failure_reason: null,
+      status: "AWAITING_PAYMENT",
+      created_at: "2026-01-01T00:00:00Z",
+      total: 189.5,
+      items: [],
+      user_id: "u1",
+    };
+    single.mockResolvedValueOnce({ data: createdRow, error: null });
+    ordersQuery.mockResolvedValueOnce({ data: [createdRow], error: null });
+
+    const { result } = renderHook(() => useOrders());
+    const outcome = await act(() => result.current.createOrder([item], customer));
+
+    expect(outcome.error).toBeNull();
+    expect(ordersQuery).toHaveBeenCalledTimes(1);
+    expect(result.current.orders.map((o) => o.id)).toEqual(["o-new"]);
+  });
 });

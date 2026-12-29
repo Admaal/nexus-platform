@@ -197,13 +197,20 @@ describe("OrderCard", () => {
     expect(await screen.findByText(/No se pudo completar la operación/)).toHaveAttribute("role", "alert");
   });
 
-  it("mantiene «Pagar ahora» deshabilitado cuando payOrder indica redirecting: true (STORE-M5)", async () => {
+  it("mantiene «Pagar ahora» deshabilitado cuando payOrder indica redirecting: true y lo rehabilita al volver por bfcache (STORE-M5, STORE-A2)", async () => {
     const onPay = vi.fn().mockResolvedValue({ error: null, redirecting: true });
     render(<OrderCard order={{ ...baseOrder, status: "AWAITING_PAYMENT" }} onPay={onPay} />);
 
     await userEvent.click(screen.getByRole("button", { name: "Pagar ahora" }));
 
     expect(await screen.findByRole("button", { name: "Abriendo el pago..." })).toBeDisabled();
+
+    window.dispatchEvent(Object.assign(new Event("pageshow"), { persisted: true }));
+
+    const payAgain = await screen.findByRole("button", { name: "Pagar ahora" });
+    expect(payAgain).toBeEnabled();
+    await userEvent.click(payAgain);
+    expect(onPay).toHaveBeenCalledTimes(2);
   });
 
   it("al confirmar cancelación no pierde el foco a document.body (STORE-M6)", async () => {
